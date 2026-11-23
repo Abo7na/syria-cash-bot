@@ -1013,6 +1013,44 @@ async function searchOperationView(env,userId,query,lang="ar"){
   return {text:(en?"🔎 <b>Search Results</b>":"🔎 <b>نتائج البحث</b>")+"\n"+(en?"Matches":"النتائج")+": "+results.length,keyboard:{inline_keyboard:rows}};
 }
 
+
+const FAVORITE_SERVICES=[
+  {key:"rates",ar:"💱 أسعار العملات",en:"💱 Currency rates",callback:"rates",feature:"rates"},
+  {key:"gold",ar:"🥇 أسعار الذهب",en:"🥇 Gold prices",callback:"gold",feature:"gold"},
+  {key:"calc",ar:"🧮 حاسبة العملات",en:"🧮 Currency calculator",callback:"calc",feature:"calc"},
+  {key:"goldcalc",ar:"⚖️ حاسبة الذهب",en:"⚖️ Gold calculator",callback:"goldcalc",feature:"goldcalc"},
+  {key:"sham_exchange",ar:"💸 تصريف شام كاش",en:"💸 Sham Cash exchange",callback:"sham_exchange",feature:"sham_exchange"},
+  {key:"hub_alerts",ar:"🎯 التنبيهات",en:"🎯 Price alerts",callback:"hub_alerts",feature:"alerts"},
+  {key:"hub_ads",ar:"📣 الإعلانات",en:"📣 Sponsored ads",callback:"hub_ads",feature:"ads"},
+  {key:"hub_bots",ar:"🤖 البوتات والخدمات",en:"🤖 Bots & services",callback:"hub_bots",feature:"make_bot"}
+];
+
+async function favoritesView(env,userId,lang="ar",manage=false){
+  const en=lang==="en";
+  const r=await database(env).prepare("SELECT service_key FROM user_favorite_services WHERE telegram_id=? ORDER BY created_at DESC").bind(String(userId)).all();
+  const saved=new Set((r.results||[]).map(x=>x.service_key));
+  const flags=await featuresEnabled(env,["rates","gold","calc","goldcalc","sham_exchange","alerts","ads","make_bot"]);
+  const available=FAVORITE_SERVICES.filter(x=>flags[x.feature]);
+  const rows=[];
+  if(manage){
+    for(const item of available)rows.push([{text:(saved.has(item.key)?"⭐ ":"☆ ")+(en?item.en:item.ar),callback_data:"fav_toggle_"+item.key}]);
+    rows.push([{text:en?"↩️ Back":"↩️ رجوع",callback_data:"my_favorites"}]);
+    return {text:en?"⭐ <b>Manage Favorites</b>\nTap a service to add or remove it.":"⭐ <b>إدارة الخدمات المفضلة</b>\nاضغط على الخدمة لإضافتها إلى المفضلة أو إزالتها.",keyboard:{inline_keyboard:rows}};
+  }
+  for(const item of available.filter(x=>saved.has(x.key)))rows.push([{text:en?item.en:item.ar,callback_data:item.callback}]);
+  if(!rows.length)rows.push([{text:en?"No favorites yet":"لم تضف خدمات للمفضلة بعد",callback_data:"favorites_manage"}]);
+  rows.push([{text:en?"⚙️ Manage favorites":"⚙️ إدارة المفضلة",callback_data:"favorites_manage"}]);
+  rows.push([{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]);
+  return {text:en?"⭐ <b>My Favorites</b>\nYour frequently used services in one place.":"⭐ <b>خدماتي المفضلة</b>\nخدماتك الأكثر استخداماً في مكان واحد.",keyboard:{inline_keyboard:rows}};
+}
+
+async function toggleFavorite(env,userId,key){
+  if(!FAVORITE_SERVICES.some(x=>x.key===key))return;
+  const existing=await database(env).prepare("SELECT 1 AS ok FROM user_favorite_services WHERE telegram_id=? AND service_key=?").bind(String(userId),key).first();
+  if(existing)await database(env).prepare("DELETE FROM user_favorite_services WHERE telegram_id=? AND service_key=?").bind(String(userId),key).run();
+  else await database(env).prepare("INSERT OR IGNORE INTO user_favorite_services(telegram_id,service_key) VALUES(?,?)").bind(String(userId),key).run();
+}
+
 function operationsSectionKeyboard(lang="ar"){
   const en=lang==="en";
   return {inline_keyboard:[[
@@ -1851,6 +1889,9 @@ async function menu(env, lang = "ar") {
   if (fGoldCalc) items.push({ text: en ? "⚖️ Gold calculator" : "⚖️ حاسبة الذهب", callback_data: "goldcalc" });
   if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف عبر شام كاش", callback_data: "sham_exchange" });
   items.push({ text: en ? "📋 My Operations" : "📋 سجل عملياتي", callback_data: "my_operations" });
+  items.push({ text: en ? "⭐ My Favorites" : "⭐ خدماتي المفضلة", callback_data: "my_favorites" });
+  items.push({ text: en ? "📊 Account Summary" : "📊 ملخص حسابي", callback_data: "account_summary" });
+  items.push({ text: en ? "🔎 Find Operation" : "🔎 البحث عن عملية", callback_data: "operation_search" });
   if (fAlerts) items.push({ text: en ? "🎯 Alerts (New/Manage)" : "🎯 التنبيهات (إنشاء/إدارة)", callback_data: "hub_alerts" });
   if (fAds) items.push({ text: en ? "📣 Ads (Order/My Ads)" : "📣 الإعلانات (طلب/إعلاناتي)", callback_data: "hub_ads" });
   if (fBotsHub) items.push({ text: en ? "🤖 Bots & Services" : "🤖 البوتات والخدمات", callback_data: "hub_bots" });
@@ -4902,6 +4943,23 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if(data==="account_summary"){
+    const view=await accountSummaryView(env,id,"all",lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
+  }
+  const summaryMatch=data.match(/^summary_(day|month|all)$/);
+  if(summaryMatch){const view=await accountSummaryView(env,id,summaryMatch[1],lang);await edit(env,chat,messageId,view.text,view.keyboard);return;}
+  if(data==="operation_search"){
+    await setState(env,id,"operation_search");
+    await edit(env,chat,messageId,lang==="en"?"🔎 Send the operation number or exact amount to search.":"🔎 أرسل رقم العملية أو المبلغ للبحث عنه.",{inline_keyboard:[[{text:lang==="en"?"↩️ Back":"↩️ رجوع",callback_data:"home"}]]});return;
+  }
+  if(data==="my_favorites"||data==="favorites_manage"){
+    const view=await favoritesView(env,id,lang,data==="favorites_manage");await edit(env,chat,messageId,view.text,view.keyboard);return;
+  }
+  const favoriteToggle=data.match(/^fav_toggle_(rates|gold|calc|goldcalc|sham_exchange|hub_alerts|hub_ads|hub_bots)$/);
+  if(favoriteToggle){
+    await toggleFavorite(env,id,favoriteToggle[1]);
+    const view=await favoritesView(env,id,lang,true);await edit(env,chat,messageId,view.text,view.keyboard);return;
+  }
   if (data === "my_operations") {
     await clearState(env, id);
     const view = await userOperationsView(env, id, lang);
