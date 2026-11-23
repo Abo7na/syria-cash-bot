@@ -217,7 +217,7 @@ const SCHEMA = [
  action TEXT NOT NULL,
  details TEXT,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`,,
+)`,
 `CREATE TABLE IF NOT EXISTS user_favorite_services (
  telegram_id TEXT NOT NULL,
  service_key TEXT NOT NULL,
