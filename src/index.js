@@ -637,7 +637,7 @@ function shamCurrencyKeyboard(prefix, excluded = "", lang = "ar") {
       callback_data: `${prefix}_${code}`
     })));
   }
-  rows.push(...actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }).inline_keyboard);
+  rows.push(...actionBar(lang, { back: "home", cancel: true, includeHome: false }).inline_keyboard);
   return { inline_keyboard: rows };
 }
 
