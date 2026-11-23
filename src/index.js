@@ -5203,6 +5203,23 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  const adminSections = {
+    adm_section_reports: ["reports", "📊 الإحصائيات والسجلات"],
+    adm_section_users: ["users", "👥 إدارة المستخدمين"],
+    adm_section_sham: ["sham", "💱 الصرافة وشام كاش"],
+    adm_section_rates: ["rates", "💹 الأسعار والعملات والذهب"],
+    adm_section_ads: ["ads", "📢 الإعلانات الممولة"],
+    adm_section_bots: ["bots", "🤖 إدارة البوتات"],
+    adm_section_support: ["support", "🔔 التنبيهات ورسائل الدعم"],
+    adm_section_settings: ["settings", "⚙️ إعدادات البوت"]
+  };
+  if (adminSections[data]) {
+    await clearState(env, id);
+    const [section, title] = adminSections[data];
+    await edit(env, chat, messageId, `🛠 <b>${title}</b>\nاختر الإجراء المطلوب:`, await adminSectionKeyboard(env, section));
+    return;
+  }
+
   if (data === "adm_users") {
     await clearState(env, id);
     const view = await adminUsersView(env);
