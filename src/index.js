@@ -1423,6 +1423,12 @@ function htmlToShareText(html) {
 async function createWhatsAppShareLink(env, origin, text) {
   const message = String(text || "").trim();
   if (!message || message.length > 12000) throw new Error("WhatsApp share message is empty or too long");
+
+  // Short messages can use WhatsApp directly without creating a D1 share record.
+  const directUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+  if (directUrl.length <= 1800) return directUrl;
+
+  // Longer bulletins keep the temporary-link flow to avoid oversized button URLs.
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   const token = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
