@@ -1289,7 +1289,7 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
     );
   }
   const receiptUrl=await createReceiptToken(env,userId,receipt,origin);
-  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,\`ops_section_\${kind}\`,body,receiptUrl)};
+  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`,body,receiptUrl)};
 }
 
 async function tg(env, method, payload) {
