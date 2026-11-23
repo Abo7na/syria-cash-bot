@@ -1093,6 +1093,47 @@ function operationsPeriodKeyboard(kind,lang="ar"){
   return {inline_keyboard:rows};
 }
 
+async function userShamStatusView(env,userId,lang="ar"){
+  const en=lang==="en";
+  const [pending,completed,rejected,refunded]=await Promise.all([
+    database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE telegram_id=? AND status IN ('pending','processing','payment_review','pending_payment')").bind(String(userId)).first(),
+    database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE telegram_id=? AND status IN ('completed','approved')").bind(String(userId)).first(),
+    database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE telegram_id=? AND status IN ('rejected','payment_rejected') AND COALESCE(refund_status,'pending')='pending'").bind(String(userId)).first(),
+    database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE telegram_id=? AND status IN ('rejected','payment_rejected') AND refund_status='refunded'").bind(String(userId)).first()
+  ]);
+  const counts={pending:Number(pending?.n||0),completed:Number(completed?.n||0),rejected:Number(rejected?.n||0),refunded:Number(refunded?.n||0)};
+  return {
+    text:en?"💸 <b>My Sham Cash exchanges</b>\nChoose an operation status.":"📋 <b>سجل عمليات تصريف شام كاش</b>\nاختر حالة العمليات التي تريد عرضها.",
+    keyboard:{inline_keyboard:[
+      [{text:(en?"⏳ Under review":"⏳ قيد المراجعة")+" ("+counts.pending+")",callback_data:"ops_sham_status_pending"},{text:(en?"✅ Completed":"✅ مكتملة")+" ("+counts.completed+")",callback_data:"ops_sham_status_completed"}],
+      [{text:(en?"❌ Rejected":"❌ مرفوضة")+" ("+counts.rejected+")",callback_data:"ops_sham_status_rejected"},{text:(en?"💚 Refund completed":"💚 تمت إعادة المبلغ")+" ("+counts.refunded+")",callback_data:"ops_sham_status_refunded"}],
+      [{text:en?"↩️ Back to my operations":"العودة إلى سجل عملياتي",callback_data:"my_operations"}],
+      [{text:en?"🏠 Home":"العودة إلى الرئيسية",callback_data:"home"}]
+    ]}
+  };
+}
+function userShamStatusPeriodKeyboard(status,lang="ar",showPeriods=true){
+  const en=lang==="en";
+  const rows=[
+    [{text:en?"⏳ Under review":"⏳ قيد المراجعة",callback_data:"ops_sham_status_pending"},{text:en?"✅ Completed":"✅ مكتملة",callback_data:"ops_sham_status_completed"}],
+    [{text:en?"❌ Rejected":"❌ مرفوضة",callback_data:"ops_sham_status_rejected"},{text:en?"💚 Refund completed":"💚 تمت إعادة المبلغ",callback_data:"ops_sham_status_refunded"}]
+  ];
+  if(showPeriods)rows.push(
+    [{text:en?"📅 Today":"📅 اليوم",callback_data:"ops_sham_period_"+status+"_day"},{text:en?"🗓️ This week":"🗓️ هذا الأسبوع",callback_data:"ops_sham_period_"+status+"_week"}],
+    [{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"ops_sham_period_"+status+"_month"},{text:en?"📊 This year":"📊 هذه السنة",callback_data:"ops_sham_period_"+status+"_year"}],
+    [{text:en?"📚 All periods":"📚 كل الفترات",callback_data:"ops_sham_period_"+status+"_all"}]
+  );
+  rows.push([{text:en?"↩️ Back to operations history":"العودة إلى سجل عملياتي",callback_data:"ops_section_sham"}]);
+  rows.push([{text:en?"🏠 Home":"العودة إلى الرئيسية",callback_data:"home"}]);
+  return {inline_keyboard:rows};
+}
+async function userShamStatusPeriodView(env,userId,status,lang="ar"){
+  const en=lang==="en";
+  const allowed=["pending","completed","rejected","refunded"];
+  if(!allowed.includes(status))return {text:en?"Invalid status.":"حالة غير صالحة.",keyboard:(await userShamStatusView(env,userId,lang)).keyboard};
+  const titles={pending:en?"⏳ Under review":"⏳ قيد المراجعة",completed:en?"✅ Completed":"✅ مكتملة",rejected:en?"❌ Rejected":"❌ مرفوضة",refunded:en?"💚 Refund completed":"💚 تمت إعادة المبلغ"};
+  return {text:"📋 <b>"+(en?"My Sham Cash exchanges":"سجل عمليات تصريف شام كاش")+"</b>\n"+titles[status]+"\n"+(en?"Choose a time period to view matching operations.":"اختر الفترة الزمنية لعرض العمليات المطابقة."),keyboard:userShamStatusPeriodKeyboard(status,lang,true)};
+}
 async function userOperationsSectionView(env,userId,kind,lang="ar"){
   const en=lang==="en";
   const titles={
@@ -1102,13 +1143,14 @@ async function userOperationsSectionView(env,userId,kind,lang="ar"){
     alert:en?"🎯 <b>Price alerts</b>":"🎯 <b>تنبيهات الأسعار</b>"
   };
   if(!titles[kind])return {text:en?"Section not found.":"القسم غير موجود.",keyboard:operationsSectionKeyboard(lang)};
+  if(kind==="sham")return await userShamStatusView(env,userId,lang);
   return {text:titles[kind]+"\n"+(en?"Choose a time period to view matching records.":"اختر الفترة الزمنية لعرض العمليات التابعة لها."),keyboard:operationsPeriodKeyboard(kind,lang)};
 }
 
-async function userOperationsPeriodView(env,userId,kind,period,lang="ar"){
+async function userOperationsPeriodView(env,userId,kind,period,lang="ar",statusFilter="all"){
   const en=lang==="en";
   const configs={
-    sham:{table:"sham_exchanges",fields:"id,sent_amount,currency_code,status",title:en?"💸 Exchanges":"💸 التصريف"},
+    sham:{table:"sham_exchanges",fields:"id,sent_amount,currency_code,status,refund_status",title:en?"💸 Exchanges":"💸 التصريف"},
     ad:{table:"ad_requests",fields:"id,duration_label,price_text,status",title:en?"📣 Ads":"📣 الإعلانات"},
     support:{table:"support_messages",fields:"id,status",title:en?"💬 Support":"💬 الدعم"},
     alert:{table:"price_alerts",fields:"id,currency_code,target_price,direction,active,triggered_at",title:en?"🎯 Alerts":"🎯 التنبيهات"}
@@ -1120,11 +1162,24 @@ async function userOperationsPeriodView(env,userId,kind,period,lang="ar"){
   if(period==="week")dateCondition=" AND date(created_at,'+3 hours')>=date('now','+3 hours','-'||((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7)||' days') AND date(created_at,'+3 hours')<date('now','+3 hours','+'||(7-((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7))||' days')";
   if(period==="month")dateCondition=" AND date(created_at,'+3 hours')>=date('now','+3 hours','start of month') AND date(created_at,'+3 hours')<date('now','+3 hours','start of month','+1 month')";
   if(period==="year")dateCondition=" AND date(created_at,'+3 hours')>=date('now','+3 hours','start of year') AND date(created_at,'+3 hours')<date('now','+3 hours','start of year','+1 year')";
-  const r=await database(env).prepare("SELECT "+cfg.fields+" FROM "+cfg.table+" WHERE telegram_id=?"+dateCondition+" ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
+  let statusCondition="";
+  if(kind==="sham"){
+    const filters={
+      pending:"status IN ('pending','processing','payment_review','pending_payment')",
+      completed:"status IN ('completed','approved')",
+      rejected:"status IN ('rejected','payment_rejected') AND COALESCE(refund_status,'pending')='pending'",
+      refunded:"status IN ('rejected','payment_rejected') AND refund_status='refunded'"
+    };
+    if(!filters[statusFilter])return {text:en?"Invalid status.":"حالة غير صالحة.",keyboard:(await userShamStatusView(env,userId,lang)).keyboard};
+    statusCondition=" AND "+filters[statusFilter];
+  }
+  const r=await database(env).prepare("SELECT "+cfg.fields+" FROM "+cfg.table+" WHERE telegram_id=?"+statusCondition+dateCondition+" ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
   const items=r.results||[];
-  const labels={day:en?"Today":"اليوم",week:en?"This week":"هذا الأسبوع",month:en?"This month":"هذا الشهر",year:en?"This year":"هذه السنة",all:en?"All operations":"كل العمليات"};
-  const heading=cfg.title+" · "+labels[period];
-  if(!items.length)return {text:heading+"\n\n"+(en?"No records found for this period.":"لا توجد عمليات ضمن هذه الفترة."),keyboard:operationsPeriodKeyboard(kind,lang)};
+  const labels={day:en?"Today":"اليوم",week:en?"This week":"هذا الأسبوع",month:en?"This month":"هذا الشهر",year:en?"This year":"هذه السنة",all:en?"All operations":"كل الفترات"};
+  const statusTitles={pending:en?"Under review":"قيد المراجعة",completed:en?"Completed":"مكتملة",rejected:en?"Rejected":"مرفوضة",refunded:en?"Refund completed":"تمت إعادة المبلغ"};
+  const heading=cfg.title+(kind==="sham"?" · "+statusTitles[statusFilter]:"")+" · "+labels[period];
+  const shamKeyboard=()=>userShamStatusPeriodKeyboard(statusFilter,lang,false);
+  if(!items.length)return {text:heading+"\n\n"+(en?"No records found for this period.":"لا توجد عمليات ضمن هذه الفترة."),keyboard:kind==="sham"?shamKeyboard():operationsPeriodKeyboard(kind,lang)};
   const statusMark=status=>{
     if(["completed","approved","replied"].includes(String(status)))return "🟢";
     if(["rejected","payment_rejected"].includes(String(status)))return "🔴";
@@ -1140,7 +1195,7 @@ async function userOperationsPeriodView(env,userId,kind,period,lang="ar"){
   };
   const buttonText=x=>{
     let detail="",mark="⚪";
-    if(kind==="sham"){detail=[shortAmount(x.sent_amount),String(x.currency_code||"").slice(0,3)].filter(Boolean).join(" ");mark=statusMark(x.status);}
+    if(kind==="sham"){detail=[shortAmount(x.sent_amount),String(x.currency_code||"").slice(0,3)].filter(Boolean).join(" ");mark=statusFilter==="refunded"?"💚":statusFilter==="rejected"?"🔴":statusMark(x.status);}
     else if(kind==="ad"){detail=String(x.duration_label||x.price_text||(en?"Ad":"إعلان")).replace(/\s+/g," ").trim().slice(0,9);mark=statusMark(x.status);}
     else if(kind==="support"){detail=en?"Support":"دعم";mark=statusMark(x.status);}
     else if(kind==="alert"){detail=[String(x.currency_code||"").slice(0,3),shortAmount(x.target_price)].filter(Boolean).join(" ");mark=x.triggered_at?"🔔":Number(x.active)===1?"🟢":"⚪";}
@@ -1148,8 +1203,11 @@ async function userOperationsPeriodView(env,userId,kind,period,lang="ar"){
   };
   const rows=[];
   for(let i=0;i<items.length;i+=2)rows.push(items.slice(i,i+2).map(x=>({text:buttonText(x),callback_data:"op_"+kind+"_"+x.id})));
-  rows.push([{text:en?"↩️ Periods":"↩️ الفترات",callback_data:"ops_section_"+kind}]);
-  rows.push(...operationsSectionKeyboard(lang).inline_keyboard);
+  if(kind==="sham")rows.push(...shamKeyboard().inline_keyboard);
+  else{
+    rows.push([{text:en?"↩️ Periods":"↩️ الفترات",callback_data:"ops_section_"+kind}]);
+    rows.push(...operationsSectionKeyboard(lang).inline_keyboard);
+  }
   return {text:heading+"\n"+(en?"Select a record to view its full details.":"اختر العملية لعرض تفاصيلها الكاملة.")+"\n\n"+(en?"Total":"الإجمالي")+": "+items.length,keyboard:{inline_keyboard:rows}};
 }
 async function userSupportHistoryView(env,userId,lang="ar") {
@@ -5166,6 +5224,20 @@ async function handleCallback(env, c, publicOrigin) {
     await clearState(env, id);
     const view = await userOperationsView(env, id, lang);
     await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+  const shamStatusMatch=data.match(/^ops_sham_status_(pending|completed|rejected|refunded)$/);
+  if(shamStatusMatch){
+    await clearState(env,id);
+    const view=await userShamStatusPeriodView(env,id,shamStatusMatch[1],lang);
+    await edit(env,chat,messageId,view.text,view.keyboard);
+    return;
+  }
+  const shamPeriodMatch=data.match(/^ops_sham_period_(pending|completed|rejected|refunded)_(day|week|month|year|all)$/);
+  if(shamPeriodMatch){
+    await clearState(env,id);
+    const view=await userOperationsPeriodView(env,id,"sham",shamPeriodMatch[2],lang,shamPeriodMatch[1]);
+    await edit(env,chat,messageId,view.text,view.keyboard);
     return;
   }
   const operationsSectionMatch=data.match(/^ops_section_(sham|ad|support|alert)$/);
