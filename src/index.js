@@ -1674,78 +1674,75 @@ async function adminKeyboard(env) {
   return {
     inline_keyboard: [
       [
-        { text: "📊 الإحصائيات", callback_data: "adm_stats" },
-        { text: "🧾 السجلات", callback_data: "adm_logs" }
+        { text: "📊 الإحصائيات والسجلات", callback_data: "adm_section_reports" },
+        { text: "👥 إدارة المستخدمين", callback_data: "adm_section_users" }
       ],
       [
-        { text: "👤 إدارة المستخدمين (حظر/إزالة)", callback_data: "adm_users" },
-        { text: "📣 إذاعة رسالة", callback_data: "adm_broadcast" }
+        { text: "💱 الصرافة وشام كاش", callback_data: "adm_section_sham" },
+        { text: "💹 الأسعار والعملات والذهب", callback_data: "adm_section_rates" }
       ],
       [
-        { text: "📡 تحديث الأسعار", callback_data: "adm_sync" },
-        { text: fluctOn ? "📉 إيقاف نشر التقلبات" : "📈 تفعيل نشر التقلبات", callback_data: "adm_fluct_toggle" }
+        { text: "📢 الإعلانات الممولة", callback_data: "adm_section_ads" },
+        { text: "🤖 إدارة البوتات", callback_data: "adm_section_bots" }
       ],
       [
-        { text: "⚙️ الوضع التلقائي", callback_data: "adm_auto" },
-        { text: "✋ الوضع اليدوي", callback_data: "adm_manual" }
+        { text: "🔔 التنبيهات ورسائل الدعم", callback_data: "adm_section_support" },
+        { text: "⚙️ إعدادات البوت", callback_data: "adm_section_settings" }
       ],
       [
-        { text: "💱 تعديل سعر عملة", callback_data: "adm_setrate" },
-        { text: "🥇 تعديل سعر الذهب", callback_data: "adm_setgold" }
-      ],
-      [
-        { text: "⚡ نسبة التقلب والنشر", callback_data: "adm_fluct_cfg" },
-        { text: "💸 طلبات تصريف شام كاش", callback_data: "adm_sham_reqs" }
-      ],
-      [
-        { text: "⚙️ إعدادات الصرافة", callback_data: "adm_sham_config" },
-        { text: "🔗 رابط شام كاش", callback_data: "adm_sham_link" }
-      ],
-      [
-        { text: fSub ? "🔓 إيقاف الاشتراك الإجباري" : "🔒 تفعيل الاشتراك الإجباري", callback_data: "adm_fsub_toggle" },
-        { text: "📢 قناة الاشتراك الإجباري", callback_data: "adm_fsub_edit" }
-      ],
-      [
-        { text: "📂 إدارة بوتاتي", callback_data: "adm_my_bots" }
-      ],
-      [
-        { text: "🤖 نص صناعة البوتات", callback_data: "adm_bot_dev" },
-        { text: adEnabled ? "🔕 إيقاف الإعلان الممول" : "📢 تفعيل الإعلان الممول", callback_data: "adm_ad_toggle" }
-      ],
-      [
-        { text: "📝 نص تحفيز المعلنين", callback_data: "adm_ad_edit" },
-        { text: "⏱ مدد وأسعار الإعلان", callback_data: "adm_ad_plans" }
-      ],
-      [
-        { text: "📥 طلبات الإعلان الممول", callback_data: "adm_ad_reqs" },
-        { text: "📈 سجلات وإحصائيات الإعلانات", callback_data: "adm_ad_stats" }
-      ],
-      [
-        { text: "🗑 حذف الإعلانات", callback_data: "adm_ad_delete_menu" },
-        { text: maint ? "🟢 إيقاف الصيانة" : "🔴 تشغيل الصيانة", callback_data: "adm_maint_toggle" }
-      ],
-      [
-        { text: "✏️ رسالة الصيانة", callback_data: "adm_maint_msg" },
-        { text: showMenu ? "🙈 إخفاء قائمة المستخدم" : "👁 إظهار قائمة المستخدم", callback_data: "adm_menu_toggle" }
-      ],
-      [
-        { text: "🎛 تفعيل/تعطيل الأزرار", callback_data: "adm_features" },
-        { text: "🎯 متابعة التنبيهات", callback_data: "adm_alerts" }
-      ],
-      [
-        { text: "🗑 إدارة التنبيهات", callback_data: "adm_alerts_manage" },
-        { text: "📨 رسائل الدعم", callback_data: "adm_support" }
-      ],
-      [
-        { text: "❓ إدارة الأسئلة الشائعة", callback_data: "adm_faq" },
-        { text: "📞 تعديل التواصل والدعم", callback_data: "adm_contact" }
-      ],
-      [
-        { text: "⚠️ تصفير قواعد البيانات", callback_data: "adm_reset_db_confirm" },
         { text: "🏠 القائمة الرئيسية", callback_data: "home" }
       ]
     ]
   };
+}
+
+async function adminSectionKeyboard(env, section) {
+  const maint = await setting(env, "maintenance_mode", "0") === "1";
+  const showMenu = await setting(env, "show_menu", "1") === "1";
+  const adEnabled = await setting(env, "ad_enabled", "0") === "1";
+  const fSub = await setting(env, "force_sub_enabled", "0") === "1";
+  const fluctOn = await setting(env, "fluct_alert_enabled", "1") === "1";
+  const sections = {
+    reports: [
+      [{ text: "📊 الإحصائيات", callback_data: "adm_stats" }, { text: "🧾 السجلات", callback_data: "adm_logs" }]
+    ],
+    users: [
+      [{ text: "👤 إدارة المستخدمين (حظر/إزالة)", callback_data: "adm_users" }, { text: "📣 إذاعة رسالة", callback_data: "adm_broadcast" }]
+    ],
+    sham: [
+      [{ text: "💸 طلبات تصريف شام كاش", callback_data: "adm_sham_reqs" }],
+      [{ text: "⚙️ إعدادات الصرافة", callback_data: "adm_sham_config" }, { text: "🔗 رابط شام كاش", callback_data: "adm_sham_link" }]
+    ],
+    rates: [
+      [{ text: "📡 تحديث الأسعار", callback_data: "adm_sync" }],
+      [{ text: "⚙️ الوضع التلقائي", callback_data: "adm_auto" }, { text: "✋ الوضع اليدوي", callback_data: "adm_manual" }],
+      [{ text: "💱 تعديل سعر عملة", callback_data: "adm_setrate" }, { text: "🥇 تعديل سعر الذهب", callback_data: "adm_setgold" }],
+      [{ text: "⚡ نسبة التقلب والنشر", callback_data: "adm_fluct_cfg" }, { text: fluctOn ? "📉 إيقاف نشر التقلبات" : "📈 تفعيل نشر التقلبات", callback_data: "adm_fluct_toggle" }]
+    ],
+    ads: [
+      [{ text: adEnabled ? "🔕 إيقاف الإعلان الممول" : "📢 تفعيل الإعلان الممول", callback_data: "adm_ad_toggle" }],
+      [{ text: "📝 نص تحفيز المعلنين", callback_data: "adm_ad_edit" }, { text: "⏱ مدد وأسعار الإعلان", callback_data: "adm_ad_plans" }],
+      [{ text: "📥 طلبات الإعلان الممول", callback_data: "adm_ad_reqs" }, { text: "📈 سجلات وإحصائيات الإعلانات", callback_data: "adm_ad_stats" }],
+      [{ text: "🗑 حذف الإعلانات", callback_data: "adm_ad_delete_menu" }]
+    ],
+    bots: [
+      [{ text: "📂 إدارة بوتاتي", callback_data: "adm_my_bots" }, { text: "🤖 نص صناعة البوتات", callback_data: "adm_bot_dev" }]
+    ],
+    support: [
+      [{ text: "🎯 متابعة التنبيهات", callback_data: "adm_alerts" }, { text: "🗑 إدارة التنبيهات", callback_data: "adm_alerts_manage" }],
+      [{ text: "📨 رسائل الدعم", callback_data: "adm_support" }],
+      [{ text: "❓ إدارة الأسئلة الشائعة", callback_data: "adm_faq" }, { text: "📞 تعديل التواصل والدعم", callback_data: "adm_contact" }]
+    ],
+    settings: [
+      [{ text: fSub ? "🔓 إيقاف الاشتراك الإجباري" : "🔒 تفعيل الاشتراك الإجباري", callback_data: "adm_fsub_toggle" }, { text: "📢 قناة الاشتراك الإجباري", callback_data: "adm_fsub_edit" }],
+      [{ text: maint ? "🟢 إيقاف الصيانة" : "🔴 تشغيل الصيانة", callback_data: "adm_maint_toggle" }, { text: "✏️ رسالة الصيانة", callback_data: "adm_maint_msg" }],
+      [{ text: showMenu ? "🙈 إخفاء قائمة المستخدم" : "👁 إظهار قائمة المستخدم", callback_data: "adm_menu_toggle" }, { text: "🎛 تفعيل/تعطيل الأزرار", callback_data: "adm_features" }],
+      [{ text: "⚠️ تصفير قواعد البيانات", callback_data: "adm_reset_db_confirm" }]
+    ]
+  };
+  const rows = sections[section];
+  if (!rows) return null;
+  return { inline_keyboard: [...rows, [{ text: "⬅️ رجوع إلى لوحة الإدارة", callback_data: "adm_panel" }]] };
 }
 
 async function setState(env, id, state, data = {}) {
