@@ -4053,11 +4053,15 @@ async function adminShamRequestsView(env, status="pending", period="choose") {
   if(per==="choose") text+="اختر الفترة الزمنية لعرض العمليات.";
   else if(!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
   const rows=[
-    [{text:"⏳ قيد المراجعة ("+countMap.pending+")",callback_data:"adm_sham_status_pending"},{text:"✅ مكتملة ("+countMap.completed+")",callback_data:"adm_sham_status_completed"},{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_status_rejected"}],
-    [{text:"📅 اليوم",callback_data:"adm_sham_period_"+st+"_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_sham_period_"+st+"_week"}],
-    [{text:"📆 هذا الشهر",callback_data:"adm_sham_period_"+st+"_month"},{text:"📊 هذه السنة",callback_data:"adm_sham_period_"+st+"_year"}],
-    [{text:"📚 كل الفترات",callback_data:"adm_sham_period_"+st+"_all"}]
+    [{text:"⏳ قيد المراجعة ("+countMap.pending+")",callback_data:"adm_sham_status_pending"},{text:"✅ مكتملة ("+countMap.completed+")",callback_data:"adm_sham_status_completed"},{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_status_rejected"}]
   ];
+  if(per==="choose"){
+    rows.push(
+      [{text:"📅 اليوم",callback_data:"adm_sham_period_"+st+"_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_sham_period_"+st+"_week"}],
+      [{text:"📆 هذا الشهر",callback_data:"adm_sham_period_"+st+"_month"},{text:"📊 هذه السنة",callback_data:"adm_sham_period_"+st+"_year"}],
+      [{text:"📚 كل الفترات",callback_data:"adm_sham_period_"+st+"_all"}]
+    );
+  }
   const shortAmount=value=>{
     const n=Number(value);
     if(!Number.isFinite(n))return "—";
