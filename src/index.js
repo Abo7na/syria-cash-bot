@@ -6308,7 +6308,7 @@ async function handleUpdate(env, request, ctx) {
 
 function receiptPage(token){
   const safeToken=JSON.stringify(token);
-  return \`<!doctype html><html lang="ar" dir="rtl"><head>
+  return `<!doctype html><html lang="ar" dir="rtl"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#102f43"><title>Syria Cash | Receipt</title>
 <style>
@@ -6393,7 +6393,7 @@ function makeCanvas(){
 document.getElementById("download").onclick=()=>{try{const c=makeCanvas(),a=document.createElement("a");a.download="syria-cash-receipt.png";a.href=c.toDataURL("image/png");a.click();}catch(e){set("msg","تعذر إنشاء الصورة على هذا الجهاز.");}};
 document.getElementById("send").onclick=async()=>{const b=document.getElementById("send");b.disabled=true;set("msg","جارٍ إرسال الإيصال...");try{const blob=await new Promise(ok=>makeCanvas().toBlob(ok,"image/png"));if(!blob)throw Error("تعذر إنشاء الصورة");const r=await fetch("/receipt/"+token,{method:"POST",headers:{"content-type":"image/png"},body:blob});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"تعذر الإرسال");set("msg","✅ تم إرسال صورة الإيصال إلى Telegram. ستعود إلى المحادثة الآن.");document.getElementById("download").disabled=true;if(tgApp)setTimeout(()=>tgApp.close(),900);}catch(e){set("msg","⚠️ "+e.message);b.disabled=false;}};
 load().catch(e=>{set("msg",e.message);document.getElementById("send").disabled=true;document.getElementById("download").disabled=true;});
-</script></body></html>\`;
+</script></body></html>`;
 }
 function adminPage(adminPath) {
   const safeBase = JSON.stringify(adminPath);
