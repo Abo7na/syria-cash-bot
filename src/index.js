@@ -743,6 +743,9 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN customer_confirmed_at TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN total_to_send REAL");
     await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN processed_by TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN refund_status TEXT NOT NULL DEFAULT 'not_applicable'");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN refund_completed_at TEXT");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN refund_processed_by TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE broadcast_jobs ADD COLUMN photo_file_id TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE broadcast_jobs ADD COLUMN extra_photos_json TEXT NOT NULL DEFAULT '[]'");
 
@@ -1229,7 +1232,13 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
         : (en?"Not transferred yet — awaiting processing":"لم يتم التحويل بعد — بانتظار التنفيذ");
     const customerTotalLabel=completed
       ? (en?"TOTAL RECEIVED FROM CUSTOMER (INCLUDING FEES)":"إجمالي المبلغ المستلم من العميل (شاملاً الأجور)")
-      : (en?"TOTAL DUE FROM CUSTOMER (INCLUDING FEES)":"إجمالي المبلغ المطلوب من العميل (شاملاً الأجور)");
+      : rejected
+        ? (en?"FULL AMOUNT TO BE REFUNDED":"إجمالي المبلغ المُعاد للعميل")
+        : (en?"TOTAL DUE FROM CUSTOMER (INCLUDING FEES)":"إجمالي المبلغ المطلوب من العميل (شاملاً الأجور)");
+    const refundDone=String(x.refund_status||"").toLowerCase()==="refunded";
+    const refundLabel=refundDone
+      ? (en?"Full refund completed":"تم إرجاع كامل المبلغ للعميل")
+      : (en?"Refund pending — full amount will be returned":"بانتظار إعادة المبلغ بالكامل دون اقتطاع");
     const field=(label,value)=>"▪️ <b>"+label+"</b>\n"+value;
     body="💱 <b>"+(en?"CURRENCY EXCHANGE":"تفاصيل عملية الصرافة")+" #"+id+"</b>\n"+divider+"\n\n"+
       section("📌",en?"STATUS":"حالة العملية","<b>"+esc(statuses[x.status]||x.status||"—")+"</b>")+"\n\n"+
@@ -1241,7 +1250,7 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
       field(en?"Fee payment method":"طريقة دفع الأجور",esc(feeMode))+"\n\n"+
       field(en?"Amount used for exchange":"المبلغ الخاضع للتصريف","<b>"+money(x.conversion_amount??x.send_amount_num??x.sent_amount,from)+"</b>")+"\n\n"+
       divider+"\n\n"+
-      "💰 <b>"+esc(customerTotalLabel)+"</b>\n<b>🟡 "+money(x.total_to_send??x.sent_amount,from)+"</b>\n\n"+
+      "💰 <b>"+esc(customerTotalLabel)+"</b>\n<b>🟡 "+money(x.total_to_send??x.sent_amount,from)+"</b>\n"+(rejected?"\n"+section("↩️",en?"REFUND STATUS":"حالة إعادة المبلغ","<b>"+(refundDone?"🟢 ":"🟡 ")+esc(refundLabel)+"</b>")+"\n":"\n")+
       divider+"\n\n"+
       "💱 <b>"+(en?"TRANSFER DETAILS":"تفاصيل التحويل")+"</b>\n\n"+
       field(en?"Expected amount":"المبلغ المتوقع","<b>"+money(x.expected_receive,to)+"</b>")+"\n\n"+
@@ -1282,6 +1291,8 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
   if(kind==="sham"){
     receipt.sentAmount=x.sent_amount;
     receipt.totalAmount=x.total_to_send??x.sent_amount;
+    receipt.refundStatus=statusCode==="rejected"?(String(x.refund_status||"").toLowerCase()==="refunded"?"refunded":"pending"):"not_applicable";
+    receipt.refundAmount=statusCode==="rejected"?(x.total_to_send??x.sent_amount):null;
     receipt.fromCurrency=x.from_currency||x.currency_code||"";
     receipt.toCurrency=x.to_currency||"";
     receipt.expectedAmount=x.expected_receive;
@@ -1290,7 +1301,8 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
       [en?"Exchange fees":"أجور التصريف",money(x.fee_amount,x.fee_currency||receipt.fromCurrency)],
       [en?"Fee method":"طريقة دفع الأجور",feeMode],
       [en?"Amount used for exchange":"المبلغ الخاضع للتصريف",money(x.conversion_amount??x.send_amount_num??x.sent_amount,receipt.fromCurrency)],
-      [statusCode==="completed"?(en?"Total received including fees":"إجمالي المبلغ المستلم شاملاً الأجور"):(en?"Total due including fees":"إجمالي المبلغ المطلوب شاملاً الأجور"),money(x.total_to_send??x.sent_amount,receipt.fromCurrency)],
+      [statusCode==="completed"?(en?"Total received including fees":"إجمالي المبلغ المستلم شاملاً الأجور"):statusCode==="rejected"?(en?"Full amount to be refunded":"إجمالي المبلغ المُعاد للعميل"):(en?"Total due including fees":"إجمالي المبلغ المطلوب شاملاً الأجور"),money(x.total_to_send??x.sent_amount,receipt.fromCurrency)],
+      ...(statusCode==="rejected"?[[en?"Refund status":"حالة إعادة المبلغ",String(x.refund_status||"").toLowerCase()==="refunded"?(en?"Full refund completed":"تم إرجاع كامل المبلغ للعميل"):(en?"Pending — full amount will be returned":"بانتظار إعادة المبلغ بالكامل دون اقتطاع")]]:[]),
       [en?"Expected amount":"المبلغ المتوقع",money(x.expected_receive,receipt.toCurrency)],
       [en?"Delivered amount":"المبلغ المستلم فعلياً",statusCode==="completed"?money(x.delivered_amount,receipt.toCurrency):(en?"Not transferred":"لم يتم التحويل")],
       [en?"Exchange rate":"سعر التحويل",x.applied_rate===null||x.applied_rate===undefined?"—":"1 "+receipt.fromCurrency+" = "+fmt(x.applied_rate,8)+" "+receipt.toCurrency],
@@ -4024,7 +4036,8 @@ async function adminShamRequestsView(env) {
       text += `${completed ? "✅" : "❌"} <b>طلب #${x.id} — ${stLabel}</b>
 العميل: <code>${esc(x.telegram_id)}</code>
 المسار: ${esc(x.from_currency || x.currency_code)} → ${esc(x.to_currency || "—")}
-المدفوع: ${fmt(x.sent_amount, 2)} | المستلم: ${esc(x.delivered_amount || "—")}
+المدفوع: ${fmt(x.total_to_send ?? x.sent_amount, shamCurrencyDecimals(x.from_currency || x.currency_code))} ${esc(x.from_currency || x.currency_code)}
+${completed ? `المحوّل: ${esc(x.delivered_amount || "—")}` : `الاسترداد: <b>${String(x.refund_status || "").toLowerCase() === "refunded" ? "تم بالكامل" : "بانتظار التأكيد"}</b>`}
 رقم العملية: <code>${esc(x.tx_id)}</code>\n\n`;
     }
   }
@@ -4035,6 +4048,11 @@ async function adminShamRequestsView(env) {
       { text: `✅ اعتماد وإرسال #${x.id}`, callback_data: `adm_sham_ok_${x.id}` },
       { text: `❌ رفض #${x.id}`, callback_data: `adm_sham_no_${x.id}` }
     ]);
+  }
+  for (const x of rList) {
+    if (x.status === "rejected" && String(x.refund_status || "").toLowerCase() !== "refunded") {
+      rows.push([{ text: `↩️ تأكيد إعادة كامل المبلغ #${x.id}`, callback_data: `adm_sham_refund_${x.id}` }]);
+    }
   }
   rows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
   return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
@@ -4078,7 +4096,7 @@ ${cleanNote ? `📝 ملاحظة الإدارة: ${esc(cleanNote)}\n` : ""}🕒 
   }
 
   const rejected = await database(env).prepare(
-    "UPDATE sham_exchanges SET status='rejected', completed_at=?, processed_by=? WHERE id=? AND status='pending'"
+    "UPDATE sham_exchanges SET status='rejected', completed_at=?, processed_by=?, refund_status='pending' WHERE id=? AND status='pending'"
   ).bind(now(), String(processedBy || ""), exId).run();
   if (!rejected.meta?.changes) return { ok: false, error: "تم التعامل مع الطلب مسبقاً" };
   await log(env, "sham_exchange_reject", `id=${exId}`);
@@ -4087,10 +4105,12 @@ ${cleanNote ? `📝 ملاحظة الإدارة: ${esc(cleanNote)}\n` : ""}🕒 
 ━━━━━━━━━━━━━━━━━━
 🧾 رقم الطلب: <b>#${exId}</b>
 💱 مسار التصريف: <b>${esc(exRow.from_currency || exRow.currency_code)} → ${esc(exRow.to_currency || "—")}</b>
-📤 المبلغ المسجل: <b>${fmt(exRow.sent_amount, 2)} ${esc(exRow.from_currency || exRow.currency_code)}</b>
-🧾 رقم العملية: <code>${esc(exRow.tx_id)}</code>
+📤 المبلغ المدفوع: <b>${fmt(exRow.total_to_send ?? exRow.sent_amount, shamCurrencyDecimals(exRow.from_currency || exRow.currency_code))} ${esc(exRow.from_currency || exRow.currency_code)}</b>
 
-يرجى مراجعة بيانات التحويل والتواصل مع الإدارة إذا كنت تعتقد أن الرفض حدث بالخطأ.`);
+💚 ستُعيد الإدارة كامل المبلغ المدفوع شاملاً أجور التصريف، دون أي اقتطاع.
+⏳ حالة الاسترداد: بانتظار إعادة المبلغ. سنرسل لك تأكيداً فور إتمام الإرجاع.
+
+🧾 رقم العملية: <code>${esc(exRow.tx_id)}</code>`);
   } catch {}
   return { ok: true, status: "rejected" };
 }
@@ -6131,6 +6151,21 @@ async function handleCallback(env, c, publicOrigin) {
       `✅ <b>اعتماد طلب تصريف شام كاش #${exId}</b>\n\nأرسل الآن المبلغ الذي قمت بتحويله للعميل (ويمكنك إضافة ملاحظة بعد علامة | ):\nمثال:\n<code>1,250,000 ل.س | تم التحويل عبر شام كاش</code>`,
       { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_sham_reqs" }]] }
     );
+    return;
+  }
+
+  if (data.startsWith("adm_sham_refund_")) {
+    const exId = Number(data.slice("adm_sham_refund_".length));
+    if (!Number.isInteger(exId) || exId <= 0) return;
+    const row = await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='rejected' AND refund_status='pending'").bind(exId).first();
+    if (!row) { await edit(env, chat, messageId, "⚠️ العملية غير موجودة أو تم تأكيد الاسترداد مسبقاً.", await adminKeyboard(env)); return; }
+    const refundedAt = now();
+    const upd = await database(env).prepare("UPDATE sham_exchanges SET refund_status='refunded', refund_completed_at=?, refund_processed_by=? WHERE id=? AND status='rejected' AND refund_status='pending'").bind(refundedAt, String(id), exId).run();
+    if (!upd.meta?.changes) { await edit(env, chat, messageId, "⚠️ تم تأكيد الاسترداد مسبقاً أو تغيرت حالة العملية.", await adminKeyboard(env)); return; }
+    await log(env, "sham_exchange_refund", `id=${exId};amount=${row.total_to_send ?? row.sent_amount};currency=${row.from_currency || row.currency_code}`);
+    await send(env, row.telegram_id, `💚 <b>تمت إعادة كامل المبلغ إليك</b>\n━━━━━━━━━━━━━━━━━━\n🧾 رقم العملية: <b>#${exId}</b>\n💰 المبلغ المُعاد بالكامل: <b>${fmt(row.total_to_send ?? row.sent_amount, shamCurrencyDecimals(row.from_currency || row.currency_code))} ${esc(row.from_currency || row.currency_code)}</b>\n✅ تم إرجاع المبلغ شاملاً أجور التصريف، دون أي اقتطاع.\n🙏 نعتذر عن تعذّر تنفيذ العملية ونشكرك على ثقتك بـ <b>Syria Cash</b>.`).catch(() => {});
+    const view = await adminShamRequestsView(env);
+    await edit(env, chat, messageId, `✅ تم تسجيل إعادة كامل المبلغ للعميل في العملية #${exId}.\n\n` + view.text, view.keyboard);
     return;
   }
 
