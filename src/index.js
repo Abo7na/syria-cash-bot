@@ -915,6 +915,88 @@ async function activity(env, id, action, details = "") {
   `).bind(String(id), action, String(details).slice(0, 300), now()).run();
 }
 
+async function userOperationsView(env, userId, lang = "ar") {
+  const en = lang === "en";
+  const [shamRes, adRes] = await Promise.all([
+    database(env).prepare(`
+      SELECT id, from_currency, to_currency, sent_amount, expected_receive,
+             delivered_amount, status, created_at, completed_at
+      FROM sham_exchanges
+      WHERE telegram_id=?
+      ORDER BY id DESC
+      LIMIT 15
+    `).bind(String(userId)).all(),
+    database(env).prepare(`
+      SELECT id, duration_label, price_text, status, created_at, payment_tx_id
+      FROM ad_requests
+      WHERE telegram_id=?
+      ORDER BY id DESC
+      LIMIT 15
+    `).bind(String(userId)).all()
+  ]);
+
+  const items = [
+    ...(shamRes.results || []).map(x => ({ kind: "sham", id: x.id, date: x.created_at, row: x })),
+    ...(adRes.results || []).map(x => ({ kind: "ad", id: x.id, date: x.created_at, row: x }))
+  ].sort((a, b) => {
+    const diff = new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime();
+    return diff || Number(b.id) - Number(a.id);
+  }).slice(0, 15);
+
+  if (!items.length) {
+    return {
+      text: en ? "📋 <b>My Operations</b>\\n\\nYou have no recorded operations yet." : "📋 <b>سجل عملياتي</b>\\n\\nلا توجد لديك عمليات مسجلة حتى الآن.",
+      keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true })
+    };
+  }
+
+  const statusLabel = (status, kind) => {
+    const labels = {
+      pending: en ? "Under review" : "قيد المراجعة",
+      completed: en ? "Completed" : "مكتملة",
+      rejected: en ? "Rejected" : "مرفوضة",
+      pending_payment: en ? "Awaiting payment" : "بانتظار الدفع",
+      payment_review: en ? "Payment under review" : "التحقق من الدفع",
+      payment_rejected: en ? "Payment rejected" : "إثبات الدفع مرفوض",
+      approved: en ? "Published" : "تم النشر",
+      processing: en ? "Processing" : "قيد المعالجة",
+      needs_review: en ? "Needs review" : "تحتاج مراجعة",
+      expired: en ? "Expired" : "منتهية"
+    };
+    return labels[status] || status || (en ? "Unknown" : "غير معروف");
+  };
+
+  let text = en
+    ? "📋 <b>My Operations</b>\\nYour latest 15 recorded requests:"
+    : "📋 <b>سجل عملياتي</b>\\nآخر 15 عملية مسجلة لديك:";
+  for (const item of items) {
+    const x = item.row;
+    const date = fmtSyriaTime(item.date);
+    if (item.kind === "sham") {
+      const from = x.from_currency || "—";
+      const to = x.to_currency || "—";
+      text += `\\n\\n━━━━━━━━━━━━━━━━━━\\n💸 <b>${en ? "Sham Cash exchange" : "تصريف شام كاش"} #${x.id}</b>
+💱 ${en ? "Route" : "المسار"}: <b>${esc(from)} → ${esc(to)}</b>
+📤 ${en ? "Sent" : "المرسل"}: <b>${fmt(x.sent_amount, shamCurrencyDecimals(from))} ${esc(from)}</b>
+💰 ${en ? "Expected" : "المتوقع"}: <b>${fmt(x.expected_receive || 0, shamCurrencyDecimals(to))} ${esc(to)}</b>
+${x.delivered_amount ? `✅ ${en ? "Delivered" : "المحوّل فعلياً"}: <b>${esc(x.delivered_amount)}</b>\\n` : ""}📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "sham")}</b>
+🕒 ${esc(date)}`;
+    } else {
+      text += `\\n\\n━━━━━━━━━━━━━━━━━━\\n📣 <b>${en ? "Sponsored ad" : "إعلان ممول"} #${x.id}</b>
+📦 ${en ? "Plan" : "الباقة"}: <b>${esc(x.duration_label || "—")}</b>
+💵 ${en ? "Fee" : "الرسوم"}: <b>${esc(x.price_text || "—")}</b>
+📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "ad")}</b>
+🕒 ${esc(date)}`;
+    }
+  }
+
+  return {
+    text: safeHtmlSlice(text, 3900),
+    keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true })
+  };
+}
+
+
 async function tg(env, method, payload) {
   if (!env.BOT_TOKEN) throw Error("BOT_TOKEN secret is missing");
 
@@ -1627,6 +1709,7 @@ async function menu(env, lang = "ar") {
   if (fCalc) items.push({ text: en ? "🧮 Currency calculator" : "🧮 حاسبة العملات", callback_data: "calc" });
   if (fGoldCalc) items.push({ text: en ? "⚖️ Gold calculator" : "⚖️ حاسبة الذهب", callback_data: "goldcalc" });
   if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف عبر شام كاش", callback_data: "sham_exchange" });
+  items.push({ text: en ? "📋 My Operations" : "📋 سجل عملياتي", callback_data: "my_operations" });
   if (fAlerts) items.push({ text: en ? "🎯 Alerts (New/Manage)" : "🎯 التنبيهات (إنشاء/إدارة)", callback_data: "hub_alerts" });
   if (fAds) items.push({ text: en ? "📣 Ads (Order/My Ads)" : "📣 الإعلانات (طلب/إعلاناتي)", callback_data: "hub_ads" });
   if (fBotsHub) items.push({ text: en ? "🤖 Bots & Services" : "🤖 البوتات والخدمات", callback_data: "hub_bots" });
@@ -4651,6 +4734,13 @@ async function handleCallback(env, c, publicOrigin) {
   if (reqFeat && !(await isFeatureEnabled(env, reqFeat))) {
     await clearState(env, id);
     await edit(env, chat, messageId, featureDisabledMsg(lang), actionBar(lang, { back: "home", cancel: false, includeHome: true }));
+    return;
+  }
+
+  if (data === "my_operations") {
+    await clearState(env, id);
+    const view = await userOperationsView(env, id, lang);
+    await edit(env, chat, messageId, view.text, view.keyboard);
     return;
   }
 
