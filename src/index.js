@@ -1783,7 +1783,16 @@ async function upsertUser(env, u) {
     ON CONFLICT(telegram_id) DO UPDATE SET
       username=excluded.username,
       first_name=excluded.first_name,
-      last_seen=excluded.last_seen
+      last_seen=CASE
+        WHEN users.last_seen IS NULL
+          OR julianday(excluded.last_seen) >= julianday(users.last_seen) + (5.0 / 1440.0)
+        THEN excluded.last_seen
+        ELSE users.last_seen
+      END
+    WHERE users.username IS NOT excluded.username
+      OR users.first_name IS NOT excluded.first_name
+      OR users.last_seen IS NULL
+      OR julianday(excluded.last_seen) >= julianday(users.last_seen) + (5.0 / 1440.0)
   `).bind(String(u.id), u.username || "", u.first_name || "", ts, ts).run();
 }
 
