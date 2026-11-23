@@ -3646,7 +3646,23 @@ async function adminUsersView(env) {
   return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
 }
 
-async function adminStats(env, advanceJobs = false) {
+function adminPeriodKeyboard(kind) {
+  return {inline_keyboard:[
+    [{text:"📅 اليوم",callback_data:"adm_"+kind+"_period_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_"+kind+"_period_week"}],
+    [{text:"📆 هذا الشهر",callback_data:"adm_"+kind+"_period_month"},{text:"📊 هذه السنة",callback_data:"adm_"+kind+"_period_year"}],
+    [{text:"📚 كل الفترات",callback_data:"adm_"+kind+"_period_all"}],
+    [{text:"⬅️ العودة إلى الإحصائيات والسجلات",callback_data:"adm_section_reports"}]
+  ]};
+}
+
+function adminPeriodSql(period, column="created_at") {
+  if(period==="today") return " AND date("+column+",'+3 hours')=date('now','+3 hours')";
+  if(period==="week") return " AND date("+column+",'+3 hours')>=date('now','+3 hours','-'||((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7)||' days') AND date("+column+",'+3 hours')<date('now','+3 hours','+1 day')";
+  if(period==="month") return " AND date("+column+",'+3 hours')>=date('now','+3 hours','start of month') AND date("+column+",'+3 hours')<date('now','+3 hours','start of month','+1 month')";
+  if(period==="year") return " AND date("+column+",'+3 hours')>=date('now','+3 hours','start of year') AND date("+column+",'+3 hours')<date('now','+3 hours','start of year','+1 year')";
+  return "";
+}
+async function adminStats(env, advanceJobs = false, period="all") {
   await expireSponsoredAdIfNeeded(env);
   if (advanceJobs) {
     await processBroadcastJobs(env, 4000);
@@ -3654,10 +3670,7 @@ async function adminStats(env, advanceJobs = false) {
 
   const total = await database(env).prepare("SELECT COUNT(*) n FROM users").first();
   const banned = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=1").first();
-  const since1d = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-  const since7d = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
-  const day = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=0 AND last_seen>=?").bind(since1d).first();
-  const week = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=0 AND last_seen>=?").bind(since7d).first();
+  const active = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=0"+adminPeriodSql(period,"last_seen")).first();
   const alerts = await database(env).prepare("SELECT COUNT(*) n FROM price_alerts WHERE active=1").first();
   const support = await database(env).prepare("SELECT COUNT(*) n FROM support_messages WHERE status='new'").first();
   const pendingAds = await database(env).prepare("SELECT COUNT(*) n FROM ad_requests WHERE status='pending'").first();
@@ -3677,11 +3690,12 @@ async function adminStats(env, advanceJobs = false) {
     revLine = [...adMeta.revenueByUnit.entries()].map(([u, v]) => `${fmt(v)} ${esc(u)}`).join(" | ");
   }
 
+  const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات"}[period]||"كل الفترات";
   return safeHtmlSlice(`📊 <b>إحصائيات Syria Cash الشاملة</b>
+🗓️ الفترة: <b>${periodLabel}</b>
 ━━━━━━━━━━━━━━━━━━
 👥 إجمالي المستخدمين: <b>${total?.n || 0}</b> | 🚫 المحظورون: <b>${banned?.n || 0}</b>
-🟢 نشطون خلال 24 ساعة: <b>${day?.n || 0}</b>
-📅 نشطون خلال 7 أيام: <b>${week?.n || 0}</b>
+🟢 المستخدمون النشطون ضمن الفترة: <b>${active?.n || 0}</b>
 🎯 التنبيهات النشطة: <b>${alerts?.n || 0}</b>
 📨 رسائل الدعم الجديدة: <b>${support?.n || 0}</b>
 💸 طلبات شام كاش المعلقة: <b>${pendingSham?.n || 0}</b>
