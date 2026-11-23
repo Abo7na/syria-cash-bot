@@ -4094,7 +4094,7 @@ async function adminMyBotsView(env) {
 async function adminShamRequestsView(env, status="pending", period="choose") {
   const allowed=["pending","completed","rejected","refund_pending"];
   const st=allowed.includes(status)?status:"pending";
-  const per=["today","week","month","year","all"].includes(period)?period:"choose";
+  const per=["today","week","month","year","all","choose","status"].includes(period)?period:"status";
   let dateSql="";
   if(per==="today") dateSql=" AND date(created_at,'+3 hours')=date('now','+3 hours')";
   if(per==="week") dateSql=" AND date(created_at,'+3 hours')>=date('now','+3 hours','-'||((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7)||' days') AND date(created_at,'+3 hours')<date('now','+3 hours','+'||(7-((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7))||' days')";
@@ -4113,13 +4113,15 @@ async function adminShamRequestsView(env, status="pending", period="choose") {
     rejected:"status IN ('rejected','payment_rejected') AND refund_status='refunded'",
     refund_pending:"status IN ('rejected','payment_rejected') AND refund_status='pending'"
   }[st];
-  const rr=per==="choose"?{results:[]}:await database(env).prepare("SELECT id,sent_amount,total_to_send,currency_code,from_currency,status,created_at,refund_status FROM sham_exchanges WHERE "+statusSql+dateSql+" ORDER BY id DESC LIMIT 30").all();
+  const rr=(per==="choose"||per==="status")?{results:[]}:await database(env).prepare("SELECT id,sent_amount,total_to_send,currency_code,from_currency,status,created_at,refund_status FROM sham_exchanges WHERE "+statusSql+dateSql+" ORDER BY id DESC LIMIT 30").all();
   const list=rr.results||[];
   const title={pending:"⏳ طلبات قيد المراجعة",completed:"✅ عمليات مكتملة",rejected:"❌ مرفوضة وتمت إعادة مبالغها",refund_pending:"↩️ بانتظار إعادة المبلغ"}[st];
-  const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات",choose:"اختر الفترة"}[per];
-  let text="📋 <b>سجل طلبات تصريف شام كاش</b>\n"+title+"\nالفترة: <b>"+periodLabel+"</b>\n\n";
+  const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات",choose:"اختر الفترة",status:""}[per];
+  let text="📋 <b>سجل طلبات تصريف شام كاش</b>\\n";
+  if(per==="status") text+="اختر تصنيف العمليات التي تريد عرضها.";
+  else text+=title+"\\nالفترة: <b>"+periodLabel+"</b>\\n\\n";
   if(per==="choose") text+="اختر الفترة الزمنية لعرض العمليات.";
-  else if(!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
+  else if(per!=="status"&&!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
   const rows=[
     [{text:"⏳ قيد المراجعة ("+countMap.pending+")",callback_data:"adm_sham_status_pending"},{text:"✅ مكتملة ("+countMap.completed+")",callback_data:"adm_sham_status_completed"}],
     [{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_status_rejected"},{text:"↩️ بانتظار الإعادة ("+countMap.refund_pending+")",callback_data:"adm_sham_status_refund_pending"}]
@@ -6300,7 +6302,7 @@ async function handleCallback(env, c, publicOrigin) {
 
   if (data === "adm_sham_reqs" || data.startsWith("adm_sham_list_") || data.startsWith("adm_sham_period_") || data.startsWith("adm_sham_status_")) {
     const validStatuses=["pending","completed","rejected","refund_pending"];
-    let status="pending", period="choose";
+    let status="pending", period="status";
     if(data.startsWith("adm_sham_list_")) {
       const match=data.match(/^adm_sham_list_(pending|completed|rejected|refund_pending)_(today|week|month|year|all)$/);
       if(match){status=match[1];period=match[2];}
@@ -6310,6 +6312,7 @@ async function handleCallback(env, c, publicOrigin) {
     } else if(data.startsWith("adm_sham_status_")) {
       const requested=data.slice("adm_sham_status_".length);
       status=validStatuses.includes(requested)?requested:"pending";
+      period="choose";
     }
     const view=await adminShamRequestsView(env,status,period);
     await edit(env,chat,messageId,view.text,view.keyboard);
