@@ -1204,33 +1204,49 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
   if(!x)return {text:en?"Operation not found or not yours.":"العملية غير موجودة أو لا تخصك.",keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`)};
   const statuses={pending:en?"Under review":"قيد المراجعة",completed:en?"Completed":"مكتملة",rejected:en?"Rejected":"مرفوضة",pending_payment:en?"Awaiting payment":"بانتظار الدفع",payment_review:en?"Payment under review":"التحقق من الدفع",payment_rejected:en?"Payment rejected":"إثبات الدفع مرفوض",approved:en?"Published":"تم النشر",processing:en?"Processing":"قيد المعالجة",needs_review:en?"Needs review":"تحتاج مراجعة",new:en?"Awaiting reply":"بانتظار الرد",replied:en?"Replied":"تم الرد"};
   let body="🔎 <b>"+title+" #"+id+"</b>\n━━━━━━━━━━━━━━━━━━\n📌 "+(en?"Request status":"حالة الطلب")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\n🕒 "+esc(fmtSyriaTime(x.created_at));
-  if(kind==="sham")body+="\n💱 "+(en?"Exchange route":"مسار التصريف")+": <b>"+esc(x.from_currency||"—")+" → "+esc(x.to_currency||"—")+"</b>\n📤 "+(en?"Amount sent":"المبلغ المُرسل")+": <b>"+esc(x.sent_amount||"—")+"</b>\n💰 "+(en?"Expected amount":"المبلغ المتوقع")+": <b>"+esc(x.expected_receive||"—")+"</b>\n✅ "+(en?"Amount delivered":"المبلغ الذي تم تحويله")+": <b>"+esc(x.delivered_amount||"—")+"</b>\n🧾 "+(en?"Transaction":"رقم العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
+  if(kind==="sham"){
+    const from=String(x.from_currency||x.currency_code||"").trim()||"—";
+    const to=String(x.to_currency||"").trim()||"—";
+    const status=String(x.status||"").toLowerCase();
+    const rejected=status==="rejected"||status==="payment_rejected";
+    const completed=status==="completed";
+    const currencyName=code=>({SYP:en?"Syrian pound (SYP)":"ليرة سورية (SYP)",USD:en?"US dollar (USD)":"دولار أمريكي (USD)",TRY:en?"Turkish lira (TRY)":"ليرة تركية (TRY)"}[String(code||"").toUpperCase()]||String(code||"—"));
+    const money=(value,code)=>{
+      if(value===null||value===undefined||String(value).trim()==="")return en?"Not specified":"غير محدد";
+      const n=Number(value),decimals=shamCurrencyDecimals(String(code||"").toUpperCase());
+      const amount=Number.isFinite(n)?fmt(n,decimals):String(value);
+      return amount+" "+currencyName(code);
+    };
+    const feeMode=x.fee_mode==="separate"?(en?"Paid separately":"تُدفع بشكل منفصل"):x.fee_mode==="deduct"?(en?"Deducted from sent amount":"مخصومة من المبلغ المُرسل"):(en?"Not specified":"غير محددة");
+    const deliveredLabel=completed
+      ? money(x.delivered_amount,to)
+      : rejected
+        ? (en?"Not transferred — request rejected":"لم يتم التحويل — الطلب مرفوض")
+        : (en?"Not transferred yet — awaiting processing":"لم يتم التحويل بعد — بانتظار التنفيذ");
+    body="💱 <b>"+(en?"CURRENCY EXCHANGE":"إيصال صرافة")+" #"+id+"</b>\n━━━━━━━━━━━━━━━━━━\n"+
+      (en?"Status":"الحالة")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\n"+
+      (en?"Date":"التاريخ")+": "+esc(fmtSyriaTime(x.created_at))+"\n"+
+      "━━━━━━━━━━━━━━━━━━\n"+
+      (en?"CUSTOMER PAYMENT":"المبلغ المدفوع من العميل")+"\n"+
+      "📤 <b>"+money(x.sent_amount,from)+"</b>\n"+
+      (en?"Exchange fees":"أجور التصريف")+": <b>"+money(x.fee_amount, x.fee_currency||from)+"</b>\n"+
+      (en?"Fee method":"طريقة احتساب الأجور")+": "+esc(feeMode)+"\n"+
+      (en?"Amount used for exchange":"المبلغ الخاضع للتصريف")+": <b>"+money(x.conversion_amount??x.send_amount_num??x.sent_amount,from)+"</b>\n"+
+      (en?"Total to pay":"إجمالي المطلوب دفعه")+": <b>"+money(x.total_to_send??x.sent_amount,from)+"</b>\n"+
+      "━━━━━━━━━━━━━━━━━━\n"+
+      (en?"CUSTOMER RECEIPT":"المبلغ المستلم من العميل")+"\n"+
+      (en?"Expected amount":"المبلغ المتوقع")+": <b>"+money(x.expected_receive,to)+"</b>\n"+
+      (en?"Actually transferred":"المبلغ المحوّل فعلياً")+": <b>"+(rejected?"<span>":completed?"":"<span>")+esc(deliveredLabel)+(rejected||!completed?"</span>":"")+"</b>\n"+
+      (en?"Exchange rate":"سعر التحويل")+": <code>1 "+esc(from)+" = "+esc(fmt(x.applied_rate??0,8))+" "+esc(to)+"</code>\n"+
+      "━━━━━━━━━━━━━━━━━━\n"+
+      (en?"Transaction reference":"مرجع العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
+  }
   if(kind==="ad")body+="\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
   if(kind==="support")body+="\n\n<b>"+(en?"Your message":"رسالتك")+":</b>\n"+esc(x.message)+"\n\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
   if(kind==="alert")body+="\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\n🎯 "+(en?"Target price":"السعر المطلوب للتنبيه")+": <b>"+fmt(x.target_price)+" SYP</b>\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
-  const receiptTitle=kind==="sham"?(en?"Currency exchange receipt":"إيصال صرافة"):title;
-  const receipt={language:en?"en":"ar",kind,title:receiptTitle,number:id,status:statuses[x.status]||x.status||"—",statusCode:String(x.status||""),date:fmtSyriaTime(x.created_at),details:[]};
-  if(kind==="sham"){
-    const fromCurrency=String(x.from_currency||x.currency_code||"").trim()||"—";
-    const toCurrency=String(x.to_currency||"").trim()||(en?"Not specified":"غير محددة");
-    receipt.fromCurrency=fromCurrency;
-    receipt.toCurrency=toCurrency;
-    receipt.sentAmount=x.sent_amount??null;
-    receipt.expectedAmount=x.expected_receive??null;
-    receipt.deliveredAmount=x.delivered_amount??null;
-    receipt.details=[
-      [en?"Status":"الحالة",statuses[x.status]||x.status||"—"],
-      [en?"Route":"المسار",fromCurrency+" → "+toCurrency],
-      [en?"Expected amount":"المبلغ المتوقع",String(x.expected_receive??"—")+" "+toCurrency],
-      [en?"Delivered amount":"المبلغ المستلم فعلياً",["rejected","payment_rejected"].includes(String(x.status||"").toLowerCase())?(en?"Not transferred":"لم يتم التحويل"):(String(x.delivered_amount??"—")+" "+toCurrency)]
-    ];
-  }
-  if(kind==="ad") receipt.details=[[en?"Plan":"الباقة",String(x.duration_label||"—")],[en?"Fee":"الرسوم",String(x.price_text||"—")],[en?"Payment reference":"مرجع الدفع",String(x.payment_tx_id||"—")]];
-  if(kind==="support") receipt.details=[[en?"Request":"الطلب",en?"Support request":"طلب دعم"]];
-  if(kind==="alert") receipt.details=[[en?"Currency":"العملة",String(x.currency_code||"—")],[en?"Target price":"السعر المستهدف",String(fmt(x.target_price)+" SYP")],[en?"Direction":"الاتجاه",String(x.direction||"—")]];
-  const receiptUrl=await createReceiptToken(env,userId,receipt,origin);
-  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`,body,receiptUrl)};
-}
+  // Text operation details are kept independent from image receipt generation.
+  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`,body)};
+}}
 
 async function tg(env, method, payload) {
   if (!env.BOT_TOKEN) throw Error("BOT_TOKEN secret is missing");
