@@ -982,6 +982,37 @@ async function accountSummaryView(env,userId,period="all",lang="ar"){
   ]}};
 }
 
+
+async function searchOperationView(env,userId,query,lang="ar"){
+  const en=lang==="en", raw=String(query||"").trim(), value=normalizeDigits(raw);
+  const idMatch=/^\d+$/.test(value)?Number(value):0;
+  const amount=Number(value), hasAmount=value!==""&&Number.isFinite(amount)&&amount>0;
+  if(!raw||raw.length>80)return {text:en?"Enter a valid operation number or amount.":"أدخل رقم عملية أو مبلغاً صحيحاً.",keyboard:{inline_keyboard:[[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+  const specs=[["sham","sham_exchanges","id,sent_amount,currency_code,status,created_at"],["ad","ad_requests","id,price_amount,price_currency,price_text,status,created_at"],["support","support_messages","id,status,created_at"],["alert","price_alerts","id,currency_code,target_price,active,triggered_at,created_at"]];
+  const found=[];
+  for(const spec of specs){
+    const kind=spec[0],table=spec[1],fields=spec[2];
+    if(idMatch){
+      const r=await database(env).prepare("SELECT "+fields+" FROM "+table+" WHERE telegram_id=? AND id=? LIMIT 1").bind(String(userId),idMatch).all();
+      for(const x of r.results||[])found.push({kind,...x});
+    }
+    if(hasAmount&&kind==="sham"){
+      const r=await database(env).prepare("SELECT "+fields+" FROM "+table+" WHERE telegram_id=? AND (CAST(sent_amount AS REAL)=? OR send_amount_num=?) ORDER BY id DESC LIMIT 5").bind(String(userId),amount,amount).all();
+      for(const x of r.results||[])if(!found.some(y=>y.kind===kind&&y.id===x.id))found.push({kind,...x});
+    }
+    if(hasAmount&&kind==="ad"){
+      const r=await database(env).prepare("SELECT "+fields+" FROM "+table+" WHERE telegram_id=? AND price_amount=? ORDER BY id DESC LIMIT 5").bind(String(userId),amount).all();
+      for(const x of r.results||[])if(!found.some(y=>y.kind===kind&&y.id===x.id))found.push({kind,...x});
+    }
+  }
+  found.sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||"")));
+  const results=found.slice(0,10);
+  if(!results.length)return {text:en?"🔎 No matching operations found. Try another number or amount.":"🔎 لم نعثر على عملية مطابقة. جرّب رقم عملية أو مبلغاً آخر.",keyboard:{inline_keyboard:[[{text:en?"🔎 Search again":"🔎 بحث جديد",callback_data:"operation_search"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+  const rows=results.map(x=>[{text:(x.kind==="sham"?"💸 ":x.kind==="ad"?"📣 ":x.kind==="support"?"💬 ":"🎯 ")+(en?"Record ":"عملية ")+x.id+" · "+String(x.status||"").slice(0,12),callback_data:"op_"+x.kind+"_"+x.id}]);
+  rows.push([{text:en?"🔎 Search again":"🔎 بحث جديد",callback_data:"operation_search"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]);
+  return {text:(en?"🔎 <b>Search Results</b>":"🔎 <b>نتائج البحث</b>")+"\n"+(en?"Matches":"النتائج")+": "+results.length,keyboard:{inline_keyboard:rows}};
+}
+
 function operationsSectionKeyboard(lang="ar"){
   const en=lang==="en";
   return {inline_keyboard:[[
