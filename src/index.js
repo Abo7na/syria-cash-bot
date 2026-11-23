@@ -558,10 +558,10 @@ function validateShamCurrencyPair(fromCurrency, toCurrency) {
 
 function classifyShamDirection(fromCurrency, toCurrency) {
   const pair = validateShamCurrencyPair(fromCurrency, toCurrency);
-  // Display convention requested by the project owner: sending USD is shown
-  // as a USD sale; receiving USD is shown as a USD purchase.
-  if (pair.from === "USD") return "sell_usd";
-  if (pair.to === "USD") return "buy_usd";
+  // The shop buys USD when the customer sends USD, and sells USD when
+  // the customer receives USD.
+  if (pair.from === "USD") return "buy_usd";
+  if (pair.to === "USD") return "sell_usd";
   return "cross_exchange";
 }
 
@@ -587,10 +587,11 @@ async function getShamQuote(env, fromCurrency, toCurrency, sendAmount) {
     throw Error(`لا يوجد سعر صالح للعملة ${pair.to}`);
   }
 
-  // SYP is the quote base in exchange_rates. USD direction follows the
-  // explicitly approved display convention; other currencies use cross rates.
-  const fromSide = pair.from === "USD" ? "sell" : "buy";
-  const toSide = pair.to === "USD" ? "buy" : "sell";
+  // When the customer sends USD, the shop buys USD: use the USD buy rate.
+  // When the customer receives USD, the shop sells USD: use the USD sell rate.
+  // Other currencies retain the cross-rate convention.
+  const fromSide = pair.from === "USD" ? "buy" : "buy";
+  const toSide = pair.to === "USD" ? "sell" : "sell";
   const fromSyp = pair.from === "SYP" ? 1 : Number(fromRow[fromSide]);
   const toSyp = pair.to === "SYP" ? 1 : Number(toRow[toSide]);
   const usdRow = pair.from === "USD" ? fromRow : pair.to === "USD" ? toRow : await getRate(env, "USD");
