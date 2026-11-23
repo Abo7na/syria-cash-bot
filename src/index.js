@@ -1376,9 +1376,9 @@ function styledKeyboard(keyboard) {
   return { ...keyboard, inline_keyboard: keyboard.inline_keyboard.map(row => row.map(button => {
     if (!button || button.style || !button.callback_data) return button;
     const data = String(button.callback_data);
-    if (/^adm_sham_list_completed_/.test(data)) return { ...button, style: "success" };
-    if (/^adm_sham_list_rejected_/.test(data)) return { ...button, style: "danger" };
-    if (/^adm_sham_list_pending_/.test(data)) return { ...button, style: "primary" };
+    if (/^adm_sham_(?:list|status)_completed(?:_|$)/.test(data)) return { ...button, style: "success" };
+    if (/^adm_sham_(?:list|status)_rejected(?:_|$)/.test(data)) return { ...button, style: "danger" };
+    if (/^adm_sham_(?:list|status)_pending(?:_|$)/.test(data)) return { ...button, style: "primary" };
     if (/^(sham_confirm_yes|ad_finish_photos)$/.test(data) || /^adm_ad_payok_/.test(data)) return { ...button, style: "success" };
     if (/^(cancel|ad_clear_photos)$/.test(data) || /(?:reject|delete|remove|ban|reset|payno)/i.test(data)) return { ...button, style: "danger" };
     return button;
@@ -4000,9 +4000,9 @@ async function adminMyBotsView(env) {
   return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
 }
 
-async function adminShamRequestsView(env, status="pending", period="all") {
+async function adminShamRequestsView(env, status="pending", period="choose") {
   const st=["pending","completed","rejected"].includes(status)?status:"pending";
-  const per=["today","week","month","year","all"].includes(period)?period:"all";
+  const per=["today","week","month","year","all"].includes(period)?period:"choose";
   let dateSql="";
   if(per==="today") dateSql=" AND date(created_at,'+3 hours')=date('now','+3 hours')";
   if(per==="week") dateSql=" AND date(created_at,'+3 hours')>=date('now','+3 hours','-'||((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7)||' days') AND date(created_at,'+3 hours')<date('now','+3 hours','+'||(7-((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7))||' days')";
@@ -4015,14 +4015,14 @@ async function adminShamRequestsView(env, status="pending", period="all") {
   ]);
   const countMap={pending:Number(pendingCount?.n||0),completed:Number(completedCount?.n||0),rejected:Number(rejectedCount?.n||0)};
   const statusSql={pending:"status IN ('pending','processing','payment_review','pending_payment')",completed:"status IN ('completed','approved')",rejected:"status IN ('rejected','payment_rejected')"}[st];
-  const rr=await database(env).prepare("SELECT id,sent_amount,currency_code,status,created_at FROM sham_exchanges WHERE "+statusSql+dateSql+" ORDER BY id DESC LIMIT 30").all();
+  const rr=per==="choose"?{results:[]}:await database(env).prepare("SELECT id,sent_amount,currency_code,status,created_at FROM sham_exchanges WHERE "+statusSql+dateSql+" ORDER BY id DESC LIMIT 30").all();
   const list=rr.results||[];
   const title={pending:"⏳ طلبات قيد المراجعة",completed:"✅ عمليات مكتملة",rejected:"❌ عمليات مرفوضة"}[st];
-  const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات"}[per];
+  const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات",choose:"اختر الفترة"}[per];
   let text="📋 <b>سجل طلبات تصريف شام كاش</b>\n"+title+"\nالفترة: <b>"+periodLabel+"</b>\n\n";
-  if(!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
+  if(per==="choose") text+="اختر الفترة الزمنية لعرض العمليات.";\n  else if(!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
   const rows=[
-    [{text:"⏳ قيد المراجعة ("+countMap.pending+")",callback_data:"adm_sham_list_pending_"+per},{text:"✅ مكتملة ("+countMap.completed+")",callback_data:"adm_sham_list_completed_"+per},{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_list_rejected_"+per}],
+    [{text:"⏳ قيد المراجعة ("+countMap.pending+")",callback_data:"adm_sham_status_pending"},{text:"✅ مكتملة ("+countMap.completed+")",callback_data:"adm_sham_status_completed"},{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_status_rejected"}],
     [{text:"📅 اليوم",callback_data:"adm_sham_period_"+st+"_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_sham_period_"+st+"_week"}],
     [{text:"📆 هذا الشهر",callback_data:"adm_sham_period_"+st+"_month"},{text:"📊 هذه السنة",callback_data:"adm_sham_period_"+st+"_year"}],
     [{text:"📚 كل الفترات",callback_data:"adm_sham_period_"+st+"_all"}]
@@ -6124,10 +6124,10 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
-  if (data === "adm_sham_reqs" || data.startsWith("adm_sham_list_") || data.startsWith("adm_sham_period_")) {
-    let status="pending", period="all";
+  if (data === "adm_sham_reqs" || data.startsWith("adm_sham_list_") || data.startsWith("adm_sham_period_") || data.startsWith("adm_sham_status_")) {
+    let status="pending", period="choose";
     if(data.startsWith("adm_sham_list_")) { const p=data.slice("adm_sham_list_".length).split("_"); status=p[0]||"pending"; period=p[1]||"all"; }
-    else if(data.startsWith("adm_sham_period_")) { const p=data.slice("adm_sham_period_".length).split("_"); status=p[0]||"pending"; period=p[1]||"all"; }
+    else if(data.startsWith("adm_sham_period_")) { const p=data.slice("adm_sham_period_".length).split("_"); status=p[0]||"pending"; period=p[1]||"choose"; }\n    else if(data.startsWith("adm_sham_status_")) status=data.slice("adm_sham_status_".length);
     const view=await adminShamRequestsView(env,status,period);
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
