@@ -1434,6 +1434,9 @@ function styledKeyboard(keyboard) {
   return { ...keyboard, inline_keyboard: keyboard.inline_keyboard.map(row => row.map(button => {
     if (!button || button.style || !button.callback_data) return button;
     const data = String(button.callback_data);
+    if (/^ops_sham_status_(?:completed|refunded)$/.test(data)) return { ...button, style: "success" };
+    if (/^ops_sham_status_rejected$/.test(data)) return { ...button, style: "danger" };
+    if (/^ops_sham_status_pending$/.test(data)) return { ...button, style: "primary" };
     if (/^adm_sham_(?:list|status)_completed(?:_|$)/.test(data)) return { ...button, style: "success" };
     if (/^adm_sham_(?:list|status)_rejected(?:_|$)/.test(data)) return { ...button, style: "danger" };
     if (/^adm_sham_(?:list|status)_pending(?:_|$)/.test(data)) return { ...button, style: "primary" };
