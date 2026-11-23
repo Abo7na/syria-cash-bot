@@ -224,7 +224,7 @@ const SCHEMA = [
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY(telegram_id,service_key)
 )`,
-`CREATE INDEX IF NOT EXISTS idx_user_favorites_user ON user_favorite_services(telegram_id)`
+`CREATE INDEX IF NOT EXISTS idx_user_favorites_user ON user_favorite_services(telegram_id)`,
 `CREATE TABLE IF NOT EXISTS price_alerts (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  telegram_id TEXT NOT NULL,
