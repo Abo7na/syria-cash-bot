@@ -4002,30 +4002,44 @@ async function adminShamRequestsView(env, status="pending", period="all") {
   const per=["today","week","month","year","all"].includes(period)?period:"all";
   let dateSql="";
   if(per==="today") dateSql=" AND date(created_at,'+3 hours')=date('now','+3 hours')";
-  if(per==="week") dateSql=" AND date(created_at,'+3 hours')>=date('now','+3 hours','weekday 1','-7 days') AND date(created_at,'+3 hours')<date('now','+3 hours','weekday 1')";
-  if(per==="month") dateSql=" AND strftime('%Y-%m',created_at,'+3 hours')=strftime('%Y-%m','now','+3 hours')";
-  if(per==="year") dateSql=" AND strftime('%Y',created_at,'+3 hours')=strftime('%Y','now','+3 hours')";
-  const cr=await database(env).prepare("SELECT status,COUNT(*) AS n FROM sham_exchanges GROUP BY status").all();
-  const counts=Object.fromEntries((cr.results||[]).map(x=>[x.status,Number(x.n||0)]));
-  const rr=await database(env).prepare("SELECT * FROM sham_exchanges WHERE status=?"+dateSql+" ORDER BY id DESC LIMIT 60").bind(st).all();
+  if(per==="week") dateSql=" AND date(created_at,'+3 hours')>=date('now','+3 hours','-'||((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7)||' days') AND date(created_at,'+3 hours')<date('now','+3 hours','+'||(7-((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7))||' days')";
+  if(per==="month") dateSql=" AND date(created_at,'+3 hours')>=date('now','+3 hours','start of month') AND date(created_at,'+3 hours')<date('now','+3 hours','start of month','+1 month')";
+  if(per==="year") dateSql=" AND date(created_at,'+3 hours')>=date('now','+3 hours','start of year') AND date(created_at,'+3 hours')<date('now','+3 hours','start of year','+1 year')";
+  const [pendingCount,completedCount,rejectedCount]=await Promise.all([
+    database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE status IN ('pending','processing','payment_review','pending_payment')").first(),
+    database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE status IN ('completed','approved')").first(),
+    database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE status IN ('rejected','payment_rejected')").first()
+  ]);
+  const countMap={pending:Number(pendingCount?.n||0),completed:Number(completedCount?.n||0),rejected:Number(rejectedCount?.n||0)};
+  const statusSql={pending:"status IN ('pending','processing','payment_review','pending_payment')",completed:"status IN ('completed','approved')",rejected:"status IN ('rejected','payment_rejected')"}[st];
+  const rr=await database(env).prepare("SELECT id,sent_amount,currency_code,status,created_at FROM sham_exchanges WHERE "+statusSql+dateSql+" ORDER BY id DESC LIMIT 30").all();
   const list=rr.results||[];
   const title={pending:"⏳ طلبات قيد المراجعة",completed:"✅ عمليات مكتملة",rejected:"❌ عمليات مرفوضة"}[st];
   const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات"}[per];
-  let text="📋 <b>سجل طلبات تصريف شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nاختر الحالة والفترة، ثم افتح أي طلب لعرض تفاصيله.\n\n"+title+" <b>("+(counts[st]||0)+")</b>\nالفترة: <b>"+periodLabel+"</b>\n\n";
-  if(!list.length) text+="لا توجد طلبات في هذا القسم خلال الفترة المحددة.";
+  let text="📋 <b>سجل طلبات تصريف شام كاش</b>\n"+title+"\nالفترة: <b>"+periodLabel+"</b>\n\n";
+  if(!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
   const rows=[
-    [{text:"⏳ قيد المراجعة ("+(counts.pending||0)+")",callback_data:"adm_sham_list_pending_"+per},{text:"✅ مكتملة ("+(counts.completed||0)+")",callback_data:"adm_sham_list_completed_"+per},{text:"❌ مرفوضة ("+(counts.rejected||0)+")",callback_data:"adm_sham_list_rejected_"+per}],
-    [{text:"اليوم",callback_data:"adm_sham_list_"+st+"_today"},{text:"هذا الأسبوع",callback_data:"adm_sham_list_"+st+"_week"},{text:"هذا الشهر",callback_data:"adm_sham_list_"+st+"_month"}],
-    [{text:"هذه السنة",callback_data:"adm_sham_list_"+st+"_year"},{text:"كل الفترات",callback_data:"adm_sham_list_"+st+"_all"}]
+    [{text:"⏳ قيد المراجعة ("+countMap.pending+")",callback_data:"adm_sham_list_pending_"+per},{text:"✅ مكتملة ("+countMap.completed+")",callback_data:"adm_sham_list_completed_"+per},{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_list_rejected_"+per}],
+    [{text:"📅 اليوم",callback_data:"adm_sham_list_"+st+"_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_sham_list_"+st+"_week"}],
+    [{text:"📆 هذا الشهر",callback_data:"adm_sham_list_"+st+"_month"},{text:"📊 هذه السنة",callback_data:"adm_sham_list_"+st+"_year"}],
+    [{text:"📚 كل الفترات",callback_data:"adm_sham_list_"+st+"_all"}]
   ];
+  const shortAmount=value=>{
+    const n=Number(value);
+    if(!Number.isFinite(n))return "—";
+    if(Math.abs(n)>=1000000)return (n/1000000).toFixed(n%1000000===0?0:1)+"M";
+    if(Math.abs(n)>=1000)return (n/1000).toFixed(n%1000===0?0:1)+"K";
+    return String(n);
+  };
   let row=[];
   for(const x of list){
-    const c=x.from_currency||x.currency_code||"";
-    const mark=st==="pending"?"⏳":st==="completed"?"✅":"❌";
-    row.push({text:mark+" #"+x.id+" · "+fmt(x.total_to_send??x.sent_amount??0,shamCurrencyDecimals(c))+" "+c,callback_data:"adm_sham_view_"+x.id+"_"+st+"_"+per});
+    const currency=String(x.currency_code||"").slice(0,3);
+    const mark=st==="pending"?"🟡":st==="completed"?"🟢":"🔴";
+    const label=[shortAmount(x.sent_amount),currency,mark].filter(Boolean).join(" ");
+    row.push({text:label,callback_data:"adm_sham_view_"+x.id+"_"+st+"_"+per});
     if(row.length===3){rows.push(row);row=[];}
   }
-  if(row.length) rows.push(row);
+  if(row.length)rows.push(row);
   rows.push([{text:"⬅️ رجوع للوحة الإدارة",callback_data:"adm_panel"}]);
   return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
 }
