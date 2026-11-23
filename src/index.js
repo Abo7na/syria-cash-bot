@@ -6828,12 +6828,15 @@ async function load(){
  const exchange=receipt.kind==="sham"||receipt.sentAmount!==undefined;
  if(exchange){
   const rejected=state==="failed";
+  const refunded=rejected&&String(receipt.refundStatus||"").toLowerCase()==="refunded";
   set("payValue",formatNumber(receipt.totalAmount??receipt.sentAmount));
   set("payCurrency",currencyName(receipt.fromCurrency));
   const received=rejected?null:(receipt.deliveredAmount!==null&&receipt.deliveredAmount!==undefined&&receipt.deliveredAmount!==""?receipt.deliveredAmount:receipt.expectedAmount);
-  set("receiveValue",rejected?(english?"NOT TRANSFERRED":"لم يتم التحويل"):formatNumber(received));
-  set("receiveCurrency",currencyName(receipt.toCurrency));
-  document.querySelector(".amount.receive").classList.toggle("failed",rejected);
+  set("receiveLabel",refunded?(english?"REFUNDED TO CUSTOMER":"المبلغ المُعاد للعميل"):english?"RECEIVED BY CUSTOMER":"المبلغ المستلم");
+  set("receiveValue",refunded?formatNumber(receipt.refundAmount??receipt.totalAmount??receipt.sentAmount):rejected?(english?"NOT TRANSFERRED":"لم يتم التحويل"):formatNumber(received));
+  set("receiveCurrency",currencyName(refunded?receipt.fromCurrency:receipt.toCurrency));
+  document.querySelector(".amount.receive").classList.toggle("failed",rejected&&!refunded);
+  document.querySelector(".amount.receive").classList.toggle("refunded",refunded);
   const omit=[english?"Delivered amount":"المبلغ المستلم فعلياً"];
   document.getElementById("rows").innerHTML=(receipt.details||[]).filter(x=>!omit.includes(x[0])).map(x=>{
    const value=x[0]===(english?"Expected amount":"المبلغ المتوقع")?formatMoney(receipt.expectedAmount,receipt.toCurrency):x[1];
@@ -6858,10 +6861,11 @@ function makeCanvas(){
  const statusText=receipt.status||(completed?(english?"Completed":"مكتملة"):rejected?(english?"Rejected":"مرفوضة"):(english?"Pending":"قيد المراجعة"));
  const title=receipt.title||(english?"Currency exchange":"تصريف شام كاش");
  const num="EX-"+String(receipt.number).padStart(6,"0");
- const receivedValue=rejected?null:(receipt.deliveredAmount!==null&&receipt.deliveredAmount!==undefined&&receipt.deliveredAmount!==""?receipt.deliveredAmount:receipt.expectedAmount);
- const receivedLabel=completed?(english?"ACTUALLY RECEIVED":"المبلغ المستلم فعلياً"):rejected?(english?"TRANSFER NOT COMPLETED":"لم يتم التحويل"):(english?"EXPECTED AMOUNT":"المبلغ المتوقع — لم يُحوّل بعد");
- const receivedText=rejected?(english?"NOT TRANSFERRED":"لم يتم التحويل"):formatNumber(receivedValue);
- const receivedColor=rejected?colors.red:completed?colors.green:colors.amber;
+ const refunded=rejected&&String(receipt.refundStatus||"").toLowerCase()==="refunded";
+ const receivedValue=refunded?(receipt.refundAmount??receipt.totalAmount??receipt.sentAmount):rejected?null:(receipt.deliveredAmount!==null&&receipt.deliveredAmount!==undefined&&receipt.deliveredAmount!==""?receipt.deliveredAmount:receipt.expectedAmount);
+ const receivedLabel=refunded?(english?"REFUNDED TO CUSTOMER":"المبلغ المُعاد للعميل"):completed?(english?"ACTUALLY RECEIVED":"المبلغ المستلم فعلياً"):rejected?(english?"TRANSFER NOT COMPLETED":"لم يتم التحويل"):(english?"EXPECTED AMOUNT":"المبلغ المتوقع — لم يُحوّل بعد");
+ const receivedText=rejected&&!refunded?(english?"NOT TRANSFERRED":"لم يتم التحويل"):formatNumber(receivedValue);
+ const receivedColor=refunded||completed?colors.green:rejected?colors.red:colors.amber;
  const omit=exchange?[english?"Delivered amount":"المبلغ المستلم فعلياً",english?"Expected amount":"المبلغ المتوقع"]: [];
  const rows=allDetails.filter(pair=>!omit.includes(pair[0]));
  function font(size,bold=false){c.font=(bold?"700 ":"400 ")+size+"px Arial, Tahoma, sans-serif";}
@@ -6929,7 +6933,7 @@ function makeCanvas(){
  if(exchange){
   // In RTL layout the paid amount is on the right, received/expected on the left.
   amountCard(payX,y,english?"TOTAL AMOUNT":"إجمالي المبلغ",formatNumber(receipt.totalAmount??receipt.sentAmount),currency(receipt.fromCurrency),colors.gold);
-  amountCard(receiveX,y,receivedLabel,receivedText,currency(receipt.toCurrency),receivedColor);
+  amountCard(receiveX,y,receivedLabel,receivedText,currency(refunded?receipt.fromCurrency:receipt.toCurrency),receivedColor);
   y+=216;
  }else y+=8;
  if(rowLayouts.length){
