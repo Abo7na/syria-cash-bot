@@ -6253,9 +6253,17 @@ async function handleCallback(env, c, publicOrigin) {
       { text: "اعتماد وإرسال", callback_data: `adm_sham_ok_${exId}`, style: "success" },
       { text: "رفض", callback_data: `adm_sham_no_${exId}`, style: "danger" }
     ]);
-    if (row?.status === "rejected" && String(row.refund_status || "").toLowerCase() !== "refunded")
-      rows.push([{ text: `↩️ تأكيد إعادة كامل المبلغ #${exId}`, callback_data: `adm_sham_refund_${exId}` }]);
-    rows.push([{ text: "⬅️ العودة إلى سجل طلبات التصريف", callback_data: `adm_sham_list_${listStatus}_${listPeriod}` }]);
+    if (row?.status === "rejected" && String(row.refund_status || "").toLowerCase() === "pending") {
+      rows.push([
+        { text: "إكمال", callback_data: `adm_sham_refund_${exId}`, style: "success" },
+        { text: "إلغاء", callback_data: `adm_sham_refund_cancel_${exId}`, style: "danger" }
+      ]);
+      rows.push([{ text: "العودة إلى سجل طلبات التصريف", callback_data: "adm_sham_status_refund_pending", style: "primary" }]);
+    } else {
+      if (row?.status === "rejected" && String(row.refund_status || "").toLowerCase() !== "refunded")
+        rows.push([{ text: `بدء إعادة المبلغ`, callback_data: `adm_sham_refund_${exId}`, style: "success" }]);
+      rows.push([{ text: "العودة إلى سجل طلبات التصريف", callback_data: `adm_sham_list_${listStatus}_${listPeriod}`, style: "primary" }]);
+    }
     await edit(env, chat, messageId, view.text, { inline_keyboard: rows });
     return;
   }
@@ -6361,11 +6369,8 @@ async function handleCallback(env, c, publicOrigin) {
     if(!Number.isInteger(exId)||exId<=0)return;
     const row=await database(env).prepare("SELECT status,refund_status FROM sham_exchanges WHERE id=?").bind(exId).first();
     if(!row||row.status!=="rejected"||row.refund_status!=="pending"){await edit(env,chat,messageId,"⚠️ لم تعد العملية بانتظار إعادة المبلغ.",await adminKeyboard(env));return;}
-    const view=await userOperationDetailView(env,id,"sham",exId,"ar",publicOrigin,true);
-    await edit(env,chat,messageId,view.text,{inline_keyboard:[
-      [{text:"بدء إعادة المبلغ",callback_data:`adm_sham_refund_${exId}`,style:"success"}],
-      [{text:"العودة إلى سجل طلبات التصريف",callback_data:"adm_sham_status_refund_pending",style:"primary"}]
-    ]});
+    const view=await adminShamRequestsView(env,"refund_pending","choose");
+    await edit(env,chat,messageId,view.text,view.keyboard);
     return;
   }
 
