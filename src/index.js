@@ -4596,7 +4596,7 @@ ${fmt(q.sentAmount, shamCurrencyDecimals(q.fromCurrency))} ${esc(q.fromCurrency)
 
 ${invoice}
 ━━━━━━━━━━━━━━━━━━
-⚙️ <b>إجراءات الإدارة:</b>`, { inline_keyboard: [[{ text: `✅ اعتماد #${exId}`, callback_data: `adm_sham_ok_${exId}` }, { text: `❌ رفض #${exId}`, callback_data: `adm_sham_no_${exId}` }]] });
+⚙️ <b>إجراءات الإدارة:</b>`, { inline_keyboard: [[{ text: "اعتماد", callback_data: `adm_sham_ok_${exId}`, style: "success" }, { text: "رفض", callback_data: `adm_sham_no_${exId}`, style: "danger" }]] });
     } catch (e) { console.error("sham admin notify failed", e); }
     await send(env, chat, `✅ <b>تم تسجيل طلبك بنجاح</b>
 
@@ -6242,8 +6242,8 @@ async function handleCallback(env, c, publicOrigin) {
     const row = await database(env).prepare("SELECT status,refund_status FROM sham_exchanges WHERE id=?").bind(exId).first();
     const rows = [];
     if (row?.status === "pending") rows.push([
-      { text: `✅ اعتماد وإرسال #${exId}`, callback_data: `adm_sham_ok_${exId}` },
-      { text: `❌ رفض #${exId}`, callback_data: `adm_sham_no_${exId}` }
+      { text: "اعتماد وإرسال", callback_data: `adm_sham_ok_${exId}`, style: "success" },
+      { text: "رفض", callback_data: `adm_sham_no_${exId}`, style: "danger" }
     ]);
     if (row?.status === "rejected" && String(row.refund_status || "").toLowerCase() !== "refunded")
       rows.push([{ text: `↩️ تأكيد إعادة كامل المبلغ #${exId}`, callback_data: `adm_sham_refund_${exId}` }]);
