@@ -6565,7 +6565,7 @@ const saveContact = () => run(async () => { await apiCall("/contact", { contact:
 const replySupport = (telegram_id, id) => run(async () => {
   const message = document.getElementById("rep_" + id).value.trim();
   if (!message) return show("اكتب الرد");
-  await apiCall("/support/reply", { telegram_id, message });
+  await apiCall("/support/reply", { telegram_id, id, message });
   await load();
   show("تم إرسال الرد");
 });
@@ -6991,9 +6991,11 @@ async function handleAdmin(env, request) {
   if (request.method === "POST" && sub === "/support/reply") {
     const reply = boundedText(b.message, MAX_SUPPORT_REPLY_CHARS);
     const telegramId = String(b.telegram_id || "");
-    if (!/^\d+$/.test(telegramId) || reply === null || !reply) return json({ ok: false, error: "المعرف والرسالة مطلوبان، وبحد أقصى 3500 حرف للرسالة." }, 400);
-    await send(env, telegramId, `📩 <b>رد الإدارة</b>\n\n${esc(reply)}`);
-    await database(env).prepare("UPDATE support_messages SET status='replied' WHERE telegram_id=? AND status='new'").bind(telegramId).run();
+    const supportId = Number(b.id);
+    if (!/^\d+$/.test(telegramId) || !Number.isInteger(supportId) || supportId <= 0 || reply === null || !reply) return json({ ok: false, error: "معرف المستخدم ورقم الطلب والرد مطلوبة." }, 400);
+    const updated = await database(env).prepare("UPDATE support_messages SET admin_reply=?,status='replied',replied_at=? WHERE id=? AND telegram_id=? AND status='new'").bind(reply,now(),supportId,telegramId).run();
+    if (!updated.meta?.changes) return json({ok:false,error:"طلب الدعم غير موجود أو تمت الإجابة عنه."},404);
+    await send(env, telegramId, `📩 <b>رد الإدارة على طلب الدعم #${supportId}</b>\n\n${esc(reply)}`);
     return json({ ok: true });
   }
 
