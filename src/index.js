@@ -948,11 +948,11 @@ async function userOperationsView(env, userId, lang = "ar") {
   ].sort((a, b) => {
     const diff = new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime();
     return diff || Number(b.id) - Number(a.id);
-  }).slice(0, 15);
+  }).slice(0, 5);
 
   if (!items.length) {
     return {
-      text: en ? "📋 <b>My Operations</b>\\n\\nYou have no recorded operations yet." : "📋 <b>سجل عملياتي</b>\\n\\nلا توجد لديك عمليات مسجلة حتى الآن.",
+      text: en ? "📋 <b>My Operations</b>\n\nYou have no recorded operations yet." : "📋 <b>سجل عملياتي</b>\n\nلا توجد لديك عمليات مسجلة حتى الآن.",
       keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true })
     };
   }
@@ -977,38 +977,38 @@ async function userOperationsView(env, userId, lang = "ar") {
   const detailRows = [];
   const counts = items.reduce((acc,item)=>{acc[item.kind]=(acc[item.kind]||0)+1;return acc;},{});
   let text = en
-    ? "📋 <b>My Operations</b>\\nYour latest activity and request history"
-    : "📋 <b>سجل عملياتي</b>\\nملخص أحدث عملياتك وطلباتك";
+    ? "📋 <b>My Operations</b>\nYour latest activity and request history"
+    : "📋 <b>سجل عملياتي</b>\nملخص أحدث عملياتك وطلباتك";
   text += en
-    ? `\\n\\n💸 Exchanges: ${counts.sham||0} · 📣 Ads: ${counts.ad||0} · 💬 Support: ${counts.support||0} · 🎯 Alerts: ${counts.alert||0}`
-    : `\\n\\n💸 التصريف: ${counts.sham||0} · 📣 الإعلانات: ${counts.ad||0} · 💬 الدعم: ${counts.support||0} · 🎯 التنبيهات: ${counts.alert||0}`;
+    ? `\n\n💸 Exchanges: ${counts.sham||0} · 📣 Ads: ${counts.ad||0} · 💬 Support: ${counts.support||0} · 🎯 Alerts: ${counts.alert||0}`
+    : `\n\n💸 التصريف: ${counts.sham||0} · 📣 الإعلانات: ${counts.ad||0} · 💬 الدعم: ${counts.support||0} · 🎯 التنبيهات: ${counts.alert||0}`;
   for (const item of items) {
     const x = item.row;
     const date = fmtSyriaTime(item.date);
     if (item.kind === "sham") {
       const from = x.from_currency || "—";
       const to = x.to_currency || "—";
-      text += `\\n\\n━━━━━━━━━━━━━━━━━━\\n💸 <b>${en ? "Sham Cash exchange" : "تصريف شام كاش"} #${x.id}</b>
+      text += `\n\n━━━━━━━━━━━━━━━━━━\n💸 <b>${en ? "Sham Cash exchange" : "تصريف شام كاش"} #${x.id}</b>
 💱 ${en ? "Route" : "المسار"}: <b>${esc(from)} → ${esc(to)}</b>
 📤 ${en ? "Sent" : "المرسل"}: <b>${fmt(x.sent_amount, shamCurrencyDecimals(from))} ${esc(from)}</b>
 💰 ${en ? "Expected" : "المتوقع"}: <b>${fmt(x.expected_receive || 0, shamCurrencyDecimals(to))} ${esc(to)}</b>
-${x.delivered_amount ? `✅ ${en ? "Delivered" : "المحوّل فعلياً"}: <b>${esc(x.delivered_amount)}</b>\\n` : ""}📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "sham")}</b>
+${x.delivered_amount ? `✅ ${en ? "Delivered" : "المحوّل فعلياً"}: <b>${esc(x.delivered_amount)}</b>\n` : ""}📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "sham")}</b>
 🕒 ${esc(date)}`;
       detailRows.push([{ text: en ? `🔎 Details #${x.id}` : `🔎 تفاصيل العملية #${x.id}`, callback_data: `op_sham_${x.id}` }]);
     } else if (item.kind === "ad") {
-      text += `\\n\\n━━━━━━━━━━━━━━━━━━\\n📣 <b>${en ? "Sponsored ad" : "إعلان ممول"} #${x.id}</b>
+      text += `\n\n━━━━━━━━━━━━━━━━━━\n📣 <b>${en ? "Sponsored ad" : "إعلان ممول"} #${x.id}</b>
 📦 ${en ? "Plan" : "الباقة"}: <b>${esc(x.duration_label || "—")}</b>
 💵 ${en ? "Fee" : "الرسوم"}: <b>${esc(x.price_text || "—")}</b>
 📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "ad")}</b>
 🕒 ${esc(date)}`;
       detailRows.push([{ text: en ? `🔎 Details #${x.id}` : `🔎 تفاصيل العملية #${x.id}`, callback_data: `op_ad_${x.id}` }]);
     } else if (item.kind === "support") {
-      text += `\\n\\n━━━━━━━━━━━━━━━━━━\\n💬 <b>${en ? "Support request" : "طلب دعم"} #${x.id}</b>\\n📌 ${statusLabel(x.status)}\\n🕒 ${esc(date)}\\n${esc(String(x.message||"").slice(0,100))}`;
+      text += `\n\n━━━━━━━━━━━━━━━━━━\n💬 <b>${en ? "Support request" : "طلب دعم"} #${x.id}</b>\n📌 ${statusLabel(x.status)}\n🕒 ${esc(date)}\n${esc(String(x.message||"").slice(0,100))}`;
       detailRows.push([{ text: en ? `🔎 Support #${x.id}` : `🔎 تفاصيل الدعم #${x.id}`, callback_data: `op_support_${x.id}` }]);
     } else {
       const paused = Number(x.paused) === 1;
       const active = Number(x.active) === 1;
-      text += `\\n\\n━━━━━━━━━━━━━━━━━━\\n🎯 <b>${en ? "Price alert" : "تنبيه سعر"} #${x.id}</b>\\n💱 ${esc(x.currency_code)} · ${x.direction === "above" ? (en ? "Above" : "أعلى من") : (en ? "Below" : "أقل من")} ${fmt(x.target_price)}\\n📌 ${paused ? (en ? "Paused" : "متوقف مؤقتاً") : active ? (en ? "Active" : "نشط") : (en ? "Triggered" : "تم تفعيله") }\\n🕒 ${esc(date)}`;
+      text += `\n\n━━━━━━━━━━━━━━━━━━\n🎯 <b>${en ? "Price alert" : "تنبيه سعر"} #${x.id}</b>\n💱 ${esc(x.currency_code)} · ${x.direction === "above" ? (en ? "Above" : "أعلى من") : (en ? "Below" : "أقل من")} ${fmt(x.target_price)}\n📌 ${paused ? (en ? "Paused" : "متوقف مؤقتاً") : active ? (en ? "Active" : "نشط") : (en ? "Triggered" : "تم تفعيله") }\n🕒 ${esc(date)}`;
       detailRows.push([{ text: en ? `🔎 Alert #${x.id}` : `🔎 تفاصيل التنبيه #${x.id}`, callback_data: `op_alert_${x.id}` }]);
     }
   }
@@ -1023,14 +1023,14 @@ ${x.delivered_amount ? `✅ ${en ? "Delivered" : "المحوّل فعلياً"}:
 
 async function userSupportHistoryView(env,userId,lang="ar") {
   const en=lang==="en";
-  const r=await database(env).prepare("SELECT id,message,admin_reply,status,created_at,replied_at FROM support_messages WHERE telegram_id=? ORDER BY id DESC LIMIT 15").bind(String(userId)).all();
+  const r=await database(env).prepare("SELECT id,message,admin_reply,status,created_at,replied_at FROM support_messages WHERE telegram_id=? ORDER BY id DESC LIMIT 5").bind(String(userId)).all();
   const list=r.results||[];
   if(!list.length)return {text:en?"💬 You have no support requests yet.":"💬 ليس لديك طلبات دعم سابقة.",keyboard:actionBar(lang,{back:"hub_help",cancel:false,includeHome:true})};
   let text=en?"💬 <b>My Support Requests</b>":"💬 <b>طلبات الدعم الخاصة بي</b>";
   const rows=[];
   for(const x of list){
     const status=x.status==="replied"?(en?"Replied":"تم الرد"):(en?"Awaiting reply":"بانتظار الرد");
-    text+="\\n\\n━━━━━━━━━━━━━━━━━━\\n💬 <b>"+(en?"Support request":"طلب دعم")+" #"+x.id+"</b>\\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(status)+"</b>\\n📝 "+esc(String(x.message||"").replace(/\\s+/g," ").slice(0,150))+"\\n🕒 "+esc(fmtSyriaTime(x.created_at))+(x.replied_at?"\\n📩 "+(en?"Replied":"تاريخ الرد")+": "+esc(fmtSyriaTime(x.replied_at)):"");
+    text+="\n\n━━━━━━━━━━━━━━━━━━\n💬 <b>"+(en?"Support request":"طلب دعم")+" #"+x.id+"</b>\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(status)+"</b>\n📝 "+esc(String(x.message||"").replace(/\\s+/g," ").slice(0,150))+"\n🕒 "+esc(fmtSyriaTime(x.created_at))+(x.replied_at?"\n📩 "+(en?"Replied":"تاريخ الرد")+": "+esc(fmtSyriaTime(x.replied_at)):"");
     rows.push([{text:en?"🔎 View request #"+x.id:"🔎 عرض الطلب #"+x.id,callback_data:"op_support_"+x.id}]);
   }
   rows.push(...actionBar(lang,{back:"hub_help",cancel:false,includeHome:true}).inline_keyboard);
@@ -1047,11 +1047,11 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar") {
   else if(kind==="alert"){x=await database(env).prepare("SELECT * FROM price_alerts WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Price alert":"تنبيه سعر";}
   if(!x)return {text:en?"Operation not found or not yours.":"العملية غير موجودة أو لا تخصك.",keyboard:actionBar(lang,{back:kind==="support"?"my_support":"my_operations",cancel:false,includeHome:true})};
   const statuses={pending:en?"Under review":"قيد المراجعة",completed:en?"Completed":"مكتملة",rejected:en?"Rejected":"مرفوضة",pending_payment:en?"Awaiting payment":"بانتظار الدفع",payment_review:en?"Payment under review":"التحقق من الدفع",payment_rejected:en?"Payment rejected":"إثبات الدفع مرفوض",approved:en?"Published":"تم النشر",processing:en?"Processing":"قيد المعالجة",needs_review:en?"Needs review":"تحتاج مراجعة",new:en?"Awaiting reply":"بانتظار الرد",replied:en?"Replied":"تم الرد"};
-  let body="🔎 <b>"+title+" #"+id+"</b>\\n━━━━━━━━━━━━━━━━━━\\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\\n🕒 "+esc(fmtSyriaTime(x.created_at));
-  if(kind==="sham")body+="\\n💱 "+(en?"Route":"المسار")+": <b>"+esc(x.from_currency||"—")+" → "+esc(x.to_currency||"—")+"</b>\\n📤 "+(en?"Sent":"المبلغ المرسل")+": <b>"+esc(x.sent_amount||"—")+"</b>\\n💰 "+(en?"Expected":"المتوقع")+": <b>"+esc(x.expected_receive||"—")+"</b>\\n✅ "+(en?"Delivered":"المحوّل فعلياً")+": <b>"+esc(x.delivered_amount||"—")+"</b>\\n🧾 "+(en?"Transaction":"رقم العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
-  if(kind==="ad")body+="\\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
-  if(kind==="support")body+="\\n\\n<b>"+(en?"Your message":"رسالتك")+":</b>\\n"+esc(x.message)+"\\n\\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
-  if(kind==="alert")body+="\\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\\n🎯 "+(en?"Target":"السعر المستهدف")+": <b>"+fmt(x.target_price)+" SYP</b>\\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
+  let body="🔎 <b>"+title+" #"+id+"</b>\n━━━━━━━━━━━━━━━━━━\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\n🕒 "+esc(fmtSyriaTime(x.created_at));
+  if(kind==="sham")body+="\n💱 "+(en?"Route":"المسار")+": <b>"+esc(x.from_currency||"—")+" → "+esc(x.to_currency||"—")+"</b>\n📤 "+(en?"Sent":"المبلغ المرسل")+": <b>"+esc(x.sent_amount||"—")+"</b>\n💰 "+(en?"Expected":"المتوقع")+": <b>"+esc(x.expected_receive||"—")+"</b>\n✅ "+(en?"Delivered":"المحوّل فعلياً")+": <b>"+esc(x.delivered_amount||"—")+"</b>\n🧾 "+(en?"Transaction":"رقم العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
+  if(kind==="ad")body+="\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
+  if(kind==="support")body+="\n\n<b>"+(en?"Your message":"رسالتك")+":</b>\n"+esc(x.message)+"\n\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
+  if(kind==="alert")body+="\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\n🎯 "+(en?"Target":"السعر المستهدف")+": <b>"+fmt(x.target_price)+" SYP</b>\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
   return {text:safeHtmlSlice(body,3900),keyboard:actionBar(lang,{back:kind==="support"?"my_support":"my_operations",cancel:false,includeHome:true})};
 }
 
@@ -4830,7 +4830,7 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
   }
-  const operationMatch=data.match(/^op_(sham|ad|support)_(\\d+)$/);
+  const operationMatch=data.match(/^op_(sham|ad|support|alert)_(\d+)$/);
   if(operationMatch){
     await clearState(env,id);
     const view=await userOperationDetailView(env,id,operationMatch[1],operationMatch[2],lang);
