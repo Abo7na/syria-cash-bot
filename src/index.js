@@ -954,7 +954,7 @@ async function userOperationsSectionView(env,userId,kind,lang="ar"){
   };
   const cfg=configs[kind];
   if(!cfg)return {text:en?"Section not found.":"القسم غير موجود.",keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
-  const r=await database(env).prepare(\`SELECT \${cfg.fields} FROM \${cfg.table} WHERE telegram_id=? ORDER BY id DESC LIMIT 30\`).bind(String(userId)).all();
+  const r=await database(env).prepare("SELECT "+cfg.fields+" FROM "+cfg.table+" WHERE telegram_id=? ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
   const items=r.results||[];
   if(!items.length)return {text:cfg.title+"\n\n"+(en?"There are no records in this section yet.":"لا توجد لديك عمليات مسجلة في هذا القسم حالياً."),keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
   const statusMark=(status)=>{
@@ -974,20 +974,20 @@ async function userOperationsSectionView(env,userId,kind,lang="ar"){
       detail=compact(x.duration_label||x.price_text,13);
       mark=statusMark(x.status);
     }else if(kind==="support"){
-      detail=compact(x.message,13)|| (en?"Support":"دعم");
+      detail=compact(x.message,13)||(en?"Support":"دعم");
       mark=statusMark(x.status);
     }else if(kind==="alert"){
       detail=[compact(x.currency_code,4),compact(x.target_price,8)].filter(Boolean).join(" ");
       mark=x.triggered_at?"🔔":Number(x.active)===1?"🟢":"⚪";
     }
-    return \`#\${x.id}\n\${detail|| (en?"Details":"تفاصيل")} · \${mark}\`;
+    return "#"+x.id+"\n"+(detail||(en?"Details":"تفاصيل"))+" · "+mark;
   };
   const rows=[];
   for(let i=0;i<items.length;i+=3){
-    rows.push(items.slice(i,i+3).map(x=>({text:buttonText(x),callback_data:\`op_\${kind}_\${x.id}\`})));
+    rows.push(items.slice(i,i+3).map(x=>({text:buttonText(x),callback_data:"op_"+kind+"_"+x.id})));
   }
   rows.push(...actionBar(lang,{back:"my_operations",cancel:false,includeHome:true}).inline_keyboard);
-  return {text:cfg.title+"\n"+(en?"Each button shows the operation number, a short detail and its status.":"يعرض كل زر رقم العملية ومعلومة مختصرة عنها ورمز حالتها. اختر العملية لعرض التفاصيل.")+\` \n\n\${en?"Total records":"إجمالي العمليات"}: \${items.length}\`,keyboard:{inline_keyboard:rows}};
+  return {text:cfg.title+"\n"+(en?"Each button shows the operation number, a short detail and its status.":"يعرض كل زر رقم العملية ومعلومة مختصرة عنها ورمز حالتها. اختر العملية لعرض التفاصيل.")+"\n\n"+(en?"Total records":"إجمالي العمليات")+": "+items.length,keyboard:{inline_keyboard:rows}};
 }
 async function userSupportHistoryView(env,userId,lang="ar") {
   const en=lang==="en";
