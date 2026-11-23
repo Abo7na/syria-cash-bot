@@ -952,56 +952,81 @@ function operationsSectionKeyboard(lang="ar"){
   ]]};
 }
 
+function operationsPeriodKeyboard(kind,lang="ar"){
+  const en=lang==="en";
+  const periods=[
+    {key:"day",ar:"📅 اليوم",en:"📅 Today"},
+    {key:"week",ar:"🗓️ هذا الأسبوع",en:"🗓️ This week"},
+    {key:"month",ar:"📆 هذا الشهر",en:"📆 This month"},
+    {key:"year",ar:"📊 هذه السنة",en:"📊 This year"}
+  ];
+  const rows=[];
+  for(let i=0;i<periods.length;i+=2){
+    rows.push(periods.slice(i,i+2).map(p=>({text:en?p.en:p.ar,callback_data:"ops_period_"+kind+"_"+p.key})));
+  }
+  rows.push([{text:en?"📚 All operations":"📚 كل العمليات",callback_data:"ops_period_"+kind+"_all"}]);
+  rows.push(...operationsSectionKeyboard(lang).inline_keyboard);
+  return {inline_keyboard:rows};
+}
+
 async function userOperationsSectionView(env,userId,kind,lang="ar"){
   const en=lang==="en";
-  const configs={
-    sham:{table:"sham_exchanges",fields:"id,sent_amount,currency_code,status",title:en?"💸 <b>Sham Cash exchanges</b>":"💸 <b>سجل تصريف شام كاش</b>"},
-    ad:{table:"ad_requests",fields:"id,duration_label,price_text,status",title:en?"📣 <b>Sponsored ads</b>":"📣 <b>سجل الإعلانات الممولة</b>"},
-    support:{table:"support_messages",fields:"id,status",title:en?"💬 <b>Support requests</b>":"💬 <b>سجل طلبات الدعم</b>"},
-    alert:{table:"price_alerts",fields:"id,currency_code,target_price,direction,active,paused,triggered_at",title:en?"🎯 <b>Price alerts</b>":"🎯 <b>سجل تنبيهات الأسعار</b>"}
+  const titles={
+    sham:en?"💸 <b>Sham Cash exchanges</b>":"💸 <b>عمليات تصريف شام كاش</b>",
+    ad:en?"📣 <b>Sponsored ads</b>":"📣 <b>طلبات الإعلانات</b>",
+    support:en?"💬 <b>Support requests</b>":"💬 <b>طلبات الدعم</b>",
+    alert:en?"🎯 <b>Price alerts</b>":"🎯 <b>تنبيهات الأسعار</b>"
   };
-  const cfg=configs[kind];
-  if(!cfg)return {text:en?"Section not found.":"القسم غير موجود.",keyboard:operationsSectionKeyboard(lang)};
-  const r=await database(env).prepare("SELECT "+cfg.fields+" FROM "+cfg.table+" WHERE telegram_id=? ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
+  if(!titles[kind])return {text:en?"Section not found.":"القسم غير موجود.",keyboard:operationsSectionKeyboard(lang)};
+  return {text:titles[kind]+"\n"+(en?"Choose a time period to view matching records.":"اختر الفترة الزمنية لعرض العمليات التابعة لها."),keyboard:operationsPeriodKeyboard(kind,lang)};
+}
+
+async function userOperationsPeriodView(env,userId,kind,period,lang="ar"){
+  const en=lang==="en";
+  const configs={
+    sham:{table:"sham_exchanges",fields:"id,sent_amount,currency_code,status",title:en?"💸 Exchanges":"💸 التصريف"},
+    ad:{table:"ad_requests",fields:"id,duration_label,price_text,status",title:en?"📣 Ads":"📣 الإعلانات"},
+    support:{table:"support_messages",fields:"id,status",title:en?"💬 Support":"💬 الدعم"},
+    alert:{table:"price_alerts",fields:"id,currency_code,target_price,direction,active,triggered_at",title:en?"🎯 Alerts":"🎯 التنبيهات"}
+  };
+  const cfg=configs[kind],allowed=["day","week","month","year","all"];
+  if(!cfg||!allowed.includes(period))return {text:en?"Invalid selection.":"اختيار غير صالح.",keyboard:operationsSectionKeyboard(lang)};
+  let dateCondition="";
+  if(period==="day")dateCondition=" AND date(created_at,'+3 hours')=date('now','+3 hours')";
+  if(period==="week")dateCondition=" AND date(created_at,'+3 hours')>=date('now','+3 hours','-'||((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7)||' days') AND date(created_at,'+3 hours')<date('now','+3 hours','+'||(7-((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7))||' days')";
+  if(period==="month")dateCondition=" AND date(created_at,'+3 hours')>=date('now','+3 hours','start of month') AND date(created_at,'+3 hours')<date('now','+3 hours','start of month','+1 month')";
+  if(period==="year")dateCondition=" AND date(created_at,'+3 hours')>=date('now','+3 hours','start of year') AND date(created_at,'+3 hours')<date('now','+3 hours','start of year','+1 year')";
+  const r=await database(env).prepare("SELECT "+cfg.fields+" FROM "+cfg.table+" WHERE telegram_id=?"+dateCondition+" ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
   const items=r.results||[];
-  if(!items.length)return {text:cfg.title+"\n\n"+(en?"There are no records in this section yet.":"لا توجد لديك عمليات مسجلة في هذا القسم حالياً."),keyboard:operationsSectionKeyboard(lang)};
-  const statusMark=(status)=>{
+  const labels={day:en?"Today":"اليوم",week:en?"This week":"هذا الأسبوع",month:en?"This month":"هذا الشهر",year:en?"This year":"هذه السنة",all:en?"All operations":"كل العمليات"};
+  const heading=cfg.title+" · "+labels[period];
+  if(!items.length)return {text:heading+"\n\n"+(en?"No records found for this period.":"لا توجد عمليات ضمن هذه الفترة."),keyboard:operationsPeriodKeyboard(kind,lang)};
+  const statusMark=status=>{
     if(["completed","approved","replied"].includes(String(status)))return "🟢";
     if(["rejected","payment_rejected"].includes(String(status)))return "🔴";
     if(["pending","new","pending_payment","payment_review","processing","needs_review"].includes(String(status)))return "🟡";
     return "⚪";
   };
-  const shortAmount=(value)=>{
+  const shortAmount=value=>{
     const n=Number(value);
-    if(!Number.isFinite(n))return String(value??"").slice(0,7);
+    if(!Number.isFinite(n))return String(value??"").slice(0,6);
     if(Math.abs(n)>=1000000)return (n/1000000).toFixed(n%1000000===0?0:1)+"M";
     if(Math.abs(n)>=1000)return (n/1000).toFixed(n%1000===0?0:1)+"K";
     return String(n);
   };
-  const buttonText=(x)=>{
-    let detail="";
-    let mark="⚪";
-    if(kind==="sham"){
-      detail=[shortAmount(x.sent_amount),String(x.currency_code||"").slice(0,3)].filter(Boolean).join(" ");
-      mark=statusMark(x.status);
-    }else if(kind==="ad"){
-      detail=String(x.duration_label||x.price_text||"").replace(/\s+/g," ").trim().slice(0,8);
-      mark=statusMark(x.status);
-    }else if(kind==="support"){
-      detail=en?"Support":"دعم";
-      mark=statusMark(x.status);
-    }else if(kind==="alert"){
-      detail=[String(x.currency_code||"").slice(0,3),shortAmount(x.target_price)].filter(Boolean).join(" ");
-      mark=x.triggered_at?"🔔":Number(x.paused)===1?"⏸️":Number(x.active)===1?"🟢":"⚪";
-    }
-    return "#"+x.id+" · "+(detail||(en?"Details":"تفاصيل"))+" "+mark;
+  const buttonText=x=>{
+    let detail="",mark="⚪";
+    if(kind==="sham"){detail=[shortAmount(x.sent_amount),String(x.currency_code||"").slice(0,3)].filter(Boolean).join(" ");mark=statusMark(x.status);}
+    else if(kind==="ad"){detail=String(x.duration_label||x.price_text||(en?"Ad":"إعلان")).replace(/\s+/g," ").trim().slice(0,9);mark=statusMark(x.status);}
+    else if(kind==="support"){detail=en?"Support":"دعم";mark=statusMark(x.status);}
+    else if(kind==="alert"){detail=[String(x.currency_code||"").slice(0,3),shortAmount(x.target_price)].filter(Boolean).join(" ");mark=x.triggered_at?"🔔":Number(x.active)===1?"🟢":"⚪";}
+    return (detail||(en?"Record":"طلب"))+" "+mark;
   };
   const rows=[];
-  for(let i=0;i<items.length;i+=3){
-    rows.push(items.slice(i,i+3).map(x=>({text:buttonText(x),callback_data:"op_"+kind+"_"+x.id})));
-  }
+  for(let i=0;i<items.length;i+=3)rows.push(items.slice(i,i+3).map(x=>({text:buttonText(x),callback_data:"op_"+kind+"_"+x.id})));
+  rows.push([{text:en?"↩️ Periods":"↩️ الفترات",callback_data:"ops_section_"+kind}]);
   rows.push(...operationsSectionKeyboard(lang).inline_keyboard);
-  return {text:cfg.title+"\n"+(en?"Choose an operation to view its full details.":"اختر العملية لعرض تفاصيلها كاملة. يظهر في الزر رقم العملية ومختصر عنها وحالتها.")+"\n\n"+(en?"Total records":"إجمالي العمليات")+": "+items.length,keyboard:{inline_keyboard:rows}};
+  return {text:heading+"\n"+(en?"Select a record to view its full details.":"اختر العملية لعرض تفاصيلها الكاملة.")+"\n\n"+(en?"Total":"الإجمالي")+": "+items.length,keyboard:{inline_keyboard:rows}};
 }
 async function userSupportHistoryView(env,userId,lang="ar") {
   const en=lang==="en";
@@ -4818,6 +4843,13 @@ async function handleCallback(env, c, publicOrigin) {
   if(operationsSectionMatch){
     await clearState(env,id);
     const view=await userOperationsSectionView(env,id,operationsSectionMatch[1],lang);
+    await edit(env,chat,messageId,view.text,view.keyboard);
+    return;
+  }
+  const operationsPeriodMatch=data.match(/^ops_period_(sham|ad|support|alert)_(day|week|month|year|all)$/);
+  if(operationsPeriodMatch){
+    await clearState(env,id);
+    const view=await userOperationsPeriodView(env,id,operationsPeriodMatch[1],operationsPeriodMatch[2],lang);
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
   }
