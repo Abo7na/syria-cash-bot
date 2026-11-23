@@ -1260,6 +1260,7 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
   };
   if(kind==="sham"){
     receipt.sentAmount=x.sent_amount;
+    receipt.totalAmount=x.total_to_send??x.sent_amount;
     receipt.fromCurrency=x.from_currency||x.currency_code||"";
     receipt.toCurrency=x.to_currency||"";
     receipt.expectedAmount=x.expected_receive;
@@ -6462,11 +6463,11 @@ async function load(){
  set("statusPill",receipt.status||(english?"Pending":"قيد المراجعة"));
  set("opLabel",english?"Transaction number":"رقم العملية");set("number","EX-"+String(receipt.number).padStart(6,"0"));set("date",receipt.date||"—");
  set("detailsTitle",english?"DETAILS":"التفاصيل");set("valueTitle",english?"VALUE":"القيمة");
- set("payLabel",english?"PAID BY CUSTOMER":"المبلغ المدفوع");set("receiveLabel",english?"RECEIVED BY CUSTOMER":"المبلغ المستلم");
+ set("payLabel",english?"TOTAL AMOUNT":"إجمالي المبلغ");set("receiveLabel",english?"RECEIVED BY CUSTOMER":"المبلغ المستلم");
  const exchange=receipt.kind==="sham"||receipt.sentAmount!==undefined;
  if(exchange){
   const rejected=state==="failed";
-  set("payValue",formatNumber(receipt.sentAmount));
+  set("payValue",formatNumber(receipt.totalAmount??receipt.sentAmount));
   set("payCurrency",currencyName(receipt.fromCurrency));
   const received=rejected?null:(receipt.deliveredAmount!==null&&receipt.deliveredAmount!==undefined&&receipt.deliveredAmount!==""?receipt.deliveredAmount:receipt.expectedAmount);
   set("receiveValue",rejected?(english?"NOT TRANSFERRED":"لم يتم التحويل"):formatNumber(received));
@@ -6566,7 +6567,7 @@ function makeCanvas(){
  y=326;
  if(exchange){
   // In RTL layout the paid amount is on the right, received/expected on the left.
-  amountCard(payX,y,english?"PAID BY CUSTOMER":"المبلغ المدفوع من العميل",formatNumber(receipt.sentAmount),currency(receipt.fromCurrency),colors.gold);
+  amountCard(payX,y,english?"TOTAL AMOUNT":"إجمالي المبلغ",formatNumber(receipt.totalAmount??receipt.sentAmount),currency(receipt.fromCurrency),colors.gold);
   amountCard(receiveX,y,receivedLabel,receivedText,currency(receipt.toCurrency),receivedColor);
   y+=216;
  }else y+=8;
