@@ -1196,7 +1196,7 @@ async function createReceiptToken(env,userId,receipt,origin){
 async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="") {
   const en=lang==="en", id=Number(itemId);
   if(!Number.isInteger(id)||id<=0)return {text:en?"Operation not found.":"العملية غير موجودة.",keyboard:operationDetailKeyboard(lang,"my_operations")};
-  let x=null, title="";
+  let x=null, title="", money=null, feeMode="";
   if(kind==="sham"){x=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sham Cash exchange":"تصريف شام كاش";}
   else if(kind==="ad"){x=await database(env).prepare("SELECT * FROM ad_requests WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sponsored ad":"إعلان ممول";}
   else if(kind==="support"){x=await database(env).prepare("SELECT * FROM support_messages WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Support request":"طلب دعم";}
@@ -1211,13 +1211,13 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
     const rejected=status==="rejected"||status==="payment_rejected";
     const completed=status==="completed";
     const currencyName=code=>({SYP:en?"Syrian pound (SYP)":"ليرة سورية (SYP)",USD:en?"US dollar (USD)":"دولار أمريكي (USD)",TRY:en?"Turkish lira (TRY)":"ليرة تركية (TRY)"}[String(code||"").toUpperCase()]||String(code||"—"));
-    const money=(value,code)=>{
+    money=(value,code)=>{
       if(value===null||value===undefined||String(value).trim()==="")return en?"Not specified":"غير محدد";
       const n=Number(value),decimals=shamCurrencyDecimals(String(code||"").toUpperCase());
       const amount=Number.isFinite(n)?fmt(n,decimals):String(value);
       return amount+" "+currencyName(code);
     };
-    const feeMode=x.fee_mode==="separate"?(en?"Paid separately":"تُدفع بشكل منفصل"):x.fee_mode==="deduct"?(en?"Deducted from sent amount":"مخصومة من المبلغ المُرسل"):(en?"Not specified":"غير محددة");
+    feeMode=x.fee_mode==="separate"?(en?"Paid separately":"تُدفع بشكل منفصل"):x.fee_mode==="deduct"?(en?"Deducted from sent amount":"مخصومة من المبلغ المُرسل"):(en?"Not specified":"غير محددة");
     const deliveredLabel=completed
       ? money(x.delivered_amount,to)
       : rejected
