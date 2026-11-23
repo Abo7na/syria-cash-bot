@@ -662,7 +662,7 @@ function shamFeeModeKeyboard(lang = "ar") {
     inline_keyboard: [
       [{ text: lang === "en" ? "Pay fee separately" : "💵 دفع الأجور منفصلة", callback_data: "shamfee_separate" }],
       [{ text: lang === "en" ? "Deduct fee from sent amount" : "➖ خصم الأجور من مبلغ الإرسال", callback_data: "shamfee_deduct" }],
-      ...actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }).inline_keyboard
+      ...actionBar(lang, { back: "sham_back_to_currencies", cancel: true, includeHome: true }).inline_keyboard
     ]
   };
 }
@@ -4980,6 +4980,18 @@ async function handleCallback(env, c, publicOrigin) {
     const invoice = shamInvoiceText(quote, breakdown, expected);
     await setState(env, id, "sham_confirm", { quote, breakdown, expected });
     await edit(env, chat, messageId, invoice, shamInvoiceKeyboard(lang));
+    return;
+  }
+
+  if (data === "sham_back_to_currencies") {
+    const st = await getState(env, id);
+    const quote = st?.data?.quote;
+    if (!quote || !quote.fromCurrency || !quote.sentAmount) {
+      await edit(env, chat, messageId, "⚠️ انتهت بيانات التسعير. ابدأ طلباً جديداً.", actionBar(lang, { back: "home", retry: "sham_exchange", cancel: false, includeHome: true }));
+      return;
+    }
+    await setState(env, id, "sham_to", { sent_amount: quote.sentAmount, from_currency: quote.fromCurrency });
+    await edit(env, chat, messageId, `اختر عملة الاستلام (مختلفة عن ${quote.fromCurrency}):`, shamCurrencyKeyboard("shamto", quote.fromCurrency, lang));
     return;
   }
 
