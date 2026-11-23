@@ -958,10 +958,10 @@ async function userOperationsView(env, userId, lang = "ar") {
     {kind:"alert",label:en?"🎯 Alerts":"🎯 التنبيهات",count:counts.alert}
   ];
   const rows=[];
-  for(let i=0;i<sections.length;i+=3){
-    rows.push(sections.slice(i,i+3).map(s=>({text:`${s.label} (${s.count})`,callback_data:`ops_section_${s.kind}`})));
+  for(let i=0;i<sections.length;i+=2){
+    rows.push(sections.slice(i,i+2).map(s=>({text:`${s.label} (${s.count})`,callback_data:`ops_section_${s.kind}`})));
   }
-  rows.push(...actionBar(lang,{back:"home",cancel:false,includeHome:true}).inline_keyboard);
+  rows.push([{text:en?"↩️ Back to home":"العودة إلى الرئيسية",callback_data:"home"}]);
   return {
     text:en?"📋 <b>My Operations</b>\nBrowse your history by category.":"📋 <b>سجل عملياتي</b>\nتصفّح عملياتك وطلباتك حسب القسم، واختر ما تريد الاطلاع على تفاصيله.",
     keyboard:{inline_keyboard:rows}
@@ -1070,10 +1070,10 @@ async function toggleFavorite(env,userId,key){
 
 function operationsSectionKeyboard(lang="ar"){
   const en=lang==="en";
-  return {inline_keyboard:[[
-    {text:en?"↩️ Back":"↩️ رجوع",callback_data:"my_operations"},
-    {text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}
-  ]]};
+  return {inline_keyboard:[
+    [{text:en?"↩️ Back to my operations":"العودة إلى سجل عملياتي",callback_data:"my_operations"}],
+    [{text:en?"🏠 Home":"العودة إلى الرئيسية",callback_data:"home"}]
+  ]};
 }
 
 function operationsPeriodKeyboard(kind,lang="ar"){
@@ -1147,7 +1147,7 @@ async function userOperationsPeriodView(env,userId,kind,period,lang="ar"){
     return (detail||(en?"Record":"طلب"))+" "+mark;
   };
   const rows=[];
-  for(let i=0;i<items.length;i+=3)rows.push(items.slice(i,i+3).map(x=>({text:buttonText(x),callback_data:"op_"+kind+"_"+x.id})));
+  for(let i=0;i<items.length;i+=2)rows.push(items.slice(i,i+2).map(x=>({text:buttonText(x),callback_data:"op_"+kind+"_"+x.id})));
   rows.push([{text:en?"↩️ Periods":"↩️ الفترات",callback_data:"ops_section_"+kind}]);
   rows.push(...operationsSectionKeyboard(lang).inline_keyboard);
   return {text:heading+"\n"+(en?"Select a record to view its full details.":"اختر العملية لعرض تفاصيلها الكاملة.")+"\n\n"+(en?"Total":"الإجمالي")+": "+items.length,keyboard:{inline_keyboard:rows}};
