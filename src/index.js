@@ -156,6 +156,12 @@ const SCHEMA = [
  sent_at TEXT,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )`,
+`CREATE TABLE IF NOT EXISTS receipt_downloads (
+ token TEXT PRIMARY KEY,
+ image_png BLOB NOT NULL,
+ expires_at TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
 `CREATE TABLE IF NOT EXISTS users (
  telegram_id TEXT PRIMARY KEY,
  username TEXT,
@@ -1184,6 +1190,7 @@ async function createReceiptToken(env,userId,receipt,origin){
   await database(env).prepare("INSERT INTO receipt_tokens(token,telegram_id,receipt_json,expires_at) VALUES(?,?,?,?)")
     .bind(token,String(userId),JSON.stringify(receipt),expiresAt).run();
   await database(env).prepare("DELETE FROM receipt_tokens WHERE expires_at<?").bind(new Date(Date.now()-24*60*60*1000).toISOString()).run();
+  await database(env).prepare("DELETE FROM receipt_downloads WHERE expires_at<?").bind(new Date().toISOString()).run();
   return String(origin||"").replace(/\/$/,"")+"/receipt/"+token;
 }
 async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="") {
@@ -6408,7 +6415,7 @@ function makeCanvas(){
  text("Syria Cash • "+(english?"Electronic receipt":"إيصال إلكتروني"),width/2,height-38,19,"#9eb4c3",false,"center");
  return canvas;
 }
-document.getElementById("download").onclick=async()=>{ const b=document.getElementById("download");if(!receipt)return; b.disabled=true;set("msg","جارٍ تجهيز صورة الإيصال...");let url=""; try{  const blob=await new Promise((resolve,reject)=>makeCanvas().toBlob(x=>x?resolve(x):reject(Error("تعذر إنشاء الصورة")),"image/png"));  const file=new File([blob],"syria-cash-receipt.png",{type:"image/png"});  if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){   await navigator.share({files:[file],title:"Syria Cash — إيصال العملية",text:"إيصال العملية"});   set("msg","تم تجهيز الصورة. اختر حفظ الصورة من قائمة المشاركة.");  }else{   url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="syria-cash-receipt.png";a.target="_blank";a.rel="noopener";   document.body.appendChild(a);a.click();a.remove();   set("msg","إذا لم يبدأ التنزيل، افتح الصورة التي ظهرت واضغط مطولاً لحفظها.");   setTimeout(()=>URL.revokeObjectURL(url),60000);  } }catch(e){if(e.name==="AbortError")set("msg","تم إلغاء حفظ الصورة.");else set("msg","تعذر تنزيل الصورة: "+e.message);if(url)URL.revokeObjectURL(url);} finally{b.disabled=false;}};
+document.getElementById("download").onclick=async()=>{const b=document.getElementById("download");if(!receipt||b.disabled)return;b.disabled=true;set("msg","جارٍ تجهيز الإيصال للتنزيل...");try{const blob=await new Promise((resolve,reject)=>makeCanvas().toBlob(x=>x?resolve(x):reject(Error("تعذر إنشاء الصورة")),"image/png"));const response=await fetch("/receipt-download/"+token,{method:"POST",headers:{"content-type":"image/png"},body:blob});const data=await response.json().catch(()=>({ok:false,error:"استجابة غير صالحة"}));if(!response.ok||!data.ok)throw Error(data.error||"تعذر تجهيز رابط التنزيل");if(tgApp&&typeof tgApp.downloadFile==="function"){const accepted=await new Promise(resolve=>tgApp.downloadFile({url:data.url,file_name:"syria-cash-receipt.png"},resolve));set("msg",accepted?"✅ تم تأكيد طلب تنزيل الإيصال من Telegram.":"تم إلغاء تنزيل الإيصال.");}else{const file=new File([blob],"syria-cash-receipt.png",{type:"image/png"});if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){await navigator.share({files:[file],title:"Syria Cash — إيصال العملية",text:"إيصال العملية"});set("msg","تم تجهيز الصورة. اختر حفظ الصورة من قائمة المشاركة.");}else{const objectUrl=URL.createObjectURL(blob),a=document.createElement("a");a.href=objectUrl;a.download="syria-cash-receipt.png";a.target="_blank";a.rel="noopener";document.body.appendChild(a);a.click();a.remove();set("msg","إذا لم يبدأ التنزيل، افتح الصورة واضغط مطولاً لحفظها.");setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);}}}catch(e){if(e.name==="AbortError")set("msg","تم إلغاء حفظ الصورة.");else set("msg","تعذر تنزيل الصورة: "+e.message);}finally{b.disabled=false;}};
 document.getElementById("send").onclick=async()=>{ const b=document.getElementById("send");if(!receipt||b.disabled)return;b.disabled=true;set("msg","جارٍ تجهيز وإرسال الإيصال إلى Telegram..."); try{  const blob=await new Promise((resolve,reject)=>makeCanvas().toBlob(x=>x?resolve(x):reject(Error("تعذر إنشاء الصورة")),"image/png"));  const r=await fetch("/receipt/"+token,{method:"POST",headers:{"content-type":"image/png"},body:blob});  const d=await r.json().catch(()=>({ok:false,error:"استجابة غير صالحة من الخادم"}));  if(!r.ok||!d.ok)throw Error(d.error||"تعذر الإرسال إلى Telegram");  set("msg","✅ تم تأكيد إرسال صورة الإيصال إلى محادثتك في Telegram.");  if(tgApp&&typeof tgApp.close==="function")setTimeout(()=>tgApp.close(),1100); }catch(e){set("msg","⚠️ لم يتم إرسال الصورة: "+e.message+" يمكنك المحاولة مجدداً.");b.disabled=false;}};
 load().catch(e=>{set("msg",e.message);document.getElementById("send").disabled=true;document.getElementById("download").disabled=true;});
 </script></body></html>`;
@@ -7347,6 +7354,25 @@ export default {
 
     const receiptMatch=path.match(/^\/receipt\/([a-f0-9]{48})$/);
     const receiptDataMatch=path.match(/^\/receipt-data\/([a-f0-9]{48})$/);
+    const receiptDownloadMatch=path.match(/^\\/receipt-download\\/([a-f0-9]{48})$/);
+    const receiptFileMatch=path.match(/^\\/receipt-file\\/([a-f0-9]{48})$/);
+    if(receiptDownloadMatch && request.method==="POST"){
+      const token=receiptDownloadMatch[1],type=request.headers.get("content-type")||"";
+      const length=Number(request.headers.get("content-length")||0);
+      if(!type.toLowerCase().startsWith("image/png")||(length&&length>1500000))return json({ok:false,error:"Invalid image"},400);
+      const bytes=new Uint8Array(await request.arrayBuffer());
+      if(!bytes.byteLength||bytes.byteLength>1500000)return json({ok:false,error:"Image too large"},413);
+      const row=await database(env).prepare("SELECT token FROM receipt_tokens WHERE token=? AND expires_at>?").bind(token,new Date().toISOString()).first();
+      if(!row)return json({ok:false,error:"Receipt link expired"},410);
+      await database(env).prepare("INSERT INTO receipt_downloads(token,image_png,expires_at) VALUES(?,?,?) ON CONFLICT(token) DO UPDATE SET image_png=excluded.image_png,expires_at=excluded.expires_at")
+        .bind(token,bytes,new Date(Date.now()+10*60*1000).toISOString()).run();
+      return json({ok:true,url:new URL("/receipt-file/"+token,url.origin).toString()});
+    }
+    if(receiptFileMatch && request.method==="GET"){
+      const row=await database(env).prepare("SELECT image_png FROM receipt_downloads WHERE token=? AND expires_at>?").bind(receiptFileMatch[1],new Date().toISOString()).first();
+      if(!row?.image_png)return new Response("Receipt image expired",{status:410,headers:{"cache-control":"no-store"}});
+      return new Response(row.image_png,{headers:{"content-type":"image/png","content-disposition":"attachment; filename=syria-cash-receipt.png","cache-control":"private, no-store","x-content-type-options":"nosniff","access-control-allow-origin":"https://web.telegram.org"}});
+    }
     if(receiptMatch && request.method==="GET"){
       const token=receiptMatch[1];
       const row=await database(env).prepare("SELECT token FROM receipt_tokens WHERE token=? AND expires_at>? AND sent_at IS NULL").bind(token,new Date().toISOString()).first();
