@@ -4078,7 +4078,7 @@ async function adminShamRequestsView(env, status="pending", period="choose") {
   for(const x of list){
     const currency=String(x.from_currency||x.currency_code||"").slice(0,3);
     const mark=st==="pending"?"🟡":st==="completed"?"🟢":st==="refund_pending"?"⏳":"🔴";
-    row.push({text:[shortAmount(x.total_to_send??x.sent_amount),currency,mark].filter(Boolean).join(" "),callback_data:"adm_sham_view_"+x.id+"_"+st+"_"+per});
+    row.push({text:[shortAmount(x.total_to_send??x.sent_amount),currency,mark].filter(Boolean).join(" "),callback_data:"adm_sham_view_"+x.id+"_"+(st==="refund_pending"?"refundpending":st)+"_"+per});
     if(row.length===3){rows.push(row);row=[];}
   }
   if(row.length)rows.push(row);
@@ -6236,7 +6236,7 @@ async function handleCallback(env, c, publicOrigin) {
   if (data.startsWith("adm_sham_view_")) {
     if (!admin) return;
     const parts=data.slice("adm_sham_view_".length).split("_");
-    const exId=Number(parts[0]), listStatus=["pending","completed","rejected","refund_pending"].includes(parts[1])?parts[1]:"pending", listPeriod=["today","week","month","year","all"].includes(parts[2])?parts[2]:"all";
+    const exId=Number(parts[0]), statusToken=parts[1]==="refundpending"?"refund_pending":parts[1], listStatus=["pending","completed","rejected","refund_pending"].includes(statusToken)?statusToken:"pending", listPeriod=["today","week","month","year","all"].includes(parts[2])?parts[2]:"all";
     if (!Number.isInteger(exId) || exId <= 0) return;
     const view = await userOperationDetailView(env, id, "sham", exId, "ar", publicOrigin, true);
     const row = await database(env).prepare("SELECT status,refund_status FROM sham_exchanges WHERE id=?").bind(exId).first();
