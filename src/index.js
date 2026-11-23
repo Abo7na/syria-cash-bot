@@ -939,7 +939,7 @@ async function userOperationsView(env, userId, lang = "ar") {
   }
   rows.push(...actionBar(lang,{back:"home",cancel:false,includeHome:true}).inline_keyboard);
   return {
-    text:en?"📋 <b>My Operations</b>\\nChoose a section to view its records:":"📋 <b>سجل عملياتي</b>\\nاختر القسم لعرض سجلاته:",
+    text:en?"📋 <b>My Operations</b>\nBrowse your history by category.":"📋 <b>سجل عملياتي</b>\nتصفّح عملياتك وطلباتك حسب القسم، واختر ما تريد الاطلاع على تفاصيله.",
     keyboard:{inline_keyboard:rows}
   };
 }
@@ -956,13 +956,13 @@ async function userOperationsSectionView(env,userId,kind,lang="ar"){
   if(!cfg)return {text:en?"Section not found.":"القسم غير موجود.",keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
   const r=await database(env).prepare(`SELECT id FROM ${cfg.table} WHERE telegram_id=? ORDER BY id DESC LIMIT 30`).bind(String(userId)).all();
   const items=r.results||[];
-  if(!items.length)return {text:cfg.title+"\\n\\n"+(en?"No records in this section yet.":"لا توجد سجلات في هذا القسم حتى الآن."),keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
+  if(!items.length)return {text:cfg.title+"\n\n"+(en?"There are no records in this section yet.":"لا توجد لديك عمليات مسجلة في هذا القسم حالياً."),keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
   const rows=[];
   for(let i=0;i<items.length;i+=3){
     rows.push(items.slice(i,i+3).map(x=>({text:`#${x.id}`,callback_data:`op_${kind}_${x.id}`})));
   }
   rows.push(...actionBar(lang,{back:"my_operations",cancel:false,includeHome:true}).inline_keyboard);
-  return {text:cfg.title+"\\n"+(en?"Select an operation number:":"اختر رقم العملية لعرض التفاصيل:")+`\\n\\n${en?"Records":"عدد السجلات"}: ${items.length}`,keyboard:{inline_keyboard:rows}};
+  return {text:cfg.title+"\n"+(en?"Choose an operation below to view its details.":"اختر رقم العملية من الأزرار أدناه لعرض تفاصيلها.")+`\n\n${en?"Total records":"إجمالي العمليات"}: ${items.length}`,keyboard:{inline_keyboard:rows}};
 }
 async function userSupportHistoryView(env,userId,lang="ar") {
   const en=lang==="en";
@@ -990,12 +990,12 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar") {
   else if(kind==="alert"){x=await database(env).prepare("SELECT * FROM price_alerts WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Price alert":"تنبيه سعر";}
   if(!x)return {text:en?"Operation not found or not yours.":"العملية غير موجودة أو لا تخصك.",keyboard:actionBar(lang,{back:`ops_section_${kind}`,cancel:false,includeHome:true})};
   const statuses={pending:en?"Under review":"قيد المراجعة",completed:en?"Completed":"مكتملة",rejected:en?"Rejected":"مرفوضة",pending_payment:en?"Awaiting payment":"بانتظار الدفع",payment_review:en?"Payment under review":"التحقق من الدفع",payment_rejected:en?"Payment rejected":"إثبات الدفع مرفوض",approved:en?"Published":"تم النشر",processing:en?"Processing":"قيد المعالجة",needs_review:en?"Needs review":"تحتاج مراجعة",new:en?"Awaiting reply":"بانتظار الرد",replied:en?"Replied":"تم الرد"};
-  let body="🔎 <b>"+title+" #"+id+"</b>\n━━━━━━━━━━━━━━━━━━\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\n🕒 "+esc(fmtSyriaTime(x.created_at));
-  if(kind==="sham")body+="\n💱 "+(en?"Route":"المسار")+": <b>"+esc(x.from_currency||"—")+" → "+esc(x.to_currency||"—")+"</b>\n📤 "+(en?"Sent":"المبلغ المرسل")+": <b>"+esc(x.sent_amount||"—")+"</b>\n💰 "+(en?"Expected":"المتوقع")+": <b>"+esc(x.expected_receive||"—")+"</b>\n✅ "+(en?"Delivered":"المحوّل فعلياً")+": <b>"+esc(x.delivered_amount||"—")+"</b>\n🧾 "+(en?"Transaction":"رقم العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
+  let body="🔎 <b>"+title+" #"+id+"</b>\n━━━━━━━━━━━━━━━━━━\n📌 "+(en?"Request status":"حالة الطلب")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\n🕒 "+esc(fmtSyriaTime(x.created_at));
+  if(kind==="sham")body+="\n💱 "+(en?"Exchange route":"مسار التصريف")+": <b>"+esc(x.from_currency||"—")+" → "+esc(x.to_currency||"—")+"</b>\n📤 "+(en?"Amount sent":"المبلغ المُرسل")+": <b>"+esc(x.sent_amount||"—")+"</b>\n💰 "+(en?"Expected amount":"المبلغ المتوقع")+": <b>"+esc(x.expected_receive||"—")+"</b>\n✅ "+(en?"Amount delivered":"المبلغ الذي تم تحويله")+": <b>"+esc(x.delivered_amount||"—")+"</b>\n🧾 "+(en?"Transaction":"رقم العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
   if(kind==="ad")body+="\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
   if(kind==="support")body+="\n\n<b>"+(en?"Your message":"رسالتك")+":</b>\n"+esc(x.message)+"\n\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
-  if(kind==="alert")body+="\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\n🎯 "+(en?"Target":"السعر المستهدف")+": <b>"+fmt(x.target_price)+" SYP</b>\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
-  return {text:safeHtmlSlice(body,3900),keyboard:actionBar(lang,{back:kind==="support"?"my_support":"my_operations",cancel:false,includeHome:true})};
+  if(kind==="alert")body+="\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\n🎯 "+(en?"Target price":"السعر المطلوب للتنبيه")+": <b>"+fmt(x.target_price)+" SYP</b>\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
+  return {text:safeHtmlSlice(body,3900),keyboard:actionBar(lang,{back:`ops_section_${kind}`,cancel:false,includeHome:true})};
 }
 
 async function tg(env, method, payload) {
