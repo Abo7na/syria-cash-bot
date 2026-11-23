@@ -602,11 +602,17 @@ async function getShamQuote(env, fromCurrency, toCurrency, sendAmount) {
   if (!Number.isFinite(referenceRate) || referenceRate <= 0) throw Error("تعذر حساب السعر المرجعي لهذا الزوج");
 
   const direction = classifyShamDirection(pair.from, pair.to);
-  const marginKey = direction === "sell_usd" ? "sham_sell_margin_pct" : "sham_buy_margin_pct";
+  // The destination currency is what the shop sells to the customer.
+  // If the customer receives USD or TRY, apply the sell margin by raising
+  // its cost (therefore lowering the amount received). If the customer
+  // receives SYP, the shop buys the sent foreign currency, so apply the
+  // buy margin by reducing the payout rate.
+  const marginSide = pair.to === "SYP" ? "buy" : "sell";
+  const marginKey = marginSide === "sell" ? "sham_sell_margin_pct" : "sham_buy_margin_pct";
   const marginPct = Number(await setting(env, marginKey, "0"));
   if (!Number.isFinite(marginPct) || marginPct < 0 || marginPct > 50) throw Error("هامش الإدارة غير مضبوط بشكل صحيح");
-  const appliedRate = direction === "sell_usd"
-    ? referenceRate * (1 + marginPct / 100)
+  const appliedRate = marginSide === "sell"
+    ? referenceRate / (1 + marginPct / 100)
     : referenceRate * (1 - marginPct / 100);
   if (!Number.isFinite(appliedRate) || appliedRate <= 0) throw Error("السعر النهائي غير صالح");
 
