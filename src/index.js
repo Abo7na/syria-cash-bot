@@ -1376,6 +1376,9 @@ function styledKeyboard(keyboard) {
   return { ...keyboard, inline_keyboard: keyboard.inline_keyboard.map(row => row.map(button => {
     if (!button || button.style || !button.callback_data) return button;
     const data = String(button.callback_data);
+    if (/^adm_sham_list_completed_/.test(data)) return { ...button, style: "success" };
+    if (/^adm_sham_list_rejected_/.test(data)) return { ...button, style: "danger" };
+    if (/^adm_sham_list_pending_/.test(data)) return { ...button, style: "primary" };
     if (/^(sham_confirm_yes|ad_finish_photos)$/.test(data) || /^adm_ad_payok_/.test(data)) return { ...button, style: "success" };
     if (/^(cancel|ad_clear_photos)$/.test(data) || /(?:reject|delete|remove|ban|reset|payno)/i.test(data)) return { ...button, style: "danger" };
     return button;
@@ -4020,9 +4023,9 @@ async function adminShamRequestsView(env, status="pending", period="all") {
   if(!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
   const rows=[
     [{text:"⏳ قيد المراجعة ("+countMap.pending+")",callback_data:"adm_sham_list_pending_"+per},{text:"✅ مكتملة ("+countMap.completed+")",callback_data:"adm_sham_list_completed_"+per},{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_list_rejected_"+per}],
-    [{text:"📅 اليوم",callback_data:"adm_sham_list_"+st+"_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_sham_list_"+st+"_week"}],
-    [{text:"📆 هذا الشهر",callback_data:"adm_sham_list_"+st+"_month"},{text:"📊 هذه السنة",callback_data:"adm_sham_list_"+st+"_year"}],
-    [{text:"📚 كل الفترات",callback_data:"adm_sham_list_"+st+"_all"}]
+    [{text:"📅 اليوم",callback_data:"adm_sham_period_"+st+"_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_sham_period_"+st+"_week"}],
+    [{text:"📆 هذا الشهر",callback_data:"adm_sham_period_"+st+"_month"},{text:"📊 هذه السنة",callback_data:"adm_sham_period_"+st+"_year"}],
+    [{text:"📚 كل الفترات",callback_data:"adm_sham_period_"+st+"_all"}]
   ];
   const shortAmount=value=>{
     const n=Number(value);
@@ -6121,9 +6124,10 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
-  if (data === "adm_sham_reqs" || data.startsWith("adm_sham_list_")) {
+  if (data === "adm_sham_reqs" || data.startsWith("adm_sham_list_") || data.startsWith("adm_sham_period_")) {
     let status="pending", period="all";
     if(data.startsWith("adm_sham_list_")) { const p=data.slice("adm_sham_list_".length).split("_"); status=p[0]||"pending"; period=p[1]||"all"; }
+    else if(data.startsWith("adm_sham_period_")) { const p=data.slice("adm_sham_period_".length).split("_"); status=p[0]||"pending"; period=p[1]||"all"; }
     const view=await adminShamRequestsView(env,status,period);
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
