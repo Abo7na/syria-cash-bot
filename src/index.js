@@ -7354,8 +7354,8 @@ export default {
 
     const receiptMatch=path.match(/^\/receipt\/([a-f0-9]{48})$/);
     const receiptDataMatch=path.match(/^\/receipt-data\/([a-f0-9]{48})$/);
-    const receiptDownloadMatch=path.match(/^\\/receipt-download\\/([a-f0-9]{48})$/);
-    const receiptFileMatch=path.match(/^\\/receipt-file\\/([a-f0-9]{48})$/);
+    const receiptDownloadMatch=path.match(/^\/receipt-download\/([a-f0-9]{48})$/);
+    const receiptFileMatch=path.match(/^\/receipt-file\/([a-f0-9]{48})$/);
     if(receiptDownloadMatch && request.method==="POST"){
       const token=receiptDownloadMatch[1],type=request.headers.get("content-type")||"";
       const length=Number(request.headers.get("content-length")||0);
