@@ -951,6 +951,37 @@ async function userOperationsView(env, userId, lang = "ar") {
   };
 }
 
+
+async function accountSummaryView(env,userId,period="all",lang="ar"){
+  const en=lang==="en";
+  const labels={day:en?"Today":"اليوم",month:en?"This month":"هذا الشهر",all:en?"All time":"كل المدة"};
+  if(!labels[period])period="all";
+  let cond="";
+  if(period==="day")cond=" AND date(created_at,'+3 hours')=date('now','+3 hours')";
+  if(period==="month")cond=" AND date(created_at,'+3 hours')>=date('now','+3 hours','start of month') AND date(created_at,'+3 hours')<date('now','+3 hours','start of month','+1 month')";
+  const tables=["sham_exchanges","ad_requests","support_messages","price_alerts"];
+  const counts=await Promise.all(tables.map(t=>database(env).prepare("SELECT COUNT(*) AS total FROM "+t+" WHERE telegram_id=?"+cond).bind(String(userId)).first()));
+  const total=counts.reduce((n,x)=>n+Number(x&&x.total||0),0);
+  const [amounts,completed,pending,rejected]=await Promise.all([
+    database(env).prepare("SELECT currency_code,COUNT(*) AS total,SUM(COALESCE(send_amount_num,CAST(sent_amount AS REAL),0)) AS amount FROM sham_exchanges WHERE telegram_id=?"+cond+" GROUP BY currency_code ORDER BY currency_code").bind(String(userId)).all(),
+    database(env).prepare("SELECT COUNT(*) AS total FROM sham_exchanges WHERE telegram_id=? AND status IN ('completed','approved')"+cond).bind(String(userId)).first(),
+    database(env).prepare("SELECT COUNT(*) AS total FROM sham_exchanges WHERE telegram_id=? AND status IN ('pending','processing','payment_review','pending_payment')"+cond).bind(String(userId)).first(),
+    database(env).prepare("SELECT COUNT(*) AS total FROM sham_exchanges WHERE telegram_id=? AND status IN ('rejected','payment_rejected')"+cond).bind(String(userId)).first()
+  ]);
+  let out="📊 <b>"+(en?"Account Summary":"ملخص حسابي")+"</b>\n🗓️ "+labels[period]+"\n━━━━━━━━━━━━━━━━━━\n";
+  out+=(en?"Total records":"إجمالي السجلات")+": <b>"+total+"</b>\n";
+  out+=(en?"Completed exchanges":"عمليات التصريف المكتملة")+": <b>"+Number(completed&&completed.total||0)+"</b>\n";
+  out+=(en?"Pending exchanges":"عمليات التصريف المعلقة")+": <b>"+Number(pending&&pending.total||0)+"</b>\n";
+  out+=(en?"Rejected exchanges":"عمليات التصريف المرفوضة")+": <b>"+Number(rejected&&rejected.total||0)+"</b>\n\n";
+  out+="<b>"+(en?"Sent amounts by currency":"المبالغ المرسلة حسب العملة")+"</b>\n";
+  const rows=amounts.results||[];
+  out+=rows.length?rows.map(x=>"• "+esc(x.currency_code)+": <b>"+fmt(Number(x.amount||0),2)+"</b> ("+Number(x.total||0)+")").join("\n"):(en?"No exchange amounts in this period.":"لا توجد مبالغ تصريف ضمن هذه الفترة.");
+  return {text:out,keyboard:{inline_keyboard:[
+    [{text:en?"Today":"اليوم",callback_data:"summary_day"},{text:en?"This month":"هذا الشهر",callback_data:"summary_month"},{text:en?"All time":"كل المدة",callback_data:"summary_all"}],
+    [{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]
+  ]}};
+}
+
 function operationsSectionKeyboard(lang="ar"){
   const en=lang==="en";
   return {inline_keyboard:[[
