@@ -1196,11 +1196,11 @@ async function createReceiptToken(env,userId,receipt,origin){
   await database(env).prepare("DELETE FROM receipt_downloads WHERE expires_at<?").bind(new Date().toISOString()).run();
   return String(origin||"").replace(/\/$/,"")+"/receipt/"+token;
 }
-async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="") {
+async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="",isAdmin=false) {
   const en=lang==="en", id=Number(itemId);
   if(!Number.isInteger(id)||id<=0)return {text:en?"Operation not found.":"العملية غير موجودة.",keyboard:operationDetailKeyboard(lang,"my_operations")};
   let x=null, title="", money=null, feeMode="";
-  if(kind==="sham"){x=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sham Cash exchange":"تصريف شام كاش";}
+  if(kind==="sham"){x=isAdmin?await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=?").bind(id).first():await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sham Cash exchange":"تصريف شام كاش";}
   else if(kind==="ad"){x=await database(env).prepare("SELECT * FROM ad_requests WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sponsored ad":"إعلان ممول";}
   else if(kind==="support"){x=await database(env).prepare("SELECT * FROM support_messages WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Support request":"طلب دعم";}
   else if(kind==="alert"){x=await database(env).prepare("SELECT * FROM price_alerts WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Price alert":"تنبيه سعر";}
@@ -4045,11 +4045,15 @@ ${completed ? `المحوّل: ${esc(x.delivered_amount || "—")}` : `الاس�
   const rows = [];
   for (const x of pList) {
     rows.push([
+      { text: `🧾 عرض التفاصيل #${x.id}`, callback_data: `adm_sham_view_${x.id}` }
+    ]);
+    rows.push([
       { text: `✅ اعتماد وإرسال #${x.id}`, callback_data: `adm_sham_ok_${x.id}` },
       { text: `❌ رفض #${x.id}`, callback_data: `adm_sham_no_${x.id}` }
     ]);
   }
   for (const x of rList) {
+    rows.push([{ text: `🧾 عرض التفاصيل #${x.id}`, callback_data: `adm_sham_view_${x.id}` }]);
     if (x.status === "rejected" && String(x.refund_status || "").toLowerCase() !== "refunded") {
       rows.push([{ text: `↩️ تأكيد إعادة كامل المبلغ #${x.id}`, callback_data: `adm_sham_refund_${x.id}` }]);
     }
@@ -6137,6 +6141,24 @@ async function handleCallback(env, c, publicOrigin) {
   if (data === "adm_sham_reqs") {
     const view = await adminShamRequestsView(env);
     await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_sham_view_")) {
+    if (!admin) return;
+    const exId = Number(data.slice("adm_sham_view_".length));
+    if (!Number.isInteger(exId) || exId <= 0) return;
+    const view = await userOperationDetailView(env, id, "sham", exId, "ar", publicOrigin, true);
+    const row = await database(env).prepare("SELECT status,refund_status FROM sham_exchanges WHERE id=?").bind(exId).first();
+    const rows = [];
+    if (row?.status === "pending") rows.push([
+      { text: `✅ اعتماد وإرسال #${exId}`, callback_data: `adm_sham_ok_${exId}` },
+      { text: `❌ رفض #${exId}`, callback_data: `adm_sham_no_${exId}` }
+    ]);
+    if (row?.status === "rejected" && String(row.refund_status || "").toLowerCase() !== "refunded")
+      rows.push([{ text: `↩️ تأكيد إعادة كامل المبلغ #${exId}`, callback_data: `adm_sham_refund_${exId}` }]);
+    rows.push([{ text: "⬅️ العودة إلى سجل طلبات التصريف", callback_data: "adm_sham_reqs" }]);
+    await edit(env, chat, messageId, view.text, { inline_keyboard: rows });
     return;
   }
 
