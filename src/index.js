@@ -5063,6 +5063,17 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data.startsWith("pause_alert_") || data.startsWith("resume_alert_")) {
+    const pause=data.startsWith("pause_alert_");
+    const alertId=Number(data.slice(pause ? "pause_alert_".length : "resume_alert_".length));
+    if(!Number.isInteger(alertId)||alertId<=0)return;
+    const changed=await database(env).prepare("UPDATE price_alerts SET paused=? WHERE id=? AND telegram_id=? AND active=1").bind(pause?1:0,alertId,String(id)).run();
+    const view=await userAlertsView(env,id,lang);
+    const prefix=changed.meta?.changes?(pause?(lang==="en"?"⏸ Alert paused.\n\n":"⏸ تم إيقاف التنبيه مؤقتاً.\n\n"):(lang==="en"?"▶️ Alert resumed.\n\n":"▶️ تم استئناف التنبيه.\n\n")):(lang==="en"?"⚠️ Alert not found or not yours.\n\n":"⚠️ التنبيه غير موجود أو لا يخصك.\n\n");
+    await edit(env,chat,messageId,prefix+view.text,view.keyboard);
+    return;
+  }
+
   if (data.startsWith("del_alert_")) {
     const alertId = Number(data.slice("del_alert_".length));
     if (!Number.isInteger(alertId) || alertId <= 0) return;
