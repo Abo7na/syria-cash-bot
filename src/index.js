@@ -952,9 +952,13 @@ async function userOperationsView(env, userId, lang = "ar") {
 
   if (!items.length) {
     return {
-      text: en ? "📋 <b>My Operations</b>\\n\\nYou have no recorded operations yet." : "📋 <b>سجل عملياتي</b>\\n\\nلا توجد لديك عمليات مسجلة حتى الآن.",
-      keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true })
-    };
+  const counts = items.reduce((acc,item)=>{acc[item.kind]=(acc[item.kind]||0)+1;return acc;},{});
+  let text = en
+    ? "📋 <b>My Operations</b>\\nYour latest activity and request history"
+    : "📋 <b>سجل عملياتي</b>\\nملخص أحدث عملياتك وطلباتك";
+  text += en
+    ? `\\n\\n💸 Exchanges: ${counts.sham||0} · 📣 Ads: ${counts.ad||0} · 💬 Support: ${counts.support||0} · 🎯 Alerts: ${counts.alert||0}`
+    : `\\n\\n💸 التصريف: ${counts.sham||0} · 📣 الإعلانات: ${counts.ad||0} · 💬 الدعم: ${counts.support||0} · 🎯 التنبيهات: ${counts.alert||0}`;
   }
 
   const statusLabel = (status, kind) => {
@@ -1020,14 +1024,14 @@ ${x.delivered_amount ? `✅ ${en ? "Delivered" : "المحوّل فعلياً"}:
 
 async function userSupportHistoryView(env,userId,lang="ar") {
   const en=lang==="en";
-  const r=await database(env).prepare("SELECT id,message,status,created_at FROM support_messages WHERE telegram_id=? ORDER BY id DESC LIMIT 15").bind(String(userId)).all();
+  const r=await database(env).prepare("SELECT id,message,admin_reply,status,created_at,replied_at FROM support_messages WHERE telegram_id=? ORDER BY id DESC LIMIT 15").bind(String(userId)).all();
   const list=r.results||[];
   if(!list.length)return {text:en?"💬 You have no support requests yet.":"💬 ليس لديك طلبات دعم سابقة.",keyboard:actionBar(lang,{back:"hub_help",cancel:false,includeHome:true})};
   let text=en?"💬 <b>My Support Requests</b>":"💬 <b>طلبات الدعم الخاصة بي</b>";
   const rows=[];
   for(const x of list){
     const status=x.status==="replied"?(en?"Replied":"تم الرد"):(en?"Awaiting reply":"بانتظار الرد");
-    text+="\\n\\n#"+x.id+" · <b>"+esc(status)+"</b>\\n"+esc(String(x.message||"").slice(0,120))+"\\n🕒 "+esc(fmtSyriaTime(x.created_at));
+    text+="\\n\\n━━━━━━━━━━━━━━━━━━\\n💬 <b>"+(en?"Support request":"طلب دعم")+" #"+x.id+"</b>\\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(status)+"</b>\\n📝 "+esc(String(x.message||"").replace(/\\s+/g," ").slice(0,150))+"\\n🕒 "+esc(fmtSyriaTime(x.created_at))+(x.replied_at?"\\n📩 "+(en?"Replied":"تاريخ الرد")+": "+esc(fmtSyriaTime(x.replied_at)):"");
     rows.push([{text:en?"🔎 View request #"+x.id:"🔎 عرض الطلب #"+x.id,callback_data:"op_support_"+x.id}]);
   }
   rows.push(...actionBar(lang,{back:"hub_help",cancel:false,includeHome:true}).inline_keyboard);
@@ -2896,8 +2900,8 @@ async function userAlertsView(env, userId, lang = "ar") {
   }
 
   let text = en
-    ? "🔔 <b>Your Active Price Alerts</b>\n━━━━━━━━━━━━━━━━━━\n"
-    : "🔔 <b>تنبيهات الأسعار النشطة الخاصة بك</b>\n━━━━━━━━━━━━━━━━━━\n";
+    ? "🔔 <b>Your Price Alerts</b>\n━━━━━━━━━━━━━━━━━━\n"
+    : "🔔 <b>تنبيهات الأسعار الخاصة بك</b>\n━━━━━━━━━━━━━━━━━━\n";
 
   const kbRows = [];
   for (const a of list) {
@@ -2950,7 +2954,12 @@ async function userAdsView(env, userId, lang = "ar") {
     : "📋 <b>إعلاناتي وحالة طلباتها</b>\n━━━━━━━━━━━━━━━━━━\n\n";
 
   for (const x of list) {
-    let stLabel = en ? "⏳ Pending" : "⏳ قيد المراجعة";
+    let stLabel = en ? "⏳ Awaiting review" : "⏳ بانتظار المراجعة";
+    if (x.status === "pending_payment") stLabel = en ? "💳 Awaiting payment" : "💳 بانتظار الدفع";
+    else if (x.status === "payment_review") stLabel = en ? "🔎 Payment verification" : "🔎 التحقق من الدفع";
+    else if (x.status === "payment_rejected") stLabel = en ? "⚠️ Payment proof rejected" : "⚠️ إثبات الدفع مرفوض";
+    else if (x.status === "needs_review") stLabel = en ? "⚠️ Needs review" : "⚠️ يحتاج مراجعة";
+    else if (x.status === "processing") stLabel = en ? "⚙️ Processing" : "⚙️ قيد التنفيذ";
     if (x.status === "approved") {
       const isAct = !x.expires_at || Date.parse(x.expires_at) > Date.now();
       stLabel = isAct ? (en ? "🟢 Active" : "🟢 منشور ونشط") : (en ? "⌛ Expired" : "⌛ منتهي الصلاحية");
