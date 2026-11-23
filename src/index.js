@@ -3856,14 +3856,15 @@ function readableLogDetails(details) {
   return String(details||'').split(';').map(part=>{const p=part.indexOf('=');if(p<1)return part;const k=part.slice(0,p),v=part.slice(p+1);return (labels[k]||k.replace(/_/g,' '))+': '+v;}).join(' · ');
 }
 
-async function adminLogs(env) {
+async function adminLogs(env, period="all") {
   const [a,u,bj] = await Promise.all([
-    database(env).prepare('SELECT * FROM admin_logs ORDER BY id DESC LIMIT 15').all(),
-    database(env).prepare('SELECT * FROM user_activity ORDER BY id DESC LIMIT 10').all(),
-    database(env).prepare('SELECT * FROM broadcast_jobs ORDER BY id DESC LIMIT 8').all()
+    database(env).prepare("SELECT * FROM admin_logs WHERE 1=1"+adminPeriodSql(period,"created_at")+" ORDER BY id DESC LIMIT 15").all(),
+    database(env).prepare("SELECT * FROM user_activity WHERE 1=1"+adminPeriodSql(period,"created_at")+" ORDER BY id DESC LIMIT 10").all(),
+    database(env).prepare("SELECT * FROM broadcast_jobs WHERE 1=1"+adminPeriodSql(period,"updated_at")+" ORDER BY id DESC LIMIT 8").all()
   ]);
   const statusLabel=s=>({queued:'في الانتظار',running:'قيد التنفيذ',completed:'مكتملة',failed:'فشلت',partial:'مكتملة جزئياً',sending:'جارٍ الإرسال',uncertain:'نتيجتها غير مؤكدة'}[s]||s||'غير محددة');
-  let out='🧾 <b>سجل الإدارة</b>\n<i>جميع الأوقات بتوقيت دمشق</i>\n━━━━━━━━━━━━━━━━━━';
+  const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات"}[period]||"كل الفترات";
+  let out=`🧾 <b>سجل الإدارة</b>\n🗓️ الفترة: <b>${periodLabel}</b>\n<i>جميع الأوقات بتوقيت دمشق</i>\n━━━━━━━━━━━━━━━━━━`;
   const admins=a.results||[];
   out+='\n\n🛠 <b>آخر إجراءات الإدارة</b>\n';
   out+=admins.length?admins.map(x=>'\n<b>'+adminActionLabel(x.action)+'</b> · #'+x.id+'\n'+(readableLogDetails(x.details)||'لا توجد تفاصيل إضافية')+'\n🕒 '+fmtSyriaTime(x.created_at)).join('\n'):'\nلا توجد إجراءات إدارية مسجلة.';
@@ -5929,7 +5930,12 @@ async function handleCallback(env, c, publicOrigin) {
   }
 
   if (data === "adm_stats") {
-    await edit(env, chat, messageId, await adminStats(env, false), await adminKeyboard(env));
+    await edit(env, chat, messageId, "📊 <b>الإحصائيات</b>\n━━━━━━━━━━━━━━━━━━\nاختر الفترة الزمنية لعرض الإحصائيات.", adminPeriodKeyboard("stats"));
+    return;
+  }
+  if (/^adm_stats_period_(today|week|month|year|all)$/.test(data)) {
+    const period=data.slice("adm_stats_period_".length);
+    await edit(env, chat, messageId, await adminStats(env, false, period), adminPeriodKeyboard("stats"));
     return;
   }
 
@@ -5986,7 +5992,12 @@ async function handleCallback(env, c, publicOrigin) {
   }
 
   if (data === "adm_logs") {
-    await edit(env, chat, messageId, await adminLogs(env), await adminKeyboard(env));
+    await edit(env, chat, messageId, "🧾 <b>السجلات</b>\n━━━━━━━━━━━━━━━━━━\nاختر الفترة الزمنية لعرض السجلات.", adminPeriodKeyboard("logs"));
+    return;
+  }
+  if (/^adm_logs_period_(today|week|month|year|all)$/.test(data)) {
+    const period=data.slice("adm_logs_period_".length);
+    await edit(env, chat, messageId, await adminLogs(env, period), adminPeriodKeyboard("logs"));
     return;
   }
 
