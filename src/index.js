@@ -921,106 +921,49 @@ async function activity(env, id, action, details = "") {
 async function userOperationsView(env, userId, lang = "ar") {
   const en = lang === "en";
   const [shamRes, adRes, supportRes, alertRes] = await Promise.all([
-    database(env).prepare(`
-      SELECT id, from_currency, to_currency, sent_amount, expected_receive,
-             delivered_amount, status, created_at, completed_at
-      FROM sham_exchanges
-      WHERE telegram_id=?
-      ORDER BY id DESC
-      LIMIT 15
-    `).bind(String(userId)).all(),
-    database(env).prepare(`
-      SELECT id, duration_label, price_text, status, created_at, payment_tx_id
-      FROM ad_requests
-      WHERE telegram_id=?
-      ORDER BY id DESC
-      LIMIT 15
-    `).bind(String(userId)).all(),
-    database(env).prepare("SELECT id,message,status,created_at,replied_at FROM support_messages WHERE telegram_id=? ORDER BY id DESC LIMIT 15").bind(String(userId)).all(),
-    database(env).prepare("SELECT id,currency_code,target_price,direction,active,paused,created_at,triggered_at FROM price_alerts WHERE telegram_id=? ORDER BY id DESC LIMIT 15").bind(String(userId)).all()
+    database(env).prepare("SELECT COUNT(*) AS total FROM sham_exchanges WHERE telegram_id=?").bind(String(userId)).first(),
+    database(env).prepare("SELECT COUNT(*) AS total FROM ad_requests WHERE telegram_id=?").bind(String(userId)).first(),
+    database(env).prepare("SELECT COUNT(*) AS total FROM support_messages WHERE telegram_id=?").bind(String(userId)).first(),
+    database(env).prepare("SELECT COUNT(*) AS total FROM price_alerts WHERE telegram_id=?").bind(String(userId)).first()
   ]);
-
-  const items = [
-    ...(shamRes.results || []).map(x => ({ kind: "sham", id: x.id, date: x.created_at, row: x })),
-    ...(adRes.results || []).map(x => ({ kind: "ad", id: x.id, date: x.created_at, row: x })),
-    ...(supportRes.results || []).map(x => ({ kind: "support", id: x.id, date: x.created_at, row: x })),
-    ...(alertRes.results || []).map(x => ({ kind: "alert", id: x.id, date: x.created_at, row: x }))
-  ].sort((a, b) => {
-    const diff = new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime();
-    return diff || Number(b.id) - Number(a.id);
-  }).slice(0, 5);
-
-  if (!items.length) {
-    return {
-      text: en ? "📋 <b>My Operations</b>\n\nYou have no recorded operations yet." : "📋 <b>سجل عملياتي</b>\n\nلا توجد لديك عمليات مسجلة حتى الآن.",
-      keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true })
-    };
+  const counts = { sham:Number(shamRes?.total||0), ad:Number(adRes?.total||0), support:Number(supportRes?.total||0), alert:Number(alertRes?.total||0) };
+  const sections = [
+    {kind:"sham",label:en?"💸 Exchanges":"💸 التصريف",count:counts.sham},
+    {kind:"ad",label:en?"📣 Ads":"📣 الإعلانات",count:counts.ad},
+    {kind:"support",label:en?"💬 Support":"💬 الدعم",count:counts.support},
+    {kind:"alert",label:en?"🎯 Alerts":"🎯 التنبيهات",count:counts.alert}
+  ];
+  const rows=[];
+  for(let i=0;i<sections.length;i+=3){
+    rows.push(sections.slice(i,i+3).map(s=>({text:`${s.label} (${s.count})`,callback_data:`ops_section_${s.kind}`})));
   }
-  const statusLabel = (status, kind) => {
-    const labels = {
-      pending: en ? "Under review" : "قيد المراجعة",
-      completed: en ? "Completed" : "مكتملة",
-      rejected: en ? "Rejected" : "مرفوضة",
-      pending_payment: en ? "Awaiting payment" : "بانتظار الدفع",
-      payment_review: en ? "Payment under review" : "التحقق من الدفع",
-      payment_rejected: en ? "Payment rejected" : "إثبات الدفع مرفوض",
-      approved: en ? "Published" : "تم النشر",
-      processing: en ? "Processing" : "قيد المعالجة",
-      needs_review: en ? "Needs review" : "تحتاج مراجعة",
-      expired: en ? "Expired" : "منتهية",
-      new: en ? "Awaiting reply" : "بانتظار الرد",
-      replied: en ? "Replied" : "تم الرد"
-    };
-    return labels[status] || status || (en ? "Unknown" : "غير معروف");
-  };
-
-  const detailRows = [];
-  const counts = items.reduce((acc,item)=>{acc[item.kind]=(acc[item.kind]||0)+1;return acc;},{});
-  let text = en
-    ? "📋 <b>My Operations</b>\nYour latest activity and request history"
-    : "📋 <b>سجل عملياتي</b>\nملخص أحدث عملياتك وطلباتك";
-  text += en
-    ? `\n\n💸 Exchanges: ${counts.sham||0} · 📣 Ads: ${counts.ad||0} · 💬 Support: ${counts.support||0} · 🎯 Alerts: ${counts.alert||0}`
-    : `\n\n💸 التصريف: ${counts.sham||0} · 📣 الإعلانات: ${counts.ad||0} · 💬 الدعم: ${counts.support||0} · 🎯 التنبيهات: ${counts.alert||0}`;
-  for (const item of items) {
-    const x = item.row;
-    const date = fmtSyriaTime(item.date);
-    if (item.kind === "sham") {
-      const from = x.from_currency || "—";
-      const to = x.to_currency || "—";
-      text += `\n\n━━━━━━━━━━━━━━━━━━\n💸 <b>${en ? "Sham Cash exchange" : "تصريف شام كاش"} #${x.id}</b>
-💱 ${en ? "Route" : "المسار"}: <b>${esc(from)} → ${esc(to)}</b>
-📤 ${en ? "Sent" : "المرسل"}: <b>${fmt(x.sent_amount, shamCurrencyDecimals(from))} ${esc(from)}</b>
-💰 ${en ? "Expected" : "المتوقع"}: <b>${fmt(x.expected_receive || 0, shamCurrencyDecimals(to))} ${esc(to)}</b>
-${x.delivered_amount ? `✅ ${en ? "Delivered" : "المحوّل فعلياً"}: <b>${esc(x.delivered_amount)}</b>\n` : ""}📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "sham")}</b>
-🕒 ${esc(date)}`;
-      detailRows.push([{ text: en ? `🔎 Details #${x.id}` : `🔎 تفاصيل العملية #${x.id}`, callback_data: `op_sham_${x.id}` }]);
-    } else if (item.kind === "ad") {
-      text += `\n\n━━━━━━━━━━━━━━━━━━\n📣 <b>${en ? "Sponsored ad" : "إعلان ممول"} #${x.id}</b>
-📦 ${en ? "Plan" : "الباقة"}: <b>${esc(x.duration_label || "—")}</b>
-💵 ${en ? "Fee" : "الرسوم"}: <b>${esc(x.price_text || "—")}</b>
-📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "ad")}</b>
-🕒 ${esc(date)}`;
-      detailRows.push([{ text: en ? `🔎 Details #${x.id}` : `🔎 تفاصيل العملية #${x.id}`, callback_data: `op_ad_${x.id}` }]);
-    } else if (item.kind === "support") {
-      text += `\n\n━━━━━━━━━━━━━━━━━━\n💬 <b>${en ? "Support request" : "طلب دعم"} #${x.id}</b>\n📌 ${statusLabel(x.status)}\n🕒 ${esc(date)}\n${esc(String(x.message||"").slice(0,100))}`;
-      detailRows.push([{ text: en ? `🔎 Support #${x.id}` : `🔎 تفاصيل الدعم #${x.id}`, callback_data: `op_support_${x.id}` }]);
-    } else {
-      const paused = Number(x.paused) === 1;
-      const active = Number(x.active) === 1;
-      text += `\n\n━━━━━━━━━━━━━━━━━━\n🎯 <b>${en ? "Price alert" : "تنبيه سعر"} #${x.id}</b>\n💱 ${esc(x.currency_code)} · ${x.direction === "above" ? (en ? "Above" : "أعلى من") : (en ? "Below" : "أقل من")} ${fmt(x.target_price)}\n📌 ${paused ? (en ? "Paused" : "متوقف مؤقتاً") : active ? (en ? "Active" : "نشط") : (en ? "Triggered" : "تم تفعيله") }\n🕒 ${esc(date)}`;
-      detailRows.push([{ text: en ? `🔎 Alert #${x.id}` : `🔎 تفاصيل التنبيه #${x.id}`, callback_data: `op_alert_${x.id}` }]);
-    }
-  }
-
-  detailRows.push(...actionBar(lang, { back: "home", cancel: false, includeHome: true }).inline_keyboard);
+  rows.push(...actionBar(lang,{back:"home",cancel:false,includeHome:true}).inline_keyboard);
   return {
-    text: safeHtmlSlice(text, 3900),
-    keyboard: { inline_keyboard: detailRows }
+    text:en?"📋 <b>My Operations</b>\\nChoose a section to view its records:":"📋 <b>سجل عملياتي</b>\\nاختر القسم لعرض سجلاته:",
+    keyboard:{inline_keyboard:rows}
   };
 }
 
-
+async function userOperationsSectionView(env,userId,kind,lang="ar"){
+  const en=lang==="en";
+  const configs={
+    sham:{table:"sham_exchanges",title:en?"💸 <b>Sham Cash exchanges</b>":"💸 <b>سجل تصريف شام كاش</b>"},
+    ad:{table:"ad_requests",title:en?"📣 <b>Sponsored ads</b>":"📣 <b>سجل الإعلانات الممولة</b>"},
+    support:{table:"support_messages",title:en?"💬 <b>Support requests</b>":"💬 <b>سجل طلبات الدعم</b>"},
+    alert:{table:"price_alerts",title:en?"🎯 <b>Price alerts</b>":"🎯 <b>سجل تنبيهات الأسعار</b>"}
+  };
+  const cfg=configs[kind];
+  if(!cfg)return {text:en?"Section not found.":"القسم غير موجود.",keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
+  const r=await database(env).prepare(`SELECT id FROM ${cfg.table} WHERE telegram_id=? ORDER BY id DESC LIMIT 30`).bind(String(userId)).all();
+  const items=r.results||[];
+  if(!items.length)return {text:cfg.title+"\\n\\n"+(en?"No records in this section yet.":"لا توجد سجلات في هذا القسم حتى الآن."),keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
+  const rows=[];
+  for(let i=0;i<items.length;i+=3){
+    rows.push(items.slice(i,i+3).map(x=>({text:`#${x.id}`,callback_data:`op_${kind}_${x.id}`})));
+  }
+  rows.push(...actionBar(lang,{back:"my_operations",cancel:false,includeHome:true}).inline_keyboard);
+  return {text:cfg.title+"\\n"+(en?"Select an operation number:":"اختر رقم العملية لعرض التفاصيل:")+`\\n\\n${en?"Records":"عدد السجلات"}: ${items.length}`,keyboard:{inline_keyboard:rows}};
+}
 async function userSupportHistoryView(env,userId,lang="ar") {
   const en=lang==="en";
   const r=await database(env).prepare("SELECT id,message,admin_reply,status,created_at,replied_at FROM support_messages WHERE telegram_id=? ORDER BY id DESC LIMIT 5").bind(String(userId)).all();
@@ -1045,7 +988,7 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar") {
   else if(kind==="ad"){x=await database(env).prepare("SELECT * FROM ad_requests WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sponsored ad":"إعلان ممول";}
   else if(kind==="support"){x=await database(env).prepare("SELECT * FROM support_messages WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Support request":"طلب دعم";}
   else if(kind==="alert"){x=await database(env).prepare("SELECT * FROM price_alerts WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Price alert":"تنبيه سعر";}
-  if(!x)return {text:en?"Operation not found or not yours.":"العملية غير موجودة أو لا تخصك.",keyboard:actionBar(lang,{back:kind==="support"?"my_support":"my_operations",cancel:false,includeHome:true})};
+  if(!x)return {text:en?"Operation not found or not yours.":"العملية غير موجودة أو لا تخصك.",keyboard:actionBar(lang,{back:`ops_section_${kind}`,cancel:false,includeHome:true})};
   const statuses={pending:en?"Under review":"قيد المراجعة",completed:en?"Completed":"مكتملة",rejected:en?"Rejected":"مرفوضة",pending_payment:en?"Awaiting payment":"بانتظار الدفع",payment_review:en?"Payment under review":"التحقق من الدفع",payment_rejected:en?"Payment rejected":"إثبات الدفع مرفوض",approved:en?"Published":"تم النشر",processing:en?"Processing":"قيد المعالجة",needs_review:en?"Needs review":"تحتاج مراجعة",new:en?"Awaiting reply":"بانتظار الرد",replied:en?"Replied":"تم الرد"};
   let body="🔎 <b>"+title+" #"+id+"</b>\n━━━━━━━━━━━━━━━━━━\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\n🕒 "+esc(fmtSyriaTime(x.created_at));
   if(kind==="sham")body+="\n💱 "+(en?"Route":"المسار")+": <b>"+esc(x.from_currency||"—")+" → "+esc(x.to_currency||"—")+"</b>\n📤 "+(en?"Sent":"المبلغ المرسل")+": <b>"+esc(x.sent_amount||"—")+"</b>\n💰 "+(en?"Expected":"المتوقع")+": <b>"+esc(x.expected_receive||"—")+"</b>\n✅ "+(en?"Delivered":"المحوّل فعلياً")+": <b>"+esc(x.delivered_amount||"—")+"</b>\n🧾 "+(en?"Transaction":"رقم العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
@@ -4822,6 +4765,13 @@ async function handleCallback(env, c, publicOrigin) {
     await clearState(env, id);
     const view = await userOperationsView(env, id, lang);
     await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+  const operationsSectionMatch=data.match(/^ops_section_(sham|ad|support|alert)$/);
+  if(operationsSectionMatch){
+    await clearState(env,id);
+    const view=await userOperationsSectionView(env,id,operationsSectionMatch[1],lang);
+    await edit(env,chat,messageId,view.text,view.keyboard);
     return;
   }
   if (data === "my_support") {
