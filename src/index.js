@@ -820,6 +820,46 @@ async function init(env) {
   }
 }
 
+async function settingsMany(env, keys) {
+  const values = new Map();
+  const missing = [];
+  const ts = Date.now();
+
+  for (const key of keys) {
+    const cached = SETTINGS_CACHE.get(key);
+    if (cached && ts - cached.ts < SETTINGS_TTL_MS) {
+      values.set(key, cached.val);
+    } else if (!missing.includes(key)) {
+      missing.push(key);
+    }
+  }
+
+  if (missing.length) {
+    const placeholders = missing.map(() => "?").join(",");
+    const rows = await database(env).prepare(
+      `SELECT key, value FROM settings WHERE key IN (${placeholders})`
+    ).bind(...missing).all();
+    const found = new Map((rows.results || []).map(row => [row.key, row.value]));
+
+    for (const key of missing) {
+      const val = found.has(key) ? found.get(key) : null;
+      SETTINGS_CACHE.set(key, { val, ts });
+      values.set(key, val);
+    }
+  }
+
+  return values;
+}
+
+async function featuresEnabled(env, keys) {
+  const settingKeys = [...new Set(keys.map(key => FEATURES[key]?.[2]).filter(Boolean))];
+  const values = await settingsMany(env, settingKeys);
+  return Object.fromEntries(keys.map(key => {
+    const settingKey = FEATURES[key]?.[2];
+    return [key, settingKey ? (values.get(settingKey) ?? "1") === "1" : true];
+  }));
+}
+
 async function isFeatureEnabled(env, key) {
   const cfg = FEATURES[key];
   if (!cfg) return true;
@@ -1541,30 +1581,18 @@ async function menu(env, lang = "ar") {
     };
   }
 
-  const [
-    fRates, fGold, fCalc, fGoldCalc, fSham, fAlerts, fAds,
-    fMakeBot, fMyBots, fAllRates,
-    fFaq, fSupport, fContact, fSupportBot,
-    fLang, fShare, fChannel
-  ] = await Promise.all([
-    isFeatureEnabled(env, "rates"),
-    isFeatureEnabled(env, "gold"),
-    isFeatureEnabled(env, "calc"),
-    isFeatureEnabled(env, "goldcalc"),
-    isFeatureEnabled(env, "sham_exchange"),
-    isFeatureEnabled(env, "alerts"),
-    isFeatureEnabled(env, "ads"),
-    isFeatureEnabled(env, "make_bot"),
-    isFeatureEnabled(env, "my_bots"),
-    isFeatureEnabled(env, "allrates"),
-    isFeatureEnabled(env, "faq"),
-    isFeatureEnabled(env, "support"),
-    isFeatureEnabled(env, "contact"),
-    isFeatureEnabled(env, "support_bot"),
-    isFeatureEnabled(env, "language"),
-    isFeatureEnabled(env, "share"),
-    isFeatureEnabled(env, "channel")
+  const flags = await featuresEnabled(env, [
+    "rates", "gold", "calc", "goldcalc", "sham_exchange", "alerts", "ads",
+    "make_bot", "my_bots", "allrates", "faq", "support", "contact",
+    "support_bot", "language", "share", "channel"
   ]);
+  const {
+    rates: fRates, gold: fGold, calc: fCalc, goldcalc: fGoldCalc,
+    sham_exchange: fSham, alerts: fAlerts, ads: fAds,
+    make_bot: fMakeBot, my_bots: fMyBots, allrates: fAllRates,
+    faq: fFaq, support: fSupport, contact: fContact, support_bot: fSupportBot,
+    language: fLang, share: fShare, channel: fChannel
+  } = flags;
 
   const fBotsHub = fMakeBot || fMyBots || fAllRates;
   const fHelpHub = fFaq || fSupport || fContact || fSupportBot;
@@ -1624,10 +1652,11 @@ function adsHubKeyboard(lang = "ar") {
 async function botsHubKeyboard(env, lang = "ar") {
   const en = lang === "en";
   const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
+  const flags = await featuresEnabled(env, ["make_bot", "my_bots", "allrates"]);
   const items = [];
-  if (await isFeatureEnabled(env, "make_bot")) items.push({ text: en ? "🤖 Order custom bot" : "🤖 اطلب صناعة بوت", callback_data: "make_bot" });
-  if (await isFeatureEnabled(env, "my_bots")) items.push({ text: en ? "📂 My bots" : "📂 بوتاتي", callback_data: "my_bots" });
-  if (await isFeatureEnabled(env, "allrates")) items.push({ text: en ? "🌍 More currencies" : "🌍 باقي العملات", callback_data: "allrates" });
+  if (flags.make_bot) items.push({ text: en ? "🤖 Order custom bot" : "🤖 اطلب صناعة بوت", callback_data: "make_bot" });
+  if (flags.my_bots) items.push({ text: en ? "📂 My bots" : "📂 بوتاتي", callback_data: "my_bots" });
+  if (flags.allrates) items.push({ text: en ? "🌍 More currencies" : "🌍 باقي العملات", callback_data: "allrates" });
   const rows = [];
   for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
   rows.push(...bar.inline_keyboard);
@@ -1637,11 +1666,12 @@ async function botsHubKeyboard(env, lang = "ar") {
 async function helpHubKeyboard(env, lang = "ar") {
   const en = lang === "en";
   const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
+  const flags = await featuresEnabled(env, ["faq", "support", "contact", "support_bot"]);
   const items = [];
-  if (await isFeatureEnabled(env, "faq")) items.push({ text: en ? "❓ FAQ" : "❓ الأسئلة الشائعة", callback_data: "faq" });
-  if (await isFeatureEnabled(env, "support")) items.push({ text: en ? "💬 Send support" : "💬 إرسال رسالة دعم", callback_data: "support" });
-  if (await isFeatureEnabled(env, "contact")) items.push({ text: en ? "📞 Contact admin" : "📞 التواصل مع الإدارة", callback_data: "contact" });
-  if (await isFeatureEnabled(env, "support_bot")) items.push({ text: en ? "💝 Support bot" : "💝 دعم البوت", callback_data: "support_bot" });
+  if (flags.faq) items.push({ text: en ? "❓ FAQ" : "❓ الأسئلة الشائعة", callback_data: "faq" });
+  if (flags.support) items.push({ text: en ? "💬 Send support" : "💬 إرسال رسالة دعم", callback_data: "support" });
+  if (flags.contact) items.push({ text: en ? "📞 Contact admin" : "📞 التواصل مع الإدارة", callback_data: "contact" });
+  if (flags.support_bot) items.push({ text: en ? "💝 Support bot" : "💝 دعم البوت", callback_data: "support_bot" });
   const rows = [];
   for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
   rows.push(...bar.inline_keyboard);
@@ -1652,10 +1682,11 @@ async function settingsHubKeyboard(env, lang = "ar") {
   const en = lang === "en";
   const { url: chUrl } = await getChannelTarget(env);
   const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
+  const flags = await featuresEnabled(env, ["language", "share", "channel"]);
   const items = [];
-  if (await isFeatureEnabled(env, "language")) items.push({ text: en ? "🌐 Language" : "🌐 اللغة", callback_data: "language" });
-  if (await isFeatureEnabled(env, "share")) items.push({ text: en ? "📤 Share bot" : "📤 مشاركة البوت", callback_data: "share" });
-  if (await isFeatureEnabled(env, "channel")) items.push({ text: en ? "📢 Channel" : "📢 القناة الرسمية", url: chUrl });
+  if (flags.language) items.push({ text: en ? "🌐 Language" : "🌐 اللغة", callback_data: "language" });
+  if (flags.share) items.push({ text: en ? "📤 Share bot" : "📤 مشاركة البوت", callback_data: "share" });
+  if (flags.channel) items.push({ text: en ? "📢 Channel" : "📢 القناة الرسمية", url: chUrl });
   const rows = [];
   for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
   rows.push(...bar.inline_keyboard);
