@@ -1777,7 +1777,7 @@ async function helpHubKeyboard(env, lang = "ar") {
   const flags = await featuresEnabled(env, ["faq", "support", "contact", "support_bot"]);
   const items = [];
   if (flags.faq) items.push({ text: en ? "❓ FAQ" : "❓ الأسئلة الشائعة", callback_data: "faq" });
-  if (flags.support) items.push({ text: en ? "💬 Send support" : "💬 إرسال رسالة دعم", callback_data: "support" });
+  if (flags.support) { items.push({ text: en ? "💬 Send support" : "💬 إرسال رسالة دعم", callback_data: "support" }); items.push({ text: en ? "📂 My support requests" : "📂 طلبات الدعم الخاصة بي", callback_data: "my_support" }); }
   if (flags.contact) items.push({ text: en ? "📞 Contact admin" : "📞 التواصل مع الإدارة", callback_data: "contact" });
   if (flags.support_bot) items.push({ text: en ? "💝 Support bot" : "💝 دعم البوت", callback_data: "support_bot" });
   const rows = [];
@@ -4708,6 +4708,9 @@ async function handleCallback(env, c, publicOrigin) {
     hub_alerts: "alerts",
     alert: "alerts",
     my_alerts: "alerts",
+    pause_alert: "alerts",
+    resume_alert: "alerts",
+    my_support: "support",
     hub_ads: "ads",
     sponsored_ad: "ads",
     my_ads: "ads",
@@ -4728,7 +4731,7 @@ async function handleCallback(env, c, publicOrigin) {
     if (data.startsWith("src_") || data.startsWith("dst_")) reqFeat = "calc";
     else if (data.startsWith("goldk_")) reqFeat = "goldcalc";
     else if (data.startsWith("shamc_") || data.startsWith("shamfrom_") || data.startsWith("shamto_") || data.startsWith("shamfee_") || data === "sham_confirm_yes") reqFeat = "sham_exchange";
-    else if (data.startsWith("alrc_") || data.startsWith("alrd_") || data.startsWith("alrp_") || data.startsWith("alrcust_") || data.startsWith("del_alert_")) reqFeat = "alerts";
+    else if (data.startsWith("alrc_") || data.startsWith("alrd_") || data.startsWith("alrp_") || data.startsWith("alrcust_") || data.startsWith("del_alert_") || data.startsWith("pause_alert_") || data.startsWith("resume_alert_")) reqFeat = "alerts";
     else if (data.startsWith("adreq_plan_") || data === "ad_skip_url" || data === "ad_finish_photos" || data === "ad_clear_photos") reqFeat = "ads";
     else if (data === "lang_ar" || data === "lang_en") reqFeat = "language";
   }
