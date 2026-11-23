@@ -1,0 +1,12 @@
+name = "syria-cash-v4"
+main = "src/index.js"
+compatibility_date = "2026-11-23"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "syria_cash_v4_db"
+database_id = "11364b9f-18d9-459c-b47d-7d570cdaf585"
+
+[triggers]
+crons = ["*/10 * * * *"]
