@@ -6322,7 +6322,7 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
-  if (data.startsWith("adm_sham_refund_confirm_")) {
+  if (data.startsWith("adm_sham_refund_done_")) {
     const exId=Number(data.slice("adm_sham_refund_confirm_".length));
     if(!Number.isInteger(exId)||exId<=0)return;
     const row=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='rejected' AND refund_status='pending'").bind(exId).first();
@@ -6347,7 +6347,7 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,
       `💸 <b>الخطوة الثانية: تأكيد التحويل</b>\n━━━━━━━━━━━━━━━━━━\n👤 الحساب: <code>${esc(row.recipient_info||"غير مسجل")}</code>\n💰 المبلغ: <b>${fmt(amount,shamCurrencyDecimals(currency))} ${esc(currency)}</b>\n\nهل أتممت تحويل هذا المبلغ إلى الزبون فعلياً؟`,
       {inline_keyboard:[
-        [{text:"تم التحويل",callback_data:`adm_sham_refund_confirm_${exId}`,style:"success"}],
+        [{text:"تم التحويل",callback_data:`adm_sham_refund_done_${exId}`,style:"success"}],
         [{text:"إلغاء",callback_data:`adm_sham_refund_cancel_${exId}`,style:"danger"}],
         [{text:"رجوع",callback_data:`adm_sham_refund_${exId}`}]
       ]});
