@@ -5036,10 +5036,14 @@ async function handleCallback(env, c, publicOrigin) {
   if (data === "sham_exchange") {
     await clearState(env, id);
     const shamLink = String(await setting(env, "sham_cash_link", "") || "").trim();
+    const defaultShamLinkMessage = "لم تحدد الإدارة رابط شام كاش بعد — يرجى مراجعة الإدارة.";
+    const displayShamLink = lang === "en" && shamLink === defaultShamLinkMessage
+      ? "The administrator has not configured the Sham Cash account yet. Please contact the administrator."
+      : shamLink;
     await edit(env, chat, messageId,
       lang === "en"
-        ? `💸 <b>Automatic exchange via Sham Cash</b>\n━━━━━━━━━━━━━━━━━━\nSham Cash account for sending: <code>${esc(shamLink)}</code>\n\nSupported currencies: USD, TRY and SYP only.\nEnter the sending amount to begin:`
-        : `💸 <b>الصرافة الآلية عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nحساب شام كاش للإرسال: <code>${esc(shamLink)}</code>\n\nالعملات المدعومة: USD وTRY وSYP فقط.\nأدخل مبلغ الإرسال للبدء:`,
+        ? `💸 <b>Automatic exchange via Sham Cash</b>\n━━━━━━━━━━━━━━━━━━\nSham Cash account for sending: <code>${esc(displayShamLink)}</code>\n\nSupported currencies: USD, TRY and SYP only.\nEnter the sending amount to begin:`
+        : `💸 <b>الصرافة الآلية عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nحساب شام كاش للإرسال: <code>${esc(displayShamLink)}</code>\n\nالعملات المدعومة: USD وTRY وSYP فقط.\nأدخل مبلغ الإرسال للبدء:`,
       actionBar(lang, { back: "home", cancel: true, includeHome: true }));
     await setState(env, id, "sham_amount", {});
     return;
