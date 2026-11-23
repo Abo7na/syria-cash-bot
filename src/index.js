@@ -5037,7 +5037,9 @@ async function handleCallback(env, c, publicOrigin) {
     await clearState(env, id);
     const shamLink = String(await setting(env, "sham_cash_link", "") || "").trim();
     await edit(env, chat, messageId,
-      `💸 <b>الصرافة الآلية عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nحساب شام كاش للإرسال: <code>${esc(shamLink)}</code>\n\nالعملات المدعومة: USD وTRY وSYP فقط.\nأدخل مبلغ الإرسال للبدء:`,
+      lang === "en"
+        ? `💸 <b>Automatic exchange via Sham Cash</b>\n━━━━━━━━━━━━━━━━━━\nSham Cash account for sending: <code>${esc(shamLink)}</code>\n\nSupported currencies: USD, TRY and SYP only.\nEnter the sending amount to begin:`
+        : `💸 <b>الصرافة الآلية عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nحساب شام كاش للإرسال: <code>${esc(shamLink)}</code>\n\nالعملات المدعومة: USD وTRY وSYP فقط.\nأدخل مبلغ الإرسال للبدء:`,
       actionBar(lang, { back: "home", cancel: true, includeHome: true }));
     await setState(env, id, "sham_amount", {});
     return;
@@ -5052,7 +5054,7 @@ async function handleCallback(env, c, publicOrigin) {
       return;
     }
     await setState(env, id, "sham_to", { ...st.data, from_currency: from });
-    await edit(env, chat, messageId, `اختر عملة الاستلام (مختلفة عن ${from}):`, shamCurrencyKeyboard("shamto", from, lang));
+    await edit(env, chat, messageId, lang === "en" ? `Choose the receiving currency (different from ${from}):` : `اختر عملة الاستلام (مختلفة عن ${from}):`, shamCurrencyKeyboard("shamto", from, lang));
     return;
   }
 
