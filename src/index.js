@@ -6435,38 +6435,108 @@ async function load(){
  set("footer",english?"Syria Cash • Electronic receipt":"Syria Cash • إيصال إلكتروني");
 }
 function makeCanvas(){
- const english=en(),details=receipt.details||[],exchange=receipt.kind==="sham"||receipt.sentAmount!==undefined,state=receiptState();
- const width=1000,pad=58,left=pad,right=width-pad,centerLeft=285,centerRight=715;
- const rejected=state==="failed",omit=exchange?[english?"Delivered amount":"المبلغ المستلم فعلياً"]:[],rows=details.filter(x=>!omit.includes(x[0]));
- const height=(exchange?500:390)+rows.length*62;
- const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;
+ const english=en(),allDetails=receipt.details||[],exchange=receipt.kind==="sham"||receipt.sentAmount!==undefined,state=receiptState();
+ const rejected=state==="failed",completed=state==="success";
+ const width=1080,pad=64,left=pad,right=width-pad,content=right-left,gap=24,cardW=(content-gap)/2;
+ const payX=right-cardW,receiveX=left;
+ const canvas=document.createElement("canvas");
  const c=canvas.getContext("2d");if(!c)throw Error("Canvas unavailable");
- c.fillStyle="#102f43";c.fillRect(0,0,width,height);c.strokeStyle="#36596d";c.lineWidth=3;c.strokeRect(16,16,width-32,height-32);
- function text(v,x,y,size,color,bold=false,align="right",maxWidth=width-2*pad){const value=String(v??"—");c.textAlign=align;c.textBaseline="alphabetic";c.direction=english?"ltr":"rtl";let px=size;c.font=(bold?"700 ":"400 ")+px+"px Arial";while(px>17&&c.measureText(value).width>maxWidth){px--;c.font=(bold?"700 ":"400 ")+px+"px Arial";}c.fillStyle=color;c.fillText(value,x,y,maxWidth);}
- function line(y){c.strokeStyle="#668092";c.lineWidth=2;c.beginPath();c.moveTo(left,y);c.lineTo(right,y);c.stroke();}
- const pillColor=state==="success"?"#075b3e":state==="failed"?"#632b35":"#59451d";
- c.fillStyle=pillColor;c.beginPath();c.roundRect(left,48,205,48,24);c.fill();
- text(english?"EXCHANGE RECEIPT":"إيصال صرافة",left+102,79,22,state==="failed"?"#ff9ba5":"#8ce7b5",true,"center",190);
- text("SYRIA CASH",right,83,48,"#fff",true);text(receipt.title||"",right,119,23,"#c0d0dc");line(145);
- text(english?"TRANSACTION NUMBER":"رقم العملية",right,194,21,"#b8cbd8");
- text("EX-"+String(receipt.number).padStart(6,"0"),right,242,42,"#fff",true,"right",490);
- text(receipt.date||"—",left,238,19,"#c0d0dc",false,"left",450);line(270);
- let y=318;
+ const colors={bg:"#091a27",panel:"#123247",panel2:"#173b50",border:"#31566b",line:"#45677a",white:"#f7fafc",muted:"#b8cbd8",soft:"#91aabd",gold:"#f0c36f",green:"#70ddb0",red:"#ff8794",amber:"#f1cf82"};
+ const statusColor=completed?colors.green:rejected?colors.red:colors.amber;
+ const statusBg=completed?"#104d3d":rejected?"#5b2935":"#51421f";
+ const statusText=receipt.status||(completed?(english?"Completed":"مكتملة"):rejected?(english?"Rejected":"مرفوضة"):(english?"Pending":"قيد المراجعة"));
+ const title=receipt.title||(english?"Currency exchange":"تصريف شام كاش");
+ const num="EX-"+String(receipt.number).padStart(6,"0");
+ const receivedValue=rejected?null:(receipt.deliveredAmount!==null&&receipt.deliveredAmount!==undefined&&receipt.deliveredAmount!==""?receipt.deliveredAmount:receipt.expectedAmount);
+ const receivedLabel=completed?(english?"ACTUALLY RECEIVED":"المبلغ المستلم فعلياً"):rejected?(english?"TRANSFER NOT COMPLETED":"لم يتم التحويل"):(english?"EXPECTED AMOUNT":"المبلغ المتوقع — لم يُحوّل بعد");
+ const receivedText=rejected?(english?"NOT TRANSFERRED":"لم يتم التحويل"):formatNumber(receivedValue);
+ const receivedColor=rejected?colors.red:completed?colors.green:colors.amber;
+ const omit=exchange?[english?"Delivered amount":"المبلغ المستلم فعلياً",english?"Expected amount":"المبلغ المتوقع"]: [];
+ const rows=allDetails.filter(pair=>!omit.includes(pair[0]));
+ function font(size,bold=false){c.font=(bold?"700 ":"400 ")+size+"px Arial, Tahoma, sans-serif";}
+ function measureLines(value,maxWidth,size,bold=false){
+  const str=String(value??"—");font(size,bold);
+  const words=str.split(/\s+/);const lines=[];let line="";
+  for(const word of words){
+   const candidate=line?line+" "+word:word;
+   if(line&&c.measureText(candidate).width>maxWidth){lines.push(line);line=word;}
+   else line=candidate;
+  }
+  if(line)lines.push(line);
+  return lines.length?lines:["—"];
+ }
+ function drawText(value,x,y,size,color,bold=false,align="right",maxWidth=content){
+  c.save();c.direction=english?"ltr":"rtl";c.textAlign=align;c.textBaseline="alphabetic";font(size,bold);
+  const lines=measureLines(value,maxWidth,size,bold);c.fillStyle=color;
+  lines.forEach((line,i)=>c.fillText(line,x,y+i*(size*1.38),maxWidth));
+  c.restore();return lines.length;
+ }
+ function rounded(x,y,w,h,r,color,stroke){
+  c.beginPath();c.roundRect(x,y,w,h,r);c.fillStyle=color;c.fill();
+  if(stroke){c.strokeStyle=stroke;c.lineWidth=2;c.stroke();}
+ }
+ function rule(y){c.beginPath();c.moveTo(left,y);c.lineTo(right,y);c.strokeStyle=colors.line;c.lineWidth=2;c.stroke();}
+ function currency(code){
+  const names={SYP:english?"Syrian pound (SYP)":"ليرة سورية (SYP)",USD:english?"US dollar (USD)":"دولار أمريكي (USD)",TRY:english?"Turkish lira (TRY)":"ليرة تركية (TRY)",EUR:english?"Euro (EUR)":"يورو (EUR)",SAR:english?"Saudi riyal (SAR)":"ريال سعودي (SAR)",AED:english?"UAE dirham (AED)":"درهم إماراتي (AED)",KWD:english?"Kuwaiti dinar (KWD)":"دينار كويتي (KWD)",JOD:english?"Jordanian dinar (JOD)":"دينار أردني (JOD)",LBP:english?"Lebanese pound (LBP)":"ليرة لبنانية (LBP)",EGP:english?"Egyptian pound (EGP)":"جنيه مصري (EGP)"};
+  const codeText=String(code||"").toUpperCase();return names[codeText]||codeText|| (english?"Currency unspecified":"عملة غير محددة");
+ }
+ function amountCard(x,y,label,value,unit,color){
+  rounded(x,y,cardW,190,18,colors.panel2,colors.border);
+  drawText(label,x+cardW/2,y+43,22,colors.muted,true,"center",cardW-32);
+  drawText(value,x+cardW/2,y+103,34,color,true,"center",cardW-34);
+  drawText(unit,x+cardW/2,y+145,19,colors.soft,false,"center",cardW-32);
+ }
+ let y=0;
+ const headerHeight=206;
+ const amountHeight=exchange?228:0;
+ const detailStart=headerHeight+(exchange?amountHeight:0)+55;
+ const rowLayouts=rows.map(pair=>{
+  const keyLines=measureLines(pair[0],content*.42,20,true);
+  let val=pair[0]===(english?"Expected amount":"المبلغ المتوقع")?formatMoney(receipt.expectedAmount,receipt.toCurrency):pair[1];
+  const valLines=measureLines(val,content*.48,21,true);
+  return {key:pair[0],value:val,keyLines,valLines,height:Math.max(66,Math.max(keyLines.length,valLines.length)*30+30)};
+ });
+ const detailHeight=exchange||rows.length?68+rowLayouts.reduce((sum,row)=>sum+row.height,0):0;
+ const height=Math.max(470,detailStart+detailHeight+75);
+ canvas.width=width;canvas.height=height;
+ c.fillStyle=colors.bg;c.fillRect(0,0,width,height);
+ rounded(18,18,width-36,height-36,26,colors.panel,colors.border);
+ // Brand and receipt classification
+ drawText("SYRIA CASH",right,91,48,colors.white,true,"right",520);
+ drawText(title,right,132,23,colors.muted,false,"right",520);
+ rounded(left,55,220,52,26,statusBg);
+ drawText(english?"OFFICIAL RECEIPT":"إيصال صرافة",left+110,88,21,statusColor,true,"center",200);
+ rounded(left,121,220,42,21,statusBg);
+ drawText(statusText,left+110,149,19,statusColor,true,"center",200);
+ rule(178);
+ // Transaction identity
+ drawText(english?"TRANSACTION NUMBER":"رقم العملية",right,218,20,colors.muted,false,"right",440);
+ drawText(num,right,270,43,colors.white,true,"right",480);
+ drawText(receipt.date||"—",left,262,19,colors.muted,false,"left",460);
+ rule(298);
+ y=326;
  if(exchange){
-  text(english?"PAID BY CUSTOMER":"المبلغ المدفوع",centerLeft,y,23,"#f2c879",true,"center",390);
-  text(rejected?(english?"NOT TRANSFERRED":"لم يتم التحويل"):(english?"RECEIVED BY CUSTOMER":"المبلغ المستلم"),centerRight,y,23,rejected?"#ff8994":"#78e0b1",true,"center",390);
-  text(formatMoney(receipt.sentAmount,receipt.fromCurrency),centerLeft,y+55,31,"#f2c879",true,"center",390);
-  const got=rejected?null:(receipt.deliveredAmount!==null&&receipt.deliveredAmount!==undefined&&receipt.deliveredAmount!==""?receipt.deliveredAmount:receipt.expectedAmount);
-  text(rejected?(english?"Not transferred":"لم يتم التحويل"):formatMoney(got,receipt.toCurrency),centerRight,y+55,31,rejected?"#ff8994":"#78e0b1",true,"center",390);
-  line(y+83);y+=112;
+  // In RTL layout the paid amount is on the right, received/expected on the left.
+  amountCard(payX,y,english?"PAID BY CUSTOMER":"المبلغ المدفوع من العميل",formatNumber(receipt.sentAmount),currency(receipt.fromCurrency),colors.gold);
+  amountCard(receiveX,y,receivedLabel,receivedText,currency(receipt.toCurrency),receivedColor);
+  y+=216;
+ }else y+=8;
+ if(rowLayouts.length){
+  rule(y);
+  y+=48;
+  drawText(english?"TRANSACTION DETAILS":"تفاصيل العملية",right,y,22,colors.white,true,"right",content);
+  y+=22;
+  for(const row of rowLayouts){
+   const keyX=right,keyWidth=content*.42,valX=left,valWidth=content*.48;
+   const keyCount=drawText(row.key,keyX,y+22,20,colors.muted,true,"right",keyWidth);
+   const valCount=drawText(row.value,valX,y+22,21,colors.white,true,"left",valWidth);
+   const used=Math.max(keyCount,valCount);
+   const rowHeight=Math.max(66,used*30+30);
+   rule(y+rowHeight-1);y+=rowHeight;
+  }
  }
- text(english?"DETAILS":"التفاصيل",right,y+20,23,"#fff",true);text(english?"VALUE":"القيمة",left,y+20,23,"#fff",true,"left");y+=43;
- for(const pair of rows){
-  line(y+17);
-  const value=pair[0]===(english?"Expected amount":"المبلغ المتوقع")?formatMoney(receipt.expectedAmount,receipt.toCurrency):pair[1];
-  text(pair[0],right,y+4,19,"#b8cbd8",false,"right",390);text(value,left,y+4,20,"#fff",true,"left",390);y+=62;
- }
- text("Syria Cash • "+(english?"Electronic receipt":"إيصال إلكتروني"),width/2,height-25,17,"#9eb4c3",false,"center");
+ const footerY=height-38;
+ drawText("Syria Cash  •  "+(english?"Electronic receipt":"إيصال إلكتروني"),width/2,footerY,17,colors.soft,false,"center",content);
  return canvas;
 }
 document.getElementById("download").onclick=async()=>{
