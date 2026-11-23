@@ -1,0 +1,6393 @@
+const APP = "Syria Cash";
+const VERSION = "8.6.3";
+const DEFAULT_ADMIN_PATH = "/admin-panel";
+const DEFAULT_ADMIN_CMD = "/adminpanel";
+const API = "https://lirascope.syria-cloud.sy/api/v1";
+const SYNC_MINUTES = 10;
+const CHANNEL_DEFAULT = "https://t.me/DCo_Sy";
+const SYRIA_TZ = "Asia/Damascus";
+const STATE_TTL_MS = 30 * 60 * 1000;
+const BROADCAST_MAX_MS = 18000;
+
+const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
+const MAX_ADMIN_BODY_BYTES = 64 * 1024;
+const MAX_BROADCAST_CHARS = 4000;
+const MAX_FAQ_FIELD_CHARS = 1500;
+const MAX_SUPPORT_REPLY_CHARS = 3500;
+
+async function readJsonBodyLimited(request, maxBytes) {
+  const declaredHeader = request.headers.get("content-length");
+  if (declaredHeader !== null) {
+    const declared = Number(declaredHeader);
+    if (!Number.isFinite(declared) || declared < 0) {
+      return { ok: false, status: 400, error: "ترويسة حجم الطلب غير صالحة." };
+    }
+    if (declared > maxBytes) {
+      try { await request.body?.cancel(); } catch {}
+      return { ok: false, status: 413, error: "حجم الطلب أكبر من الحد المسموح." };
+    }
+  }
+
+  if (!request.body) return { ok: true, value: {} };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel("request body too large"); } catch {}
+        return { ok: false, status: 413, error: "حجم الطلب أكبر من الحد المسموح." };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    try { await reader.cancel(); } catch {}
+    return { ok: false, status: 400, error: "تعذر قراءة الطلب." };
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  let raw;
+  try { raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch { return { ok: false, status: 400, error: "ترميز الطلب غير صالح." }; }
+  if (!raw.trim()) return { ok: true, value: {} };
+
+  try {
+    const value = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return { ok: false, status: 400, error: "صيغة JSON غير صالحة." };
+    }
+    return { ok: true, value };
+  } catch {
+    return { ok: false, status: 400, error: "صيغة JSON غير صالحة." };
+  }
+}
+
+function boundedText(value, maxChars, { trim = true } = {}) {
+  const text = String(value ?? "");
+  const normalized = trim ? text.trim() : text;
+  return normalized.length <= maxChars ? normalized : null;
+}
+
+
+function getAdminPath(env) {
+  const raw = String(env?.ADMIN_PATH || DEFAULT_ADMIN_PATH).trim();
+  const withSlash = raw.startsWith("/") ? raw : `/${raw}`;
+  return withSlash.replace(/\/+$/, "") || DEFAULT_ADMIN_PATH;
+}
+
+function getAdminCmd(env) {
+  const raw = String(env?.ADMIN_CMD || DEFAULT_ADMIN_CMD).trim();
+  return raw.startsWith("/") ? raw : `/${raw}`;
+}
+
+const CURRENCIES = {
+  USD:["الدولار الأمريكي","US Dollar","🇺🇸"],
+  EUR:["اليورو","Euro","🇪🇺"],
+  TRY:["الليرة التركية","Turkish Lira","🇹🇷"],
+  SAR:["الريال السعودي","Saudi Riyal","🇸🇦"],
+  KWD:["الدينار الكويتي","Kuwaiti Dinar","🇰🇼"],
+  AED:["الدرهم الإماراتي","UAE Dirham","🇦🇪"],
+  EGP:["الجنيه المصري","Egyptian Pound","🇪🇬"],
+  GBP:["الجنيه الإسترليني","British Pound","🇬🇧"],
+  JOD:["الدينار الأردني","Jordanian Dinar","🇯🇴"],
+  QAR:["الريال القطري","Qatari Riyal","🇶🇦"],
+  IQD:["الدينار العراقي","Iraqi Dinar","🇮🇶"],
+  BHD:["البحريني","Bahraini Dinar","🇧🇭"],
+  OMR:["الريال العماني","Omani Rial","🇴🇲"],
+  CHF:["الفرنك السويسري","Swiss Franc","🇨🇭"],
+  CAD:["الدولار الكندي","Canadian Dollar","🇨🇦"],
+  AUD:["الدولار الأسترالي","Australian Dollar","🇦🇺"],
+  RUB:["الروبل الروسي","Russian Ruble","🇷🇺"],
+  SEK:["الكرونة السويدية","Swedish Krona","🇸🇪"],
+  NOK:["الكرونة النرويجية","Norwegian Krone","🇳🇴"],
+  DKK:["الكرونة الدنماركية","Danish Krone","🇩🇰"],
+  CNY:["اليوان الصيني","Chinese Yuan","🇨🇳"],
+  INR:["الروبية الهندية","Indian Rupee","🇮🇳"],
+  LYD:["الدينار الليبي","Libyan Dinar","🇱🇾"],
+  MAD:["الدرهم المغربي","Moroccan Dirham","🇲🇦"],
+  TND:["الدينار التونسي","Tunisian Dinar","🇹🇳"],
+  ZAR:["الراند الجنوب أفريقي","South African Rand","🇿🇦"],
+  BRL:["الريال البرازيلي","Brazilian Real","🇧🇷"],
+  SGD:["الدولار السنغافوري","Singapore Dollar","🇸🇬"]
+};
+
+const MAIN_CODES = ["USD","SAR","TRY","KWD"];
+const KARATS = [24,22,21,18,14];
+
+const FEATURES = {
+  rates: ["أسعار العملات", "Main rates", "feat_rates"],
+  gold: ["أسعار الذهب", "Gold prices", "feat_gold"],
+  calc: ["حاسبة العملات", "Currency calculator", "feat_calc"],
+  goldcalc: ["حاسبة الذهب", "Gold calculator", "feat_goldcalc"],
+  sham_exchange: ["تصريف شام كاش", "Sham Cash Exchange", "feat_sham_exchange"],
+  alerts: ["التنبيهات", "Price Alerts", "feat_alerts"],
+  ads: ["الإعلانات الممولة", "Sponsored Ads", "feat_ads"],
+  make_bot: ["اطلب صناعة بوت", "Order custom bot", "feat_make_bot"],
+  my_bots: ["بوتاتي", "My bots", "feat_my_bots"],
+  allrates: ["باقي العملات", "More currencies", "feat_allrates"],
+  faq: ["الأسئلة الشائعة", "FAQ", "feat_faq"],
+  support: ["رسالة دعم", "Send support", "feat_support"],
+  contact: ["التواصل مع الإدارة", "Contact admin", "feat_contact"],
+  support_bot: ["دعم البوت", "Support bot", "feat_support_bot"],
+  refresh: ["تحديث الأسعار", "Update prices", "feat_refresh"],
+  language: ["تغيير اللغة", "Language", "feat_language"],
+  share: ["مشاركة البوت", "Share bot", "feat_share"],
+  channel: ["القناة الرسمية", "Official Channel", "feat_channel"]
+};
+
+let DB_INITIALIZED = false;
+let DB_INIT_PROMISE = null;
+const SETTINGS_CACHE = new Map();
+const SETTINGS_TTL_MS = 3000;
+
+const SCHEMA = [
+`CREATE TABLE IF NOT EXISTS users (
+ telegram_id TEXT PRIMARY KEY,
+ username TEXT,
+ first_name TEXT,
+ language TEXT NOT NULL DEFAULT 'ar',
+ is_banned INTEGER NOT NULL DEFAULT 0,
+ ban_reason TEXT NOT NULL DEFAULT '',
+ banned_at TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS exchange_rates (
+ currency_code TEXT PRIMARY KEY,
+ name_ar TEXT NOT NULL,
+ name_en TEXT NOT NULL,
+ buy REAL NOT NULL,
+ sell REAL NOT NULL,
+ source TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+)`,
+`CREATE TABLE IF NOT EXISTS gold_prices (
+ karat INTEGER PRIMARY KEY,
+ price_syp REAL NOT NULL,
+ price_usd REAL NOT NULL,
+ change_24h REAL,
+ updated_at TEXT NOT NULL
+)`,
+`CREATE TABLE IF NOT EXISTS gold_ounce (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ price_usd REAL NOT NULL,
+ change_24h REAL,
+ updated_at TEXT NOT NULL
+)`,
+`CREATE TABLE IF NOT EXISTS settings (
+ key TEXT PRIMARY KEY,
+ value TEXT NOT NULL,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS whatsapp_share_links (
+ token TEXT PRIMARY KEY,
+ message TEXT NOT NULL,
+ expires_at TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS admin_logs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ admin_id TEXT,
+ action TEXT NOT NULL,
+ details TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS admin_auth_limits (
+ ip_hash TEXT PRIMARY KEY,
+ window_start TEXT NOT NULL,
+ attempts INTEGER NOT NULL DEFAULT 0,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS user_states (
+ telegram_id TEXT PRIMARY KEY,
+ state TEXT NOT NULL,
+ data TEXT NOT NULL DEFAULT '{}',
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS user_activity (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ telegram_id TEXT NOT NULL,
+ action TEXT NOT NULL,
+ details TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS price_alerts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ telegram_id TEXT NOT NULL,
+ currency_code TEXT NOT NULL,
+ target_price REAL NOT NULL,
+ direction TEXT NOT NULL,
+ active INTEGER NOT NULL DEFAULT 1,
+ triggered_at TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS support_messages (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ telegram_id TEXT NOT NULL,
+ message TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'new',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS faq (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ question_ar TEXT NOT NULL,
+ answer_ar TEXT NOT NULL,
+ question_en TEXT NOT NULL DEFAULT '',
+ answer_en TEXT NOT NULL DEFAULT '',
+ active INTEGER NOT NULL DEFAULT 1
+)`,
+`CREATE TABLE IF NOT EXISTS ad_plans (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ label TEXT NOT NULL,
+ duration_hours INTEGER NOT NULL,
+ price_text TEXT NOT NULL,
+ active INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS ad_requests (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ telegram_id TEXT NOT NULL,
+ plan_id INTEGER,
+ duration_label TEXT NOT NULL,
+ duration_hours INTEGER NOT NULL,
+ price_text TEXT NOT NULL,
+ price_amount REAL,
+ price_currency TEXT NOT NULL DEFAULT '',
+ ad_text TEXT NOT NULL,
+ ad_url TEXT NOT NULL DEFAULT '',
+ phone TEXT NOT NULL DEFAULT '',
+ latitude REAL,
+ longitude REAL,
+ photos_json TEXT NOT NULL DEFAULT '[]',
+ extra_msg_ids_json TEXT NOT NULL DEFAULT '[]',
+ channel_msg_id INTEGER,
+ post_url TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'pending',
+ starts_at TEXT,
+ expires_at TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS broadcast_jobs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ kind TEXT NOT NULL DEFAULT 'admin_broadcast',
+ ad_request_id INTEGER,
+ message_html TEXT NOT NULL,
+ photo_file_id TEXT NOT NULL DEFAULT '',
+ extra_photos_json TEXT NOT NULL DEFAULT '[]',
+ keyboard_json TEXT,
+ cursor_id TEXT NOT NULL DEFAULT '',
+ total_targets INTEGER NOT NULL DEFAULT 0,
+ sent_count INTEGER NOT NULL DEFAULT 0,
+ blocked_count INTEGER NOT NULL DEFAULT 0,
+ failed_count INTEGER NOT NULL DEFAULT 0,
+ channel_sent INTEGER NOT NULL DEFAULT 0,
+ status TEXT NOT NULL DEFAULT 'queued',
+ last_error TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ completed_at TEXT
+)`,
+`CREATE TABLE IF NOT EXISTS broadcast_deliveries (
+ job_id INTEGER NOT NULL,
+ telegram_id TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'pending',
+ attempts INTEGER NOT NULL DEFAULT 0,
+ last_error TEXT NOT NULL DEFAULT '',
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(job_id, telegram_id)
+)`,
+`CREATE INDEX IF NOT EXISTS idx_broadcast_deliveries_status ON broadcast_deliveries(job_id, status)`,
+`CREATE TABLE IF NOT EXISTS my_bots (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ name TEXT NOT NULL,
+ username_or_url TEXT NOT NULL,
+ description TEXT NOT NULL DEFAULT '',
+ active INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS sham_exchanges (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ telegram_id TEXT NOT NULL,
+ username TEXT NOT NULL DEFAULT '',
+ currency_code TEXT NOT NULL,
+ sent_amount TEXT NOT NULL,
+ tx_id TEXT NOT NULL,
+ recipient_info TEXT NOT NULL DEFAULT '',
+ delivered_amount TEXT NOT NULL DEFAULT '',
+ admin_note TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'pending',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ completed_at TEXT
+)`,
+`CREATE INDEX IF NOT EXISTS idx_price_alerts_active ON price_alerts(active, currency_code)`,
+`CREATE INDEX IF NOT EXISTS idx_price_alerts_user ON price_alerts(telegram_id, active)`,
+`CREATE INDEX IF NOT EXISTS idx_ad_requests_status_exp ON ad_requests(status, expires_at)`,
+`CREATE INDEX IF NOT EXISTS idx_ad_requests_user ON ad_requests(telegram_id)`,
+`CREATE INDEX IF NOT EXISTS idx_broadcast_jobs_status ON broadcast_jobs(status, id)`,
+`CREATE INDEX IF NOT EXISTS idx_sham_exchanges_status ON sham_exchanges(status)`,
+`CREATE INDEX IF NOT EXISTS idx_sham_exchanges_user ON sham_exchanges(telegram_id)`,
+`CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen)`,
+`CREATE INDEX IF NOT EXISTS idx_users_banned ON users(is_banned)`
+];
+
+const now = () => new Date().toISOString();
+const database = env => env.DB;
+
+function fmtSyriaTime(input = new Date()) {
+  try {
+    const d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) return String(input || "—");
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: SYRIA_TZ,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false
+    }).formatToParts(d);
+    const get = t => parts.find(p => p.type === t)?.value || "";
+    return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")} (دمشق)`;
+  } catch {
+    return String(input || "—");
+  }
+}
+
+function normalizeDigits(str) {
+  return String(str ?? "")
+    .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+    .replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
+    .replace(/٫/g, ".")
+    .replace(/[٬،,\s]/g, "")
+    .trim();
+}
+
+const num = v => {
+  if (v === null || v === undefined || v === "") return null;
+  const cleaned = normalizeDigits(v);
+  if (!cleaned) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+const fmt = (v, d = 2) =>
+  Number(v).toLocaleString("en-US", { maximumFractionDigits: d });
+
+const esc = s =>
+  String(s ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+
+function safeHtmlSlice(str, maxLen = 3900) {
+  let s = String(str ?? "");
+  if (s.length > maxLen) {
+    let cut = s.slice(0, maxLen);
+    const lastAmp = cut.lastIndexOf("&");
+    if (lastAmp !== -1 && lastAmp > cut.length - 10) {
+      const semiAfter = cut.indexOf(";", lastAmp);
+      if (semiAfter === -1) {
+        cut = cut.slice(0, lastAmp);
+      }
+    }
+    const lastLt = cut.lastIndexOf("<");
+    const lastGt = cut.lastIndexOf(">");
+    if (lastLt > lastGt) {
+      cut = cut.slice(0, lastLt);
+    }
+    s = cut;
+  }
+
+  const openTags = [];
+  const tagRegex = /<\/?([a-zA-Z0-9]+)(?:\s[^>]*)?>/g;
+  let match;
+  while ((match = tagRegex.exec(s)) !== null) {
+    const full = match[0];
+    const tagName = match[1].toLowerCase();
+    if (["br", "hr", "img"].includes(tagName)) continue;
+    if (full.startsWith("</")) {
+      const idx = openTags.lastIndexOf(tagName);
+      if (idx !== -1) openTags.splice(idx, 1);
+    } else if (!full.endsWith("/>")) {
+      openTags.push(tagName);
+    }
+  }
+  for (let i = openTags.length - 1; i >= 0; i--) {
+    s += `</${openTags[i]}>`;
+  }
+  return s;
+}
+
+function safeHttpUrl(raw, fallback = "") {
+  const s = String(raw || "").trim();
+  if (!s) return fallback;
+  try {
+    const u = new URL(s);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      return u.toString();
+    }
+  } catch {}
+  return fallback;
+}
+
+function timingSafeEqualStr(a, b) {
+  const strA = String(a ?? "");
+  const strB = String(b ?? "");
+  const enc = new TextEncoder();
+  const bufA = enc.encode(strA);
+  const bufB = enc.encode(strB);
+  const maxLen = Math.max(bufA.length, bufB.length);
+  let diff = bufA.length ^ bufB.length;
+  for (let i = 0; i < maxLen; i++) {
+    const byteA = i < bufA.length ? bufA[i] : 0;
+    const byteB = i < bufB.length ? bufB[i] : 0;
+    diff |= byteA ^ byteB;
+  }
+  return diff === 0;
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    }
+  });
+
+const html = (s, status = 200) =>
+  new Response(s, {
+    status,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "referrer-policy": "no-referrer",
+      "permissions-policy": "camera=(), microphone=(), geolocation=()",
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-resource-policy": "same-origin",
+      "x-permitted-cross-domain-policies": "none",
+      "content-security-policy": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https:; connect-src 'self'; upgrade-insecure-requests"
+    }
+  });
+
+async function safeAlter(env, sql) {
+  try {
+    await database(env).prepare(sql).run();
+  } catch (e) {
+    const message = String(e?.message || e || "").toLowerCase();
+    if (!message.includes("duplicate column name") && !message.includes("already exists")) {
+      throw e;
+    }
+  }
+}
+
+async function initOnce(env) {
+  if (!database(env)) throw Error("D1 binding DB is missing");
+  if (DB_INITIALIZED) return;
+
+  try {
+    await database(env).batch(SCHEMA.map(q => database(env).prepare(q)));
+
+    await safeAlter(env, "ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0");
+    await safeAlter(env, "ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE users ADD COLUMN banned_at TEXT");
+
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_amount REAL");
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_currency TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN latitude REAL");
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN longitude REAL");
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN photos_json TEXT NOT NULL DEFAULT '[]'");
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN extra_msg_ids_json TEXT NOT NULL DEFAULT '[]'");
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN channel_msg_id INTEGER");
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN post_url TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN payment_tx_id TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN payment_submitted_at TEXT");
+    await database(env).prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_ad_payment_tx_unique ON ad_requests(payment_tx_id) WHERE payment_tx_id <> ''").run();
+
+    await safeAlter(env, "ALTER TABLE broadcast_jobs ADD COLUMN photo_file_id TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE broadcast_jobs ADD COLUMN extra_photos_json TEXT NOT NULL DEFAULT '[]'");
+
+    const defaults = [
+      ["price_mode", "auto"],
+      ["contact_text", "للتواصل مع الإدارة: @DCo_Sy"],
+      ["bot_dev_contact", "لطلب صناعة بوت احترافي مخصص تواصل مع الإدارة: @DCo_Sy"],
+      ["support_bot_text", "💝 لدعم استمرار وتطوير البوت يمكنك المساهمة عبر التواصل مع الإدارة أو مشاركة البوت مع أصدقائك:\n@DCo_Sy"],
+      ["sham_cash_link", "لم تحدد الإدارة رابط شام كاش بعد — يرجى مراجعة الإدارة."],
+      ["force_sub_enabled", "0"],
+      ["force_sub_channel", "@DCo_Sy"],
+      ["force_sub_url", "https://t.me/DCo_Sy"],
+      ["fluct_alert_enabled", "1"],
+      ["fluct_min_pct", "1.0"],
+      ["fluct_cooldown_min", "30"],
+      ["last_fluct_post", ""],
+      ["ad_digest_msg_id", ""],
+      ["faq_intro", "الأسئلة الشائعة"],
+      ["last_error", ""],
+      ["maintenance_mode", "0"],
+      ["maintenance_msg", "البوت قيد الصيانة حالياً، يرجى المحاولة لاحقاً."],
+      ["show_menu", "1"],
+      ["feat_rates", "1"],
+      ["feat_gold", "1"],
+      ["feat_calc", "1"],
+      ["feat_goldcalc", "1"],
+      ["feat_sham_exchange", "1"],
+      ["feat_alerts", "1"],
+      ["feat_ads", "1"],
+      ["feat_make_bot", "1"],
+      ["feat_my_bots", "1"],
+      ["feat_allrates", "1"],
+      ["feat_faq", "1"],
+      ["feat_support", "1"],
+      ["feat_contact", "1"],
+      ["feat_support_bot", "1"],
+      ["feat_refresh", "1"],
+      ["feat_language", "1"],
+      ["feat_share", "1"],
+      ["feat_channel", "1"],
+      ["ad_promo_text", "🚀 ضاعف مبيعاتك ووصل لآلاف المهتمين يومياً!\n━━━━━━━━━━━━━━━━━━\nهل لديك متجر، شركة، قناة، بوت، أو خدمة وتريد انتشاراً حقيقياً في سوريا؟ 🇸🇾\nمنصة Syria Cash تضع إعلانك أمام جمهور نشط يتابع الأسعار والخدمات على مدار الساعة!\n\n💎 لماذا الإعلان معنا هو خيارك الأذكى؟\n🔹 وصول مباشر لجمهور حقيقي ومستهدف يومياً.\n🔹 عرض احترافي متكامل لإعلانك (نص + رابط مباشر + رقم هاتف + موقع على الخريطة + صور).\n🔹 باقات مرنة تناسب ميزانيتك (يومي / 3 أيام / أسبوعي) وتفعيل فوري.\n\n🔥 لا تفوّت الفرصة واجعل مشروعك في الصدارة!\n👇 اختر الباقة المناسبة لك من الأزرار بالأسفل وابدأ إعلانك الآن:"],
+      ["ad_enabled", "0"],
+      ["ad_text", ""],
+      ["ad_url", ""],
+      ["ad_expires_at", ""]
+    ];
+
+    await database(env).batch(
+      defaults.map(([k, v]) =>
+        database(env).prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)").bind(k, v)
+      )
+    );
+
+    const faqCount = await database(env).prepare("SELECT COUNT(*) n FROM faq").first();
+    if (!faqCount?.n) {
+      const items = [
+        ["كيف أحصل على الأسعار؟", "اختر أسعار العملات أو الذهب من القائمة الرئيسية.", "How do I get prices?", "Choose exchange rates or gold prices from the main menu."],
+        ["هل الأسعار محدثة؟", "يتم تحديث الأسعار تلقائياً بتوقيت دمشق عند تفعيل الوضع التلقائي، ويمكن للإدارة تحديثها يدوياً.", "Are prices updated?", "Prices are updated automatically in Damascus time when automatic mode is enabled."],
+        ["هل الأسعار نهائية؟", "الأسعار إرشادية وقد تختلف عن أسعار التعامل الفعلية لدى الصرافين.", "Are prices final?", "Prices are indicative and may differ from actual exchange rates."]
+      ];
+      await database(env).batch(
+        items.map(x =>
+          database(env).prepare("INSERT INTO faq(question_ar,answer_ar,question_en,answer_en) VALUES(?,?,?,?)").bind(...x)
+        )
+      );
+    }
+
+    const plansSeeded = await setting(env, "default_plans_seeded", "0");
+    const planCount = await database(env).prepare("SELECT COUNT(*) n FROM ad_plans").first();
+    if (plansSeeded !== "1" && !planCount?.n) {
+      const defaultPlans = [
+        ["24 ساعة", 24, "10$"],
+        ["3 أيام", 72, "25$"],
+        ["أسبوع", 168, "50$"]
+      ];
+      await database(env).batch(
+        defaultPlans.map(p =>
+          database(env).prepare("INSERT INTO ad_plans(label,duration_hours,price_text,active) VALUES(?,?,?,1)").bind(...p)
+        )
+      );
+    }
+    if (plansSeeded !== "1") {
+      await putSetting(env, "default_plans_seeded", "1");
+    }
+
+    DB_INITIALIZED = true;
+  } catch (e) {
+    DB_INITIALIZED = false;
+    throw e;
+  }
+}
+
+async function init(env) {
+  if (DB_INITIALIZED) return;
+  if (DB_INIT_PROMISE) return DB_INIT_PROMISE;
+  DB_INIT_PROMISE = initOnce(env);
+  try {
+    await DB_INIT_PROMISE;
+  } finally {
+    DB_INIT_PROMISE = null;
+  }
+}
+
+async function isFeatureEnabled(env, key) {
+  const cfg = FEATURES[key];
+  if (!cfg) return true;
+  return (await setting(env, cfg[2], "1")) === "1";
+}
+
+function featureDisabledMsg(lang = "ar") {
+  return lang === "en"
+    ? "⛔ This feature is currently disabled by the administration."
+    : "⛔ هذه الميزة معطّلة مؤقتاً من قبل الإدارة.";
+}
+
+async function setting(env, key, fallback = null) {
+  const cached = SETTINGS_CACHE.get(key);
+  if (cached && Date.now() - cached.ts < SETTINGS_TTL_MS) {
+    return cached.val ?? fallback;
+  }
+  const r = await database(env).prepare("SELECT value FROM settings WHERE key=?").bind(key).first();
+  const val = r?.value ?? null;
+  SETTINGS_CACHE.set(key, { val, ts: Date.now() });
+  return val ?? fallback;
+}
+
+async function putSetting(env, key, value) {
+  const strVal = String(value);
+  await database(env).prepare(`
+    INSERT INTO settings(key,value,updated_at)
+    VALUES(?,?,?)
+    ON CONFLICT(key) DO UPDATE SET
+      value=excluded.value,
+      updated_at=excluded.updated_at
+  `).bind(key, strVal, now()).run();
+  SETTINGS_CACHE.set(key, { val: strVal, ts: Date.now() });
+}
+
+async function log(env, action, details = "") {
+  const adminIds = getAdminIds(env).join(",") || String(env.ADMIN_ID || "");
+  await database(env).prepare(`
+    INSERT INTO admin_logs(admin_id,action,details,created_at)
+    VALUES(?,?,?,?)
+  `).bind(adminIds, action, String(details).slice(0, 2000), now()).run();
+}
+
+async function activity(env, id, action, details = "") {
+  await database(env).prepare(`
+    INSERT INTO user_activity(telegram_id,action,details,created_at)
+    VALUES(?,?,?,?)
+  `).bind(String(id), action, String(details).slice(0, 300), now()).run();
+}
+
+async function tg(env, method, payload) {
+  if (!env.BOT_TOKEN) throw Error("BOT_TOKEN secret is missing");
+
+  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(20000)
+  });
+
+  const d = await r.json().catch(() => null);
+  if (!d) throw Error(`Telegram HTTP ${r.status}`);
+
+  if (!d.ok) {
+    const err = new Error(d.description || "Telegram API error");
+    err.code = d.error_code || r.status;
+    err.retryAfter = d.parameters?.retry_after || 0;
+    throw err;
+  }
+  return d.result;
+}
+
+function getAdminIds(env) {
+  const raw = String(env.ADMIN_ID || "").trim();
+  if (!raw) return [];
+  return [...new Set(
+    raw.split(",")
+      .map(s => s.trim())
+      .filter(s => /^\d+$/.test(s))
+  )];
+}
+
+async function sendToAdmins(env, text, keyboard) {
+  const ids = getAdminIds(env);
+  if (!ids.length) return [];
+  return Promise.allSettled(
+    ids.map(aid => send(env, aid, text, keyboard))
+  );
+}
+
+async function send(env, chat, text, keyboard) {
+  const p = {
+    chat_id: chat,
+    text: safeHtmlSlice(text, 4050),
+    parse_mode: "HTML",
+    disable_web_page_preview: true
+  };
+  if (keyboard) p.reply_markup = keyboard;
+  return tg(env, "sendMessage", p);
+}
+
+// إرسال صورة مع كابشن موحد: إذا تجاوز الكابشن 1000 حرف نرسل نص الإعلان كاملاً أولاً ثم الصورة مع الأزرار في الأسفل
+async function sendPhotoMsg(env, chat, photoFileId, caption, keyboard) {
+  const fullText = String(caption || "");
+  if (fullText.length > 1000) {
+    await send(env, chat, fullText, keyboard);
+    try {
+      return await tg(env, "sendPhoto", { chat_id: chat, photo: photoFileId });
+    } catch (e) {
+      e.partialDelivery = true;
+      throw e;
+    }
+  }
+  const p = {
+    chat_id: chat,
+    photo: photoFileId,
+    caption: safeHtmlSlice(fullText, 1000),
+    parse_mode: "HTML"
+  };
+  if (keyboard) p.reply_markup = keyboard;
+  return tg(env, "sendPhoto", p);
+}
+
+async function edit(env, chat, messageId, text, keyboard) {
+  if (!messageId) return send(env, chat, text, keyboard);
+  const p = {
+    chat_id: chat,
+    message_id: messageId,
+    text: safeHtmlSlice(text, 4050),
+    parse_mode: "HTML",
+    disable_web_page_preview: true
+  };
+  if (keyboard) p.reply_markup = keyboard;
+
+  try {
+    return await tg(env, "editMessageText", p);
+  } catch (e) {
+    if (String(e.message).includes("message is not modified")) return null;
+    return send(env, chat, text, keyboard);
+  }
+}
+
+async function answerCallback(env, c, text = "", url = "") {
+  try {
+    await tg(env, "answerCallbackQuery", {
+      callback_query_id: c.id,
+      text: text || undefined,
+      url: url || undefined
+    });
+  } catch (e) {
+    console.error("answerCallbackQuery failed", e);
+  }
+}
+
+async function banUser(env, targetId, reason = "") {
+  const uid = String(targetId || "").trim();
+  if (!/^\d+$/.test(uid)) return { ok: false, error: "معرف المستخدم غير صالح" };
+  const bannedAt = now();
+  const cleanReason = String(reason || "").trim().slice(0, 500);
+
+  await database(env).prepare(`
+    INSERT INTO users(telegram_id, username, first_name, language, is_banned, ban_reason, banned_at)
+    VALUES(?, '', '', 'ar', 1, ?, ?)
+    ON CONFLICT(telegram_id) DO UPDATE SET
+      is_banned = 1,
+      ban_reason = ?,
+      banned_at = ?
+  `).bind(uid, cleanReason, bannedAt, cleanReason, bannedAt).run();
+
+  await database(env).prepare("DELETE FROM user_states WHERE telegram_id=?").bind(uid).run();
+  await database(env).prepare("UPDATE price_alerts SET active=0 WHERE telegram_id=?").bind(uid).run();
+  await log(env, "user_ban", `user=${uid};reason=${cleanReason}`);
+
+  try {
+    await send(
+      env,
+      uid,
+      `🚫 <b>تم حظر حسابك من استخدام البوت</b>${cleanReason ? `\nالسبب: ${esc(cleanReason)}` : ""}\nإذا كنت تعتقد أن ذلك بالخطأ يمكنك التواصل مع الإدارة.`
+    );
+  } catch {}
+
+  return { ok: true, user_id: uid, banned_at: bannedAt };
+}
+
+async function unbanUser(env, targetId) {
+  const uid = String(targetId || "").trim();
+  if (!/^\d+$/.test(uid)) return { ok: false, error: "معرف المستخدم غير صالح" };
+
+  const res = await database(env).prepare(`
+    UPDATE users
+    SET is_banned = 0, ban_reason = '', banned_at = NULL
+    WHERE telegram_id = ?
+  `).bind(uid).run();
+
+  if (!res.meta?.changes) {
+    return { ok: false, error: "المستخدم غير موجود" };
+  }
+
+  await log(env, "user_unban", `user=${uid}`);
+  try {
+    await send(env, uid, `✅ <b>تم رفع الحظر عن حسابك</b>، يمكنك الآن استخدام خدمات البوت مجدداً.`);
+  } catch {}
+
+  return { ok: true, user_id: uid };
+}
+
+async function removeUser(env, targetId) {
+  const uid = String(targetId || "").trim();
+  if (!/^\d+$/.test(uid)) return { ok: false, error: "معرف المستخدم غير صالح" };
+
+  const existing = await database(env).prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(uid).first();
+  if (!existing) return { ok: false, error: "المستخدم غير موجود" };
+
+  await database(env).batch([
+    database(env).prepare("DELETE FROM user_states WHERE telegram_id=?").bind(uid),
+    database(env).prepare("DELETE FROM user_activity WHERE telegram_id=?").bind(uid),
+    database(env).prepare("DELETE FROM price_alerts WHERE telegram_id=?").bind(uid),
+    database(env).prepare("DELETE FROM users WHERE telegram_id=?").bind(uid)
+  ]);
+
+  await log(env, "user_remove", `user=${uid}`);
+  return { ok: true, user_id: uid };
+}
+
+async function isUserBanned(env, targetId) {
+  const r = await database(env).prepare(
+    "SELECT is_banned, ban_reason FROM users WHERE telegram_id=?"
+  ).bind(String(targetId)).first();
+  return r && Number(r.is_banned) === 1 ? { banned: true, reason: r.ban_reason || "" } : { banned: false, reason: "" };
+}
+
+async function enqueueBroadcastJob(env, {
+  kind = "admin_broadcast",
+  adRequestId = null,
+  messageHtml,
+  photoFileId = "",
+  extraPhotos = [],
+  keyboard = null,
+  channelMessageHtml = ""
+}) {
+  const totalRes = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=0").first();
+  const totalTargets = Number(totalRes?.n || 0);
+
+  let channelSent = 0;
+  if (channelMessageHtml) {
+    const { ch } = await getChannelTarget(env);
+    if (ch) {
+      try {
+        if (photoFileId) {
+          await sendPhotoMsg(env, ch, photoFileId, channelMessageHtml, keyboard);
+        } else {
+          await send(env, ch, channelMessageHtml, keyboard);
+        }
+        channelSent = 1;
+      } catch (e) {
+        await log(env, "broadcast_channel_fail", e.message);
+      }
+    }
+  }
+
+  const cleanExtraPhotos = Array.isArray(extraPhotos) ? extraPhotos.filter(Boolean).slice(0, 4) : [];
+  const stamp = now();
+  const insertSql = `
+    INSERT INTO broadcast_jobs(
+      kind, ad_request_id, message_html, photo_file_id, extra_photos_json, keyboard_json, cursor_id,
+      total_targets, sent_count, blocked_count, failed_count,
+      channel_sent, status, created_at, updated_at
+    ) VALUES(?,?,?,?,?,?, '', ?,0,0,0, ?, 'queued', ?, ?)
+  `;
+  const insertArgs = [kind, adRequestId, safeHtmlSlice(messageHtml, 4050), String(photoFileId || ""), JSON.stringify(cleanExtraPhotos), keyboard ? JSON.stringify(keyboard) : null, totalTargets, channelSent, stamp, stamp];
+  let ins;
+  if (kind === "sponsored_ad" && adRequestId !== null && adRequestId !== undefined) {
+    ins = await database(env).prepare(`
+      INSERT INTO broadcast_jobs(
+        kind, ad_request_id, message_html, photo_file_id, extra_photos_json, keyboard_json, cursor_id,
+        total_targets, sent_count, blocked_count, failed_count,
+        channel_sent, status, created_at, updated_at
+      ) SELECT ?,?,?,?,?,?, '', ?,0,0,0, ?, 'queued', ?, ?
+      WHERE NOT EXISTS (SELECT 1 FROM broadcast_jobs WHERE kind='sponsored_ad' AND ad_request_id=?)
+    `).bind(...insertArgs, adRequestId).run();
+  } else {
+    ins = await database(env).prepare(insertSql).bind(...insertArgs).run();
+  }
+  let jobId = Number(ins.meta?.last_row_id || 0);
+  if (!jobId && kind === "sponsored_ad" && adRequestId !== null && adRequestId !== undefined) {
+    const existing = await database(env).prepare("SELECT id,total_targets,channel_sent FROM broadcast_jobs WHERE kind='sponsored_ad' AND ad_request_id=? ORDER BY id DESC LIMIT 1").bind(adRequestId).first();
+    jobId = Number(existing?.id || 0);
+    if (existing) {
+      await log(env, "broadcast_duplicate_prevented", `ad=${adRequestId};job=${jobId}`);
+      return { jobId, totalTargets: Number(existing.total_targets || 0), channelSent: Number(existing.channel_sent || 0), reused: true };
+    }
+  }
+  await log(env, "broadcast_queued", `job=${jobId};kind=${kind};targets=${totalTargets};channel=${channelSent};photo=${photoFileId ? "yes" : "no"};extra=${cleanExtraPhotos.length}`);
+  return { jobId, totalTargets, channelSent };
+}
+
+async function deliverBroadcastToUser(env, uid, job, keyboard) {
+  if (job.photo_file_id) {
+    const mainRes = await sendPhotoMsg(env, uid, job.photo_file_id, job.message_html, keyboard);
+    let extra = [];
+    try {
+      const parsed = JSON.parse(job.extra_photos_json || "[]");
+      if (Array.isArray(parsed)) extra = parsed.filter(Boolean).slice(0, 4);
+    } catch {}
+    for (const pId of extra) {
+      try {
+        await tg(env, "sendPhoto", { chat_id: uid, photo: pId, reply_to_message_id: mainRes?.message_id || undefined });
+      } catch (e) {
+        e.partialDelivery = true;
+        throw e;
+      }
+    }
+    return mainRes;
+  }
+  return send(env, uid, job.message_html, keyboard);
+}
+
+async function deliverBroadcastOnce(env, uid, job, keyboard) {
+  const db = database(env);
+  await db.prepare(`
+    INSERT OR IGNORE INTO broadcast_deliveries(job_id, telegram_id, status, updated_at)
+    VALUES(?, ?, 'pending', ?)
+  `).bind(job.id, uid, now()).run();
+
+  const claimed = await db.prepare(`
+    UPDATE broadcast_deliveries
+    SET status='sending', attempts=attempts+1, updated_at=?, last_error=''
+    WHERE job_id=? AND telegram_id=? AND status='pending'
+  `).bind(now(), job.id, uid).run();
+
+  if (!claimed.meta?.changes) {
+    const prior = await db.prepare(
+      "SELECT status FROM broadcast_deliveries WHERE job_id=? AND telegram_id=?"
+    ).bind(job.id, uid).first();
+    if (prior?.status === 'sent') return { status: 'already_sent', duplicate: true };
+    if (prior?.status === 'blocked') return { status: 'already_blocked', duplicate: true };
+    if (prior?.status === 'sending') {
+      // Another Worker may still be delivering this recipient; never steal a live claim.
+      return { status: 'in_progress', duplicate: true };
+    }
+    return { status: prior?.status || 'uncertain', duplicate: true };
+  }
+
+  try {
+    await deliverBroadcastToUser(env, uid, job, keyboard);
+    await db.prepare("UPDATE broadcast_deliveries SET status='sent', updated_at=? WHERE job_id=? AND telegram_id=? AND status='sending'").bind(now(), job.id, uid).run();
+    return { status: 'sent' };
+  } catch (e) {
+    const msg = String(e.message || '').toLowerCase();
+    const blocked = e.code === 403 || msg.includes('blocked') || msg.includes('deactivated') || msg.includes('chat not found');
+    const uncertain = Boolean(e.partialDelivery) || !Number.isFinite(Number(e.code)) || Number(e.code) >= 500;
+    const status = blocked && !e.partialDelivery ? 'blocked' : uncertain ? 'uncertain' : Number(e.code) === 429 ? 'pending' : 'failed';
+    await db.prepare("UPDATE broadcast_deliveries SET status=?, last_error=?, updated_at=? WHERE job_id=? AND telegram_id=? AND status='sending'").bind(status, String(e.message || 'send failed').slice(0,250), now(), job.id, uid).run();
+    if (status === 'blocked') return { status: 'blocked' };
+    if (status === 'uncertain') return { status: 'uncertain' };
+    if (status === 'pending') { e.telegramId = uid; throw e; }
+    return { status: 'failed' };
+  }
+}
+
+async function processBroadcastJobs(env, maxRuntimeMs = BROADCAST_MAX_MS) {
+  const startedAt = Date.now();
+  const safeBudgetMs = Math.max(2000, Number(maxRuntimeMs || BROADCAST_MAX_MS) - 1500);
+  const PAGE_SIZE = 80;
+  const BATCH_SIZE = 20;
+  let processedAny = false;
+
+  // A send left in this state for 10+ minutes has an unknown Telegram outcome.
+  // Mark it for manual review rather than automatically risking a duplicate message.
+  await database(env).prepare(`
+    UPDATE broadcast_deliveries
+    SET status='uncertain', last_error='نتيجة الإرسال السابقة غير مؤكدة بعد انقطاع التنفيذ', updated_at=?
+    WHERE status='sending' AND julianday(updated_at) <= julianday('now', '-10 minutes')
+  `).bind(now()).run();
+
+  while (Date.now() - startedAt < safeBudgetMs) {
+    const job = await database(env).prepare(`
+      SELECT * FROM broadcast_jobs
+      WHERE status IN ('queued', 'running')
+      ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, id ASC      LIMIT 1
+    `).first();
+
+    if (!job) break;
+    processedAny = true;
+
+    let keyboard = undefined;
+    if (job.keyboard_json) {
+      try { keyboard = JSON.parse(job.keyboard_json); }
+      catch { keyboard = undefined; }
+    }
+
+    if (job.status === "queued") {
+      await database(env).prepare(
+        "UPDATE broadcast_jobs SET status='running', updated_at=? WHERE id=?"
+      ).bind(now(), job.id).run();
+    }
+
+    let cursorId = String(job.cursor_id || "");
+    let jobSent = Number(job.sent_count || 0);
+    let jobBlocked = Number(job.blocked_count || 0);
+    let jobFailed = Number(job.failed_count || 0);
+    let lastErr = String(job.last_error || "");
+    let completedJob = false;
+    let pauseJobForRetryOrInFlight = false;
+
+    while (Date.now() - startedAt < safeBudgetMs) {
+      const page = await database(env).prepare(
+        "SELECT telegram_id FROM users WHERE is_banned=0 AND telegram_id > ? ORDER BY telegram_id ASC LIMIT ?"
+      ).bind(cursorId, PAGE_SIZE).all();
+
+      const rows = page.results || [];
+      if (!rows.length) {
+        // A concurrent Worker may still own a delivery, or a previous 429 may
+        // have left a recipient pending. Never complete while either exists.
+        const outstanding = await database(env).prepare(`
+          SELECT COUNT(*) AS n FROM broadcast_deliveries
+          WHERE job_id=? AND status IN ('pending','sending')
+        `).bind(job.id).first();
+        if (Number(outstanding?.n || 0) > 0) {
+          cursorId = '';
+          pauseJobForRetryOrInFlight = true;
+          await database(env).prepare(`
+            UPDATE broadcast_jobs SET cursor_id='', updated_at=? WHERE id=?
+          `).bind(now(), job.id).run();
+        } else {
+          completedJob = true;
+        }
+        break;
+      }
+
+      const ids = rows.map(u => String(u.telegram_id)).filter(Boolean);
+      let nextCursor = cursorId;
+
+      for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+        const remainingBudget = safeBudgetMs - (Date.now() - startedAt);
+        if (remainingBudget <= 300) break;
+
+        const batch = ids.slice(i, i + BATCH_SIZE);
+        let maxRetryAfter = 0;
+
+        const results = await Promise.allSettled(
+          batch.map(async uid => {
+            try {
+              return await deliverBroadcastOnce(env, uid, job, keyboard);
+            } catch (e) {
+              if (e.code === 429 && e.retryAfter > 0) {
+                if (e.retryAfter > maxRetryAfter) maxRetryAfter = e.retryAfter;
+                const rem = safeBudgetMs - (Date.now() - startedAt);
+                if (e.retryAfter <= 10 && e.retryAfter * 1000 + 500 < rem - 500) {
+                  await sleep((e.retryAfter + 0.5) * 1000);
+                  return await deliverBroadcastOnce(env, uid, job, keyboard);
+                }
+              }
+              lastErr = String(e.message || "send failed").slice(0, 250);
+              throw e;
+            }
+          })
+        );
+
+        let earliestHeldId = null;
+        for (let ri = 0; ri < results.length; ri++) {
+          const r = results[ri];
+          if (r.status === "fulfilled") {
+            if (r.value.status === "blocked") jobBlocked++;
+            else if (r.value.status === "sent") jobSent++;
+            else if (r.value.status === "failed" || r.value.status === "uncertain") jobFailed++;
+            // Another invocation currently owns this delivery. Keep the cursor
+            // before it so the next run can verify the final delivery state.
+            if (r.value.status === "in_progress") {
+              const heldId = batch[ri];
+              if (earliestHeldId === null || ids.indexOf(heldId) < ids.indexOf(earliestHeldId)) earliestHeldId = heldId;
+            }
+          } else {
+            if (r.reason?.code !== 429) jobFailed++;
+            if (r.reason?.code === 429 && r.reason?.telegramId) {
+              const failedId = String(r.reason.telegramId);
+              if (earliestHeldId === null || ids.indexOf(failedId) < ids.indexOf(earliestHeldId)) earliestHeldId = failedId;
+            }
+          }
+        }
+        if (earliestHeldId !== null) {
+          const heldIndex = ids.indexOf(earliestHeldId);
+          nextCursor = heldIndex > 0 ? ids[heldIndex - 1] : cursorId;
+          pauseJobForRetryOrInFlight = true;
+          break;
+        }
+        nextCursor = batch[batch.length - 1];
+
+        const remAfterBatch = safeBudgetMs - (Date.now() - startedAt);
+        if (i + BATCH_SIZE < ids.length && remAfterBatch > 1400) {
+          const desiredWait = maxRetryAfter > 0 ? Math.min(maxRetryAfter * 1000, 10000) : 900;
+          await sleep(Math.min(desiredWait, remAfterBatch - 300));
+        }
+      }
+
+      cursorId = nextCursor;
+      await database(env).prepare(`
+        UPDATE broadcast_jobs
+        SET cursor_id=?, sent_count=?, blocked_count=?, failed_count=?, last_error=?, updated_at=?
+        WHERE id=?
+      `).bind(cursorId, jobSent, jobBlocked, jobFailed, lastErr, now(), job.id).run();
+
+      if (pauseJobForRetryOrInFlight || Date.now() - startedAt >= safeBudgetMs) break;
+    }
+
+    if (completedJob) {
+      const doneAt = now();
+      const finalized = await database(env).prepare(`
+        UPDATE broadcast_jobs
+        SET status='completed', sent_count=?, blocked_count=?, failed_count=?, last_error=?, updated_at=?, completed_at=?
+        WHERE id=? AND status='running'
+          AND NOT EXISTS (
+            SELECT 1 FROM broadcast_deliveries
+            WHERE job_id=? AND status IN ('pending','sending')
+          )
+      `).bind(jobSent, jobBlocked, jobFailed, lastErr, doneAt, doneAt, job.id, job.id).run();
+
+      if (!finalized.meta?.changes) {
+        await database(env).prepare("UPDATE broadcast_jobs SET cursor_id='', updated_at=? WHERE id=? AND status='running'").bind(now(), job.id).run();
+        continue;
+      }
+
+      await log(
+        env,
+        "broadcast_completed",
+        `job=${job.id};kind=${job.kind};sent=${jobSent};blocked=${jobBlocked};failed=${jobFailed}`
+      );
+    }
+  }
+
+  return processedAny;
+}
+
+async function botLink(env) {
+  let username = String(env.BOT_USERNAME || "").replace(/^@/, "");
+  if (!username) {
+    try { username = (await tg(env, "getMe", {})).username || ""; } catch {}
+  }
+  return username ? `https://t.me/${username}` : "https://t.me/";
+}
+
+// Convert Telegram HTML bulletin content into readable plain text for WhatsApp.
+function htmlToShareText(html) {
+  return String(html || "")
+    .replace(/<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, url, label) => `${label.replace(/<[^>]*>/g, "")}: ${url}`)
+    .replace(/<\/(?:b|strong|i|em|u|code|pre)>/gi, "")
+    .replace(/<br\s*\/?\s*>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function createWhatsAppShareLink(env, origin, text) {
+  const message = String(text || "").trim();
+  if (!message || message.length > 12000) throw new Error("WhatsApp share message is empty or too long");
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const token = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+  await database(env).prepare(
+    "INSERT INTO whatsapp_share_links(token,message,expires_at) VALUES(?,?,?)"
+  ).bind(token, message, expiresAt).run();
+  // Keep the table small; links are temporary and expire after 48 hours.
+  await database(env).prepare("DELETE FROM whatsapp_share_links WHERE expires_at < ?").bind(new Date().toISOString()).run();
+  return `${String(origin || "").replace(/\/$/, "")}/w/${token}`;
+}
+
+function removeRepeatedShareLinks(text, urls) {
+  let out = String(text || "");
+  for (const url of [...new Set(urls.filter(Boolean))]) {
+    for (const label of ["القناة الرسمية", "القناة", "افتح البوت", "البوت"]) {
+      out = out.split(`${label}: ${url}`).join("");
+      out = out.split(`${label} : ${url}`).join("");
+    }
+    out = out.split(url).join("");
+  }
+  return out
+    .replace(/[ \t]+:[ \t]*/g, ": ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/^[ \t]*[|•·–—-][ \t]*$/gm, "")
+    .replace(/^[ \t]*$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function bulletinShareText(env, html) {
+  const bot = await botLink(env);
+  const { url: channel } = await getChannelTarget(env);
+  const plain = removeRepeatedShareLinks(htmlToShareText(html), [bot, channel]);
+  return `${plain}\n\n📲 Syria Cash\n🤖 البوت: ${bot}\n📢 القناة: ${channel}`;
+}
+async function getChannelTarget(env) {
+  const ch = String(await setting(env, "force_sub_channel", env.CHANNEL_ID || "@DCo_Sy") || "@DCo_Sy").trim();
+  const rawUrl = String(await setting(env, "force_sub_url", env.CHANNEL_URL || CHANNEL_DEFAULT) || CHANNEL_DEFAULT).trim();
+  const url = safeHttpUrl(rawUrl, CHANNEL_DEFAULT);
+  let slug = "";
+  if (ch.startsWith("@")) slug = ch.slice(1);
+  else {
+    const m = url.match(/t\.me\/([A-Za-z0-9_]+)/);
+    if (m && m[1] && m[1] !== "c" && m[1] !== "joinchat") slug = m[1];
+  }
+  return { ch, url, slug };
+}
+
+function buildChannelPostUrl(slug, msgId) {
+  if (!slug || !msgId) return "";
+  return `https://t.me/${slug}/${msgId}`;
+}
+
+async function bulletinLinks(env) {
+  const bot = await botLink(env);
+  const { url: channel, slug } = await getChannelTarget(env);
+  let out = `\n\n🔗 <a href="${esc(channel)}">القناة الرسمية</a> | <a href="${esc(bot)}">افتح البوت</a>`;
+
+  const digestMsgId = String(await setting(env, "ad_digest_msg_id", "") || "").trim();
+  const digestUrl = buildChannelPostUrl(slug, digestMsgId);
+  if (digestUrl) {
+    out += `\n📣 <a href="${esc(digestUrl)}">النشرة الإعلانية المجمّعة في القناة</a>`;
+  }
+  return out;
+}
+
+async function checkForceSub(env, userId, admin) {
+  if (admin) return { ok: true };
+  const enabled = (await setting(env, "force_sub_enabled", "0")) === "1";
+  if (!enabled) return { ok: true };
+
+  const { ch: channel, url } = await getChannelTarget(env);
+  if (!channel) return { ok: true };
+
+  try {
+    const member = await tg(env, "getChatMember", {
+      chat_id: channel,
+      user_id: Number(userId)
+    });
+    const status = String(member?.status || "");
+    if (["member", "administrator", "creator"].includes(status)) {
+      return { ok: true };
+    }
+    return { ok: false, channel, url };
+  } catch (e) {
+    console.error("forceSub check error:", e.message);
+    return { ok: false, channel, url, verificationError: true };
+  }
+}
+
+function forceSubPrompt(lang, url, verificationError = false) {
+  const en = lang === "en";
+  const safeUrl = safeHttpUrl(url, CHANNEL_DEFAULT);
+  return {
+    text: en
+      ? (verificationError
+        ? "⚠️ <b>Subscription verification is temporarily unavailable.</b>\n\nPlease try again shortly. Make sure the bot is an administrator in the official channel."
+        : "📢 <b>Channel Subscription Required</b>\n\nPlease join our official channel first to use the bot, then press <b>Verify Subscription</b>.")
+      : (verificationError
+        ? "⚠️ <b>تعذر التحقق من الاشتراك مؤقتاً.</b>\n\nيرجى المحاولة بعد قليل، والتأكد من إضافة البوت مشرفاً في القناة الرسمية."
+        : "📢 <b>الاشتراك الإجباري في القناة</b>\n\nيرجى الاشتراك في قناتنا الرسمية أولاً لتتمكن من استخدام خدمات البوت، ثم اضغط على <b>تحقق من الاشتراك</b>:") ,
+    keyboard: {
+      inline_keyboard: [
+        [{ text: en ? "📢 Join Channel" : "📢 اشترك في القناة الآن", url: safeUrl }],
+        [{ text: en ? "✅ Verify Subscription" : "✅ تحقق من الاشتراك", callback_data: "check_sub" }]
+      ]
+    }
+  };
+}
+
+function actionBar(lang = "ar", { back = "home", retry = null, cancel = false, includeHome = true } = {}) {
+  const en = lang === "en";
+  const rows = [];
+  const nav = [];
+
+  if (back) nav.push({ text: en ? "⬅️ Back" : "⬅️ رجوع", callback_data: back });
+  if (retry) nav.push({ text: en ? "🔄 Retry" : "🔄 إعادة المحاولة", callback_data: retry });
+  if (nav.length) rows.push(nav);
+
+  const util = [];
+  if (includeHome) util.push({ text: en ? "🏠 Home" : "🏠 الرئيسية", callback_data: "home" });
+  if (cancel) util.push({ text: en ? "✖️ Cancel" : "✖️ إلغاء", callback_data: "cancel" });
+  if (util.length) rows.push(util);
+
+  return { inline_keyboard: rows };
+}
+
+function currencyPicker(prefix, lang = "ar", includeSyp = true, backData = "home", retryData = null, cancel = true) {
+  const codes = includeSyp ? ["SYP", ...Object.keys(CURRENCIES)] : Object.keys(CURRENCIES);
+  const rows = [];
+
+  for (let i = 0; i < codes.length; i += 4) {
+    rows.push(codes.slice(i, i + 4).map(code => ({
+      text: code === "SYP" ? "🇸🇾 SYP" : `${CURRENCIES[code][2]} ${code}`,
+      callback_data: `${prefix}_${code}`
+    })));
+  }
+
+  const bar = actionBar(lang, { back: backData, retry: retryData, cancel, includeHome: true });
+  rows.push(...bar.inline_keyboard);
+
+  return { inline_keyboard: rows };
+}
+
+async function menu(env, lang = "ar") {
+  const showMenu = await setting(env, "show_menu", "1");
+  const en = lang === "en";
+  const { url: chUrl } = await getChannelTarget(env);
+
+  if (showMenu === "0") {
+    return {
+      inline_keyboard: [[
+        { text: en ? "📋 Show Menu" : "📋 إظهار القائمة", callback_data: "restore_menu" }
+      ]]
+    };
+  }
+
+  const [
+    fRates, fGold, fCalc, fGoldCalc, fSham, fAlerts, fAds,
+    fMakeBot, fMyBots, fAllRates,
+    fFaq, fSupport, fContact, fSupportBot,
+    fRefresh, fLang, fShare, fChannel
+  ] = await Promise.all([
+    isFeatureEnabled(env, "rates"),
+    isFeatureEnabled(env, "gold"),
+    isFeatureEnabled(env, "calc"),
+    isFeatureEnabled(env, "goldcalc"),
+    isFeatureEnabled(env, "sham_exchange"),
+    isFeatureEnabled(env, "alerts"),
+    isFeatureEnabled(env, "ads"),
+    isFeatureEnabled(env, "make_bot"),
+    isFeatureEnabled(env, "my_bots"),
+    isFeatureEnabled(env, "allrates"),
+    isFeatureEnabled(env, "faq"),
+    isFeatureEnabled(env, "support"),
+    isFeatureEnabled(env, "contact"),
+    isFeatureEnabled(env, "support_bot"),
+    isFeatureEnabled(env, "refresh"),
+    isFeatureEnabled(env, "language"),
+    isFeatureEnabled(env, "share"),
+    isFeatureEnabled(env, "channel")
+  ]);
+
+  const fBotsHub = fMakeBot || fMyBots || fAllRates;
+  const fHelpHub = fFaq || fSupport || fContact || fSupportBot;
+  const fSettingsHub = fRefresh || fLang || fShare || fChannel;
+
+  const items = [];
+  if (fRates) items.push({ text: en ? "💱 Main rates" : "💱 أسعار العملات الرئيسية", callback_data: "rates" });
+  if (fGold) items.push({ text: en ? "🥇 Gold prices" : "🥇 أسعار الذهب", callback_data: "gold" });
+  if (fCalc) items.push({ text: en ? "🧮 Currency calculator" : "🧮 حاسبة العملات", callback_data: "calc" });
+  if (fGoldCalc) items.push({ text: en ? "⚖️ Gold calculator" : "⚖️ حاسبة الذهب", callback_data: "goldcalc" });
+  if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف عبر شام كاش", callback_data: "sham_exchange" });
+  if (fAlerts) items.push({ text: en ? "🎯 Alerts (New/Manage)" : "🎯 التنبيهات (إنشاء/إدارة)", callback_data: "hub_alerts" });
+  if (fAds) items.push({ text: en ? "📣 Ads (Order/My Ads)" : "📣 الإعلانات (طلب/إعلاناتي)", callback_data: "hub_ads" });
+  if (fBotsHub) items.push({ text: en ? "🤖 Bots & Services" : "🤖 البوتات والخدمات", callback_data: "hub_bots" });
+  if (fHelpHub) items.push({ text: en ? "ℹ️ Help & Support" : "ℹ️ المساعدة والدعم", callback_data: "hub_help" });
+  if (fSettingsHub) items.push({ text: en ? "⚙️ Settings & Channel" : "⚙️ الإعدادات والقناة", callback_data: "hub_settings" });
+
+  const rows = [];
+  for (let i = 0; i < items.length; i += 2) {
+    rows.push(items.slice(i, i + 2));
+  }
+  if (fChannel) {
+    rows.push([{ text: en ? "📢 Official Channel" : "📢 القناة الرسمية", url: chUrl }]);
+  }
+
+  return { inline_keyboard: rows };
+}
+
+function alertsHubKeyboard(lang = "ar") {
+  const en = lang === "en";
+  const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
+  return {
+    inline_keyboard: [
+      [
+        { text: en ? "🎯 New price alert" : "🎯 إنشاء تنبيه جديد", callback_data: "alert" },
+        { text: en ? "🔔 My alerts" : "🔔 تنبيهاتي النشطة", callback_data: "my_alerts" }
+      ],
+      ...bar.inline_keyboard
+    ]
+  };
+}
+
+function adsHubKeyboard(lang = "ar") {
+  const en = lang === "en";
+  const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
+  return {
+    inline_keyboard: [
+      [
+        { text: en ? "🛒 Order sponsored ad" : "🛒 طلب إعلان ممول", callback_data: "sponsored_ad" },
+        { text: en ? "📋 My ads" : "📋 إعلاناتي", callback_data: "my_ads" }
+      ],
+      ...bar.inline_keyboard
+    ]
+  };
+}
+
+async function botsHubKeyboard(env, lang = "ar") {
+  const en = lang === "en";
+  const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
+  const items = [];
+  if (await isFeatureEnabled(env, "make_bot")) items.push({ text: en ? "🤖 Order custom bot" : "🤖 اطلب صناعة بوت", callback_data: "make_bot" });
+  if (await isFeatureEnabled(env, "my_bots")) items.push({ text: en ? "📂 My bots" : "📂 بوتاتي", callback_data: "my_bots" });
+  if (await isFeatureEnabled(env, "allrates")) items.push({ text: en ? "🌍 More currencies" : "🌍 باقي العملات", callback_data: "allrates" });
+  const rows = [];
+  for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+  rows.push(...bar.inline_keyboard);
+  return { inline_keyboard: rows };
+}
+
+async function helpHubKeyboard(env, lang = "ar") {
+  const en = lang === "en";
+  const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
+  const items = [];
+  if (await isFeatureEnabled(env, "faq")) items.push({ text: en ? "❓ FAQ" : "❓ الأسئلة الشائعة", callback_data: "faq" });
+  if (await isFeatureEnabled(env, "support")) items.push({ text: en ? "💬 Send support" : "💬 إرسال رسالة دعم", callback_data: "support" });
+  if (await isFeatureEnabled(env, "contact")) items.push({ text: en ? "📞 Contact admin" : "📞 التواصل مع الإدارة", callback_data: "contact" });
+  if (await isFeatureEnabled(env, "support_bot")) items.push({ text: en ? "💝 Support bot" : "💝 دعم البوت", callback_data: "support_bot" });
+  const rows = [];
+  for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+  rows.push(...bar.inline_keyboard);
+  return { inline_keyboard: rows };
+}
+
+async function settingsHubKeyboard(env, lang = "ar") {
+  const en = lang === "en";
+  const { url: chUrl } = await getChannelTarget(env);
+  const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
+  const items = [];
+  if (await isFeatureEnabled(env, "refresh")) items.push({ text: en ? "🔄 Update prices" : "🔄 تحديث الأسعار", callback_data: "refresh" });
+  if (await isFeatureEnabled(env, "language")) items.push({ text: en ? "🌐 Language" : "🌐 اللغة", callback_data: "language" });
+  if (await isFeatureEnabled(env, "share")) items.push({ text: en ? "📤 Share bot" : "📤 مشاركة البوت", callback_data: "share" });
+  if (await isFeatureEnabled(env, "channel")) items.push({ text: en ? "📢 Channel" : "📢 القناة الرسمية", url: chUrl });
+  const rows = [];
+  for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+  rows.push(...bar.inline_keyboard);
+  return { inline_keyboard: rows };
+}
+
+async function adminKeyboard(env) {
+  const maint = await setting(env, "maintenance_mode", "0") === "1";
+  const showMenu = await setting(env, "show_menu", "1") === "1";
+  const adEnabled = await setting(env, "ad_enabled", "0") === "1";
+  const fSub = await setting(env, "force_sub_enabled", "0") === "1";
+  const fluctOn = await setting(env, "fluct_alert_enabled", "1") === "1";
+
+  return {
+    inline_keyboard: [
+      [
+        { text: "📊 الإحصائيات", callback_data: "adm_stats" },
+        { text: "🧾 السجلات", callback_data: "adm_logs" }
+      ],
+      [
+        { text: "👤 إدارة المستخدمين (حظر/إزالة)", callback_data: "adm_users" },
+        { text: "📣 إذاعة رسالة", callback_data: "adm_broadcast" }
+      ],
+      [
+        { text: "📡 تحديث الأسعار", callback_data: "adm_sync" },
+        { text: fluctOn ? "📉 إيقاف نشر التقلبات" : "📈 تفعيل نشر التقلبات", callback_data: "adm_fluct_toggle" }
+      ],
+      [
+        { text: "⚙️ الوضع التلقائي", callback_data: "adm_auto" },
+        { text: "✋ الوضع اليدوي", callback_data: "adm_manual" }
+      ],
+      [
+        { text: "💱 تعديل سعر عملة", callback_data: "adm_setrate" },
+        { text: "🥇 تعديل سعر الذهب", callback_data: "adm_setgold" }
+      ],
+      [
+        { text: "⚡ نسبة التقلب والنشر", callback_data: "adm_fluct_cfg" },
+        { text: "💸 طلبات تصريف شام كاش", callback_data: "adm_sham_reqs" }
+      ],
+      [
+        { text: "🔗 رابط شام كاش", callback_data: "adm_sham_link" },
+        { text: fSub ? "🔓 إيقاف الاشتراك الإجباري" : "🔒 تفعيل الاشتراك الإجباري", callback_data: "adm_fsub_toggle" }
+      ],
+      [
+        { text: "📢 قناة الاشتراك الإجباري", callback_data: "adm_fsub_edit" },
+        { text: "📂 إدارة بوتاتي", callback_data: "adm_my_bots" }
+      ],
+      [
+        { text: "🤖 نص صناعة البوتات", callback_data: "adm_bot_dev" },
+        { text: adEnabled ? "🔕 إيقاف الإعلان الممول" : "📢 تفعيل الإعلان الممول", callback_data: "adm_ad_toggle" }
+      ],
+      [
+        { text: "📝 نص تحفيز المعلنين", callback_data: "adm_ad_edit" },
+        { text: "⏱ مدد وأسعار الإعلان", callback_data: "adm_ad_plans" }
+      ],
+      [
+        { text: "📥 طلبات الإعلان الممول", callback_data: "adm_ad_reqs" },
+        { text: "📈 سجلات وإحصائيات الإعلانات", callback_data: "adm_ad_stats" }
+      ],
+      [
+        { text: "🗑 حذف الإعلانات", callback_data: "adm_ad_delete_menu" },
+        { text: maint ? "🟢 إيقاف الصيانة" : "🔴 تشغيل الصيانة", callback_data: "adm_maint_toggle" }
+      ],
+      [
+        { text: "✏️ رسالة الصيانة", callback_data: "adm_maint_msg" },
+        { text: showMenu ? "🙈 إخفاء قائمة المستخدم" : "👁 إظهار قائمة المستخدم", callback_data: "adm_menu_toggle" }
+      ],
+      [
+        { text: "🎛 تفعيل/تعطيل الأزرار", callback_data: "adm_features" },
+        { text: "🎯 متابعة التنبيهات", callback_data: "adm_alerts" }
+      ],
+      [
+        { text: "🗑 إدارة التنبيهات", callback_data: "adm_alerts_manage" },
+        { text: "📨 رسائل الدعم", callback_data: "adm_support" }
+      ],
+      [
+        { text: "❓ إدارة الأسئلة الشائعة", callback_data: "adm_faq" },
+        { text: "📞 تعديل التواصل والدعم", callback_data: "adm_contact" }
+      ],
+      [
+        { text: "⚠️ تصفير قواعد البيانات", callback_data: "adm_reset_db_confirm" },
+        { text: "🏠 القائمة الرئيسية", callback_data: "home" }
+      ]
+    ]
+  };
+}
+
+async function setState(env, id, state, data = {}) {
+  const stateTtl = String(state).startsWith("ad_") ? 2 * 60 * 60 * 1000 : STATE_TTL_MS;
+  const payload = { ...data, _exp: Date.now() + stateTtl };
+  await database(env).prepare(`
+    INSERT INTO user_states(telegram_id,state,data,updated_at)
+    VALUES(?,?,?,?)
+    ON CONFLICT(telegram_id) DO UPDATE SET
+      state=excluded.state,
+      data=excluded.data,
+      updated_at=excluded.updated_at
+  `).bind(String(id), state, JSON.stringify(payload), now()).run();
+}
+
+async function getState(env, id) {
+  const r = await database(env).prepare("SELECT state,data FROM user_states WHERE telegram_id=?").bind(String(id)).first();
+  if (!r) return null;
+  let parsed = {};
+  try { parsed = JSON.parse(r.data || "{}"); }
+  catch { parsed = {}; }
+
+  if (parsed._exp && Number(parsed._exp) < Date.now()) {
+    await clearState(env, id);
+    return null;
+  }
+  const { _exp, ...cleanData } = parsed;
+  return { state: r.state, data: cleanData };
+}
+
+async function clearState(env, id) {
+  await database(env).prepare("DELETE FROM user_states WHERE telegram_id=?").bind(String(id)).run();
+}
+
+async function upsertUser(env, u) {
+  const ts = now();
+  await database(env).prepare(`
+    INSERT INTO users(telegram_id,username,first_name,created_at,last_seen)
+    VALUES(?,?,?,?,?)
+    ON CONFLICT(telegram_id) DO UPDATE SET
+      username=excluded.username,
+      first_name=excluded.first_name,
+      last_seen=excluded.last_seen
+  `).bind(String(u.id), u.username || "", u.first_name || "", ts, ts).run();
+}
+
+async function userLang(env, id) {
+  const r = await database(env).prepare("SELECT language FROM users WHERE telegram_id=?").bind(String(id)).first();
+  return r?.language || "ar";
+}
+
+async function isAdmin(env, id, chatType = "private") {
+  if (chatType && chatType !== "private") return false;
+  const rawAdmins = String(env.ADMIN_ID || "").trim();
+  const userId = String(id || "").trim();
+  if (!rawAdmins || !/^\d+$/.test(userId)) return false;
+  const allowedIds = rawAdmins.split(",").map(s => s.trim()).filter(Boolean);
+  return allowedIds.some(aid => timingSafeEqualStr(aid, userId));
+}
+
+async function api(path) {
+  const r = await fetch(API + path, {
+    headers: {
+      accept: "application/json",
+      "user-agent": `SyriaCash/${VERSION}`
+    },
+    signal: AbortSignal.timeout(20000)
+  });
+
+  const body = await r.json().catch(() => null);
+  if (!r.ok) throw Error(`API HTTP ${r.status}`);
+  if (!body || typeof body !== "object") throw Error("Invalid API response");
+  return body;
+}
+
+function arrAt(obj, keys) {
+  if (Array.isArray(obj)) return obj;
+  if (!obj || typeof obj !== "object") return [];
+
+  for (const k of keys) {
+    if (Array.isArray(obj[k])) return obj[k];
+  }
+
+  if (obj.data && typeof obj.data === "object") {
+    const a = arrAt(obj.data, keys);
+    if (a.length) return a;
+  }
+
+  if (obj.result && typeof obj.result === "object") {
+    return arrAt(obj.result, keys);
+  }
+
+  return [];
+}
+
+function currencyRecord(x) {
+  const code = String(x.currency || x.code || x.symbol || x.currencyCode || "").trim().toUpperCase();
+  const buy = num(x.buy ?? x.buyPrice ?? x.buy_price);
+  const sell = num(x.sell ?? x.sellPrice ?? x.sell_price);
+  return /^[A-Z]{3,5}$/.test(code) && buy && sell ? { code, buy, sell } : null;
+}
+
+function goldRecords(root) {
+  return arrAt(root, ["data", "gold", "prices", "items", "karats"]);
+}
+
+function karatOf(x) {
+  const s = String(x.type ?? x.karat ?? x.carat ?? "").trim().toUpperCase();
+  const m = s.match(/(?:^|\b)(14|18|21|22|24)K?(?:\b|$)/);
+  return m ? Number(m[1]) : null;
+}
+
+function parseGold(root, usdSyp) {
+  const map = new Map();
+
+  for (const x of goldRecords(root)) {
+    const k = karatOf(x);
+    const unit = String(x.unit || "gram").trim().toLowerCase();
+    const p = num(x.priceUSD ?? x.priceUsd ?? x.price_usd);
+
+    if (!k || !p || !["gram", "g", "غرام", "جرام"].includes(unit)) continue;
+
+    map.set(k, {
+      karat: k,
+      usd: p,
+      syp: p * usdSyp,
+      change: Number.isFinite(Number(x.change24h)) ? Number(x.change24h) : null
+    });
+  }
+
+  const o = root?.ounce || root?.data?.ounce || root?.result?.ounce || null;
+  const op = num(o?.priceUSD ?? o?.priceUsd ?? o?.price_usd);
+
+  return {
+    rows: [...map.values()].sort((a, b) => b.karat - a.karat),
+    ounce: op ? {
+      usd: op,
+      change: Number.isFinite(Number(o.change24h)) ? Number(o.change24h) : null
+    } : null
+  };
+}
+
+async function syncAdDigestChannel(env) {
+  const { ch } = await getChannelTarget(env);
+  if (!ch) return;
+
+  const currentIso = now();
+  const activeRows = await database(env).prepare(`
+    SELECT * FROM ad_requests
+    WHERE status='approved' AND (expires_at IS NULL OR expires_at > ?)
+    ORDER BY id DESC
+  `).bind(currentIso).all();
+
+  const ads = (activeRows.results || []).filter(a => {
+    if (!a.expires_at) return true;
+    const expMs = Date.parse(a.expires_at);
+    return !Number.isFinite(expMs) || expMs > Date.now();
+  });
+
+  let digestMsgId = String(await setting(env, "ad_digest_msg_id", "") || "").trim();
+
+  if (!ads.length) {
+    if (digestMsgId) {
+      await tg(env, "deleteMessage", { chat_id: ch, message_id: Number(digestMsgId) }).catch(() => {});
+      await putSetting(env, "ad_digest_msg_id", "");
+    }
+    return;
+  }
+
+  const header = "📣 <b>النشرة الإعلانية المجمّعة | Syria Cash</b>\n━━━━━━━━━━━━━━━━━━\n\n";
+  const footer = `━━━━━━━━━━━━━━━━━━\n🕒 آخر تحديث: ${esc(fmtSyriaTime())}`;
+  const maxBodyLen = 3950 - header.length - footer.length;
+
+  let body = "";
+  let includedCount = 0;
+
+  for (let idx = 0; idx < ads.length; idx++) {
+    const a = ads[idx];
+    const cleanSnippet = String(a.ad_text || "").replace(/\s+/g, " ").trim().slice(0, 90);
+    const safePostUrl = safeHttpUrl(a.post_url) || safeHttpUrl(a.ad_url);
+    let itemText = `${idx + 1}. <b>${esc(cleanSnippet)}${cleanSnippet.length >= 90 ? "..." : ""}</b>\n`;
+    if (safePostUrl) {
+      itemText += `🔗 <a href="${esc(safePostUrl)}">عرض تفاصيل الإعلان</a> | `;
+    }
+    itemText += `⏳ ينتهي: ${esc(fmtSyriaTime(a.expires_at))}\n\n`;
+
+    if (body.length + itemText.length > maxBodyLen) {
+      const remaining = ads.length - includedCount;
+      body += `<i>➕ وهناك ${remaining} إعلان/إعلانات نشطة أخرى ضمن النشرة.</i>\n\n`;
+      break;
+    }
+    body += itemText;
+    includedCount++;
+  }
+
+  const fullText = safeHtmlSlice(header + body + footer, 4050);
+
+  const bot = await botLink(env);
+  const kb = {
+    inline_keyboard: [[{ text: "📣 اطلب إعلانك الممول هنا", url: bot }]]
+  };
+
+  if (digestMsgId) {
+    try {
+      await tg(env, "editMessageText", {
+        chat_id: ch,
+        message_id: Number(digestMsgId),
+        text: fullText,
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        reply_markup: kb
+      });
+      return;
+    } catch {
+      await tg(env, "deleteMessage", { chat_id: ch, message_id: Number(digestMsgId) }).catch(() => {});
+    }
+  }
+
+  try {
+    const sent = await tg(env, "sendMessage", {
+      chat_id: ch,
+      text: fullText,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: kb
+    });
+    if (sent?.message_id) {
+      await putSetting(env, "ad_digest_msg_id", String(sent.message_id));
+    }
+  } catch (e) {
+    console.error("digest post error:", e.message);
+  }
+}
+
+async function refreshActiveAdSetting(env, forceEnableIfActive = false) {
+  const manualToggleOff = !forceEnableIfActive && (await setting(env, "ad_enabled", "0")) === "0";
+
+  const stillActive = await database(env).prepare(`
+    SELECT * FROM ad_requests
+    WHERE status='approved' AND (expires_at IS NULL OR expires_at > ?)
+    ORDER BY id DESC LIMIT 1
+  `).bind(now()).first();
+
+  if (stillActive) {
+    await putSetting(env, "ad_enabled", manualToggleOff ? "0" : "1");
+    await putSetting(env, "ad_text", stillActive.ad_text);
+    await putSetting(env, "ad_url", stillActive.post_url || stillActive.ad_url || "");
+    await putSetting(env, "ad_expires_at", stillActive.expires_at || "");
+  } else {
+    await putSetting(env, "ad_enabled", "0");
+    await putSetting(env, "ad_text", "");
+    await putSetting(env, "ad_url", "");
+    await putSetting(env, "ad_expires_at", "");
+  }
+}
+
+async function deleteAdChannelMessages(env, ch, row) {
+  if (!ch || !row) return;
+  const ids = [];
+  if (row.channel_msg_id) ids.push(Number(row.channel_msg_id));
+  try {
+    const extra = JSON.parse(row.extra_msg_ids_json || "[]");
+    if (Array.isArray(extra)) {
+      for (const mid of extra) {
+        if (Number.isInteger(Number(mid)) && Number(mid) > 0) ids.push(Number(mid));
+      }
+    }
+  } catch {}
+  for (const mid of [...new Set(ids)]) {
+    await tg(env, "deleteMessage", { chat_id: ch, message_id: mid }).catch(() => {});
+  }
+}
+
+async function expireSponsoredAdIfNeeded(env) {
+  const expiredRows = await database(env).prepare(`
+    SELECT id, telegram_id, duration_label, ad_text, channel_msg_id, extra_msg_ids_json FROM ad_requests
+    WHERE status='approved' AND expires_at IS NOT NULL AND expires_at <= ?
+  `).bind(now()).all();
+
+  const expiredList = expiredRows.results || [];
+  if (!expiredList.length) return false;
+
+  const { ch } = await getChannelTarget(env);
+  for (const r of expiredList) {
+    await database(env).prepare("UPDATE ad_requests SET status='expired' WHERE id=?").bind(r.id).run();
+    await deleteAdChannelMessages(env, ch, r);
+    await log(env, "ad_auto_expired", `id=${r.id}`);
+    if (r.telegram_id) {
+      const snippet = String(r.ad_text || "").replace(/\s+/g, " ").trim().slice(0, 70);
+      try {
+        await send(
+          env,
+          r.telegram_id,
+          `⌛ <b>انتهت مدة عرض إعلانك الممول #${r.id}</b>\nالمدة: <b>${esc(r.duration_label)}</b>\nالنص: ${esc(snippet)}${snippet.length >= 70 ? "..." : ""}\n\nيمكنك طلب إعلان جديد في أي وقت من قسم «الإعلانات».`,
+          actionBar("ar", { back: "hub_ads", cancel: false, includeHome: true })
+        );
+      } catch {}
+    }
+  }
+
+  await refreshActiveAdSetting(env, false);
+  await syncAdDigestChannel(env);
+  return true;
+}
+
+async function deleteAdRequestCompletely(env, adId) {
+  const row = await database(env).prepare("SELECT * FROM ad_requests WHERE id=?").bind(adId).first();
+  if (!row) return false;
+
+  const { ch } = await getChannelTarget(env);
+  await deleteAdChannelMessages(env, ch, row);
+
+  await database(env).batch([
+    database(env).prepare("DELETE FROM broadcast_jobs WHERE ad_request_id=?").bind(adId),
+    database(env).prepare("DELETE FROM ad_requests WHERE id=?").bind(adId)
+  ]);
+
+  await refreshActiveAdSetting(env, false);
+  await syncAdDigestChannel(env);
+  await log(env, "ad_delete", `id=${adId};status=${row.status}`);
+  return true;
+}
+
+function normalizeCurrencyUnit(rawUnit) {
+  const u = String(rawUnit || "").trim().toLowerCase();
+  if (!u) return "USD";
+  if (u.includes("$") || u.includes("usd") || u.includes("دولار")) return "USD";
+  if (u.includes("€") || u.includes("eur") || u.includes("يورو")) return "EUR";
+  if (u.includes("₺") || u.includes("try") || u.includes("تركي")) return "TRY";
+  if (u.includes("sar") || u.includes("سعودي")) return "SAR";
+  if (u.includes("kwd") || u.includes("كويتي")) return "KWD";
+  if (u.includes("aed") || u.includes("إماراتي")) return "AED";
+  if (u.includes("ل.س") || u.includes("syp") || u.includes("ليرة") || u.includes("سوري")) return "SYP";
+  const token = u.split(/[\s/+|-]+/)[0].replace(/[^a-zA-Z0-9$€₺]/g, "").toUpperCase();
+  return token || "USD";
+}
+
+function parsePriceAmount(priceText) {
+  const raw = String(priceText || "").trim();
+  if (!raw) return { amount: null, unit: "" };
+  const normalized = raw
+    .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+    .replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
+    .replace(/٬/g, ",")
+    .replace(/٫/g, ".");
+  const match = normalized.match(/([0-9][0-9,]*(?:\.[0-9]+)?)/);
+  if (!match) return { amount: null, unit: "" };
+  const amount = Number(match[1].replace(/,/g, ""));
+  if (!Number.isFinite(amount) || amount <= 0) return { amount: null, unit: "" };
+  const rawUnit = normalized
+    .replace(/([0-9][0-9,]*(?:\.[0-9]+)?)/g, " ")
+    .replace(/[\s]+/g, " ")
+    .trim();
+  const unit = normalizeCurrencyUnit(rawUnit);
+  return { amount, unit };
+}
+
+function resolveAdFinancials(row) {
+  const storedAmt = Number(row?.price_amount);
+  const storedCur = String(row?.price_currency || "").trim();
+  if (Number.isFinite(storedAmt) && storedAmt > 0 && storedCur) {
+    return { amount: storedAmt, unit: normalizeCurrencyUnit(storedCur) };
+  }
+  return parsePriceAmount(row?.price_text);
+}
+
+async function getAdRevenueAndStats(env) {
+  await expireSponsoredAdIfNeeded(env);
+
+  const allRows = await database(env).prepare("SELECT * FROM ad_requests ORDER BY id DESC").all();
+  const list = allRows.results || [];
+
+  let totalCount = list.length;
+  let pendingCount = 0;
+  let approvedCount = 0;
+  let activeCount = 0;
+  let expiredCount = 0;
+  let rejectedCount = 0;
+
+  const revenueByUnit = new Map();
+  const countByPlan = new Map();
+
+  for (const r of list) {
+    const st = String(r.status || "");
+    if (st === "pending") pendingCount++;
+    else if (st === "rejected") rejectedCount++;
+    else if (st === "expired") expiredCount++;
+    else if (st === "approved") {
+      approvedCount++;
+      if (!r.expires_at || Date.parse(r.expires_at) > Date.now()) {
+        activeCount++;
+      } else {
+        expiredCount++;
+      }
+    }
+
+    const planKey = `${r.duration_label || "باقة"} (${r.price_text || "—"})`;
+    countByPlan.set(planKey, (countByPlan.get(planKey) || 0) + 1);
+
+    if (st === "approved" || st === "expired") {
+      const { amount, unit } = resolveAdFinancials(r);
+      if (amount !== null && amount > 0 && unit) {
+        revenueByUnit.set(unit, (revenueByUnit.get(unit) || 0) + amount);
+      }
+    }
+  }
+
+  return {
+    totalCount,
+    pendingCount,
+    approvedCount,
+    activeCount,
+    expiredCount,
+    rejectedCount,
+    revenueByUnit,
+    countByPlan,
+    recentAds: list.slice(0, 12)
+  };
+}
+
+async function publishApprovedAdEverywhere(env, reqRow) {
+  const { ch, slug } = await getChannelTarget(env);
+  const hours = Number(reqRow.duration_hours || 24);
+  const startIso = now();
+  const expiresIso = new Date(Date.now() + hours * 3600 * 1000).toISOString();
+  const fin = resolveAdFinancials(reqRow);
+
+  let cardText = `📣 <b>إعلان ممول | Syria Cash</b>
+━━━━━━━━━━━━━━━━━━
+${esc(reqRow.ad_text)}`;
+  if (reqRow.phone) cardText += `\n📞 <b>للتواصل:</b> <code>${esc(reqRow.phone)}</code>`;
+  if (reqRow.latitude !== null && reqRow.latitude !== undefined && reqRow.longitude !== null && reqRow.longitude !== undefined) {
+    const lat = Number(reqRow.latitude);
+    const lon = Number(reqRow.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      cardText += `\n📍 <b>الموقع:</b> <a href="https://maps.google.com/?q=${lat},${lon}">عرض على الخريطة</a>`;
+    }
+  }
+  cardText += `\n⏳ <b>مدة العرض:</b> ${esc(reqRow.duration_label)} (ينتهي: ${esc(fmtSyriaTime(expiresIso))})`;
+
+  let photos = [];
+  try {
+    const parsed = JSON.parse(reqRow.photos_json || "[]");
+    if (Array.isArray(parsed)) photos = parsed.filter(Boolean).slice(0, 5);
+  } catch {}
+
+  const primaryPhoto = photos.length > 0 ? String(photos[0]) : "";
+  const extraPhotos = photos.length > 1 ? photos.slice(1) : [];
+
+  let channelMsgId = null;
+  const extraMsgIds = [];
+  let postUrl = "";
+  let channelPublished = false;
+  let channelError = "";
+
+  const safeAdUrl = safeHttpUrl(reqRow.ad_url);
+  const adButtons = [];  if (safeAdUrl) {
+    adButtons.push([{ text: "🔗 زيارة رابط الإعلان", url: safeAdUrl }]);
+  }
+  const bot = await botLink(env);
+  adButtons.push([{ text: "📣 اطلب إعلانك الممول عبر البوت", url: bot }]);
+
+  if (ch) {
+    try {
+      if (primaryPhoto) {
+        const pRes = await sendPhotoMsg(env, ch, primaryPhoto, cardText, { inline_keyboard: adButtons });
+        channelMsgId = pRes?.message_id || null;
+        channelPublished = true;
+        for (let i = 0; i < extraPhotos.length; i++) {
+          const extraRes = await tg(env, "sendPhoto", {
+            chat_id: ch,
+            photo: extraPhotos[i],
+            reply_to_message_id: channelMsgId || undefined
+          }).catch(() => null);
+          if (extraRes?.message_id) extraMsgIds.push(extraRes.message_id);
+        }
+      } else {
+        const mRes = await send(env, ch, cardText, { inline_keyboard: adButtons });
+        channelMsgId = mRes?.message_id || null;
+        channelPublished = true;
+      }
+      if (channelMsgId && slug) {
+        postUrl = buildChannelPostUrl(slug, channelMsgId);
+      }
+    } catch (e) {
+      channelError = e.message || "channel error";
+      console.error("publish ad to channel error:", e.message);
+      await log(env, "ad_channel_fail", `id=${reqRow.id};err=${e.message}`);
+    }
+  } else {
+    channelError = "لم يتم تحديد قناة";
+  }
+
+  if (!channelPublished) {
+    await database(env).prepare(`
+      UPDATE ad_requests SET status='needs_review', starts_at=?, post_url=? WHERE id=? AND status='processing'
+    `).bind(startIso, channelError || 'فشل النشر في القناة', reqRow.id).run();
+    await log(env, "ad_approval_needs_review", `id=${reqRow.id};reason=channel_publish_failed;err=${String(channelError).slice(0, 250)}`);
+    return { expiresIso: null, postUrl: "", jobId: null, queuedTargets: 0, channelPublished: false, channelError, needsReview: true };
+  }
+
+  const approvalUpdate = await database(env).prepare(`
+    UPDATE ad_requests
+    SET status='approved', price_amount=?, price_currency=?, starts_at=?, expires_at=?, channel_msg_id=?, extra_msg_ids_json=?, post_url=?
+    WHERE id=? AND status='processing'
+  `).bind(fin.amount, fin.unit, startIso, expiresIso, channelMsgId, JSON.stringify(extraMsgIds), postUrl, reqRow.id).run();
+  if (!approvalUpdate.meta?.changes) {
+    await log(env, "ad_approval_needs_review", `id=${reqRow.id};reason=state_changed_after_channel_publish;post=${postUrl || "unknown"}`).catch(() => {});
+    return { expiresIso: null, postUrl, jobId: null, queuedTargets: 0, channelPublished: true, channelError: "تم النشر في القناة لكن تعذر تثبيت حالة الطلب في قاعدة البيانات", needsReview: true };
+  }
+
+  const publishWarnings = [];
+  try { await refreshActiveAdSetting(env, true); }
+  catch (e) {
+    publishWarnings.push("active_ad_refresh_failed");
+    await log(env, "ad_publish_warning", `id=${reqRow.id};step=refresh_active_ad;err=${String(e?.message || e).slice(0, 200)}`).catch(() => {});
+  }
+  try { await syncAdDigestChannel(env); }
+  catch (e) {
+    publishWarnings.push("ad_digest_sync_failed");
+    await log(env, "ad_publish_warning", `id=${reqRow.id};step=sync_digest;err=${String(e?.message || e).slice(0, 200)}`).catch(() => {});
+  }
+
+  const userButtons = [];
+  const safePostUrl = safeHttpUrl(postUrl);
+  if (safePostUrl) userButtons.push([{ text: "📢 مشاهدة الإعلان في القناة", url: safePostUrl }]);
+  if (safeAdUrl) userButtons.push([{ text: "🔗 فتح رابط الإعلان", url: safeAdUrl }]);
+
+  let queued = { jobId: null, totalTargets: 0 };
+  try {
+    queued = await enqueueBroadcastJob(env, {
+      kind: "sponsored_ad",
+      adRequestId: reqRow.id,
+      messageHtml: cardText,
+      photoFileId: primaryPhoto,
+      extraPhotos,
+      keyboard: userButtons.length ? { inline_keyboard: userButtons } : null
+    });
+  } catch (e) {
+    publishWarnings.push("broadcast_queue_failed");
+    await log(env, "ad_publish_warning", `id=${reqRow.id};step=queue_broadcast;err=${String(e?.message || e).slice(0, 250)}`).catch(() => {});
+  }
+
+  await log(
+    env,
+    "ad_approve_publish",
+    `id=${reqRow.id};channel=${channelPublished};post=${postUrl || "none"};broadcast_job=${queued.jobId || "none"};targets=${queued.totalTargets};warnings=${publishWarnings.join(",") || "none"};photo=${primaryPhoto ? "yes" : "no"};extra=${extraPhotos.length}`
+  );
+  return {
+    expiresIso,
+    postUrl,
+    jobId: queued.jobId,
+    queuedTargets: queued.totalTargets,
+    channelPublished,
+    channelError,
+    warnings: publishWarnings
+  };
+}
+
+async function checkAndPostRateFluctuations(env, prevRatesMap, newMarketList) {
+  const enabled = (await setting(env, "fluct_alert_enabled", "1")) === "1";
+  if (!enabled) return;
+
+  const minPct = Math.max(0.1, Number(await setting(env, "fluct_min_pct", "1.0")) || 1.0);
+  const cooldownMin = Math.max(5, Number(await setting(env, "fluct_cooldown_min", "30")) || 30);
+
+  const lastPost = String(await setting(env, "last_fluct_post", "") || "").trim();
+  if (lastPost) {
+    const elapsedMin = (Date.now() - Date.parse(lastPost)) / 60000;
+    if (Number.isFinite(elapsedMin) && elapsedMin < cooldownMin) return;
+  }
+
+  const moves = [];
+  for (const cur of newMarketList) {
+    const prev = prevRatesMap.get(cur.code);
+    if (!prev || Number(prev.sell) <= 0) continue;
+    const oldSell = Number(prev.sell);
+    const newSell = Number(cur.sell);
+    const pct = ((newSell - oldSell) / oldSell) * 100;
+    if (Math.abs(pct) >= minPct) {
+      const n = CURRENCIES[cur.code] || [cur.code, cur.code, "💱"];
+      moves.push({
+        code: cur.code,
+        name: n[0],
+        emoji: n[2],
+        oldSell,
+        newSell,
+        buy: cur.buy,
+        pct
+      });
+    }
+  }
+
+  if (!moves.length) return;
+
+  const { ch } = await getChannelTarget(env);
+  if (!ch) return;
+
+  let msg = `⚡ <b>تنبيه تقلب أسعار الصرف في سوريا</b>
+━━━━━━━━━━━━━━━━━━\n`;
+
+  for (const m of moves) {
+    const up = m.pct > 0;
+    const arrow = up ? "📈 ⬆️" : "📉 ⬇️";
+    const sign = up ? "+" : "";
+    msg += `${m.emoji} <b>${esc(m.name)} (${m.code})</b> ${arrow} (<b>${sign}${fmt(m.pct, 2)}%</b>)
+• السابق (مبيع): <code>${fmt(m.oldSell)}</code> ل.س
+• الجديد (مبيع): <b>${fmt(m.newSell)}</b> ل.س | شراء: <b>${fmt(m.buy)}</b> ل.س\n\n`;
+  }
+
+  msg += `━━━━━━━━━━━━━━━━━━
+🕒 التوقيت: ${esc(fmtSyriaTime())}`;
+
+  const bot = await botLink(env);
+  try {
+    await tg(env, "sendMessage", {
+      chat_id: ch,
+      text: safeHtmlSlice(msg, 4050),
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: {
+        inline_keyboard: [[{ text: "🧮 احسب التحويل في البوت", url: bot }]]
+      }
+    });
+    await putSetting(env, "last_fluct_post", now());
+    await log(env, "rate_fluctuation_post", moves.map(x => `${x.code}:${x.pct.toFixed(2)}%`).join(","));
+  } catch (e) {
+    console.error("fluctuation channel post failed:", e.message);
+  }
+}
+
+async function sync(env, force = false) {
+  await expireSponsoredAdIfNeeded(env);
+
+  if (await setting(env, "price_mode", "auto") === "manual" && !force) {
+    await checkAlerts(env);
+    return { ok: true, skipped: true, currencies: 0, gold: 0 };
+  }
+
+  const last = await setting(env, "last_sync");
+  if (!force && last && Date.now() - Date.parse(last) < SYNC_MINUTES * 60000) {
+    await checkAlerts(env);
+    return { ok: true, skipped: true, currencies: 0, gold: 0 };
+  }
+
+  const oldRows = await database(env).prepare("SELECT currency_code, buy, sell FROM exchange_rates").all();
+  const prevMap = new Map();
+  for (const r of oldRows.results || []) {
+    prevMap.set(r.currency_code, { buy: Number(r.buy), sell: Number(r.sell) });
+  }
+
+  const [rates, goldRaw] = await Promise.all([
+    api("/rates/latest?lang=ar"),
+    api("/gold/latest?lang=ar")
+  ]);
+
+  const market = arrAt(rates, ["marketRates", "market_rates", "rates", "currencies"])
+    .map(currencyRecord)
+    .filter(Boolean);
+
+  if (!market.length) throw Error("لم تصل أسعار سوق صالحة");
+
+  const usd = market.find(x => x.code === "USD");
+  if (!usd) throw Error("سعر الدولار غير موجود");
+
+  const central = arrAt(rates, ["cbsRates", "cbs_rates", "centralBankRates", "central_bank_rates"])
+    .map(currencyRecord)
+    .find(x => x?.code === "USD");
+
+  const parsed = parseGold(goldRaw, usd.sell);
+  if (!parsed.rows.length) {
+    throw Error("تعذر التعرف على بيانات الذهب. لم يتم اعتماد التحديث.");
+  }
+
+  const stamp = now();
+  const statements = [];
+
+  for (const x of market) {
+    const n = CURRENCIES[x.code] || [x.code, x.code, "💱"];
+    statements.push(database(env).prepare(`
+      INSERT INTO exchange_rates(
+        currency_code,name_ar,name_en,buy,sell,source,updated_at
+      ) VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(currency_code) DO UPDATE SET
+        name_ar=excluded.name_ar,
+        name_en=excluded.name_en,
+        buy=excluded.buy,
+        sell=excluded.sell,
+        source='API',
+        updated_at=excluded.updated_at
+    `).bind(x.code, n[0], n[1], x.buy, x.sell, "API", stamp));
+  }
+
+  for (const x of parsed.rows) {
+    statements.push(database(env).prepare(`
+      INSERT INTO gold_prices(
+        karat,price_syp,price_usd,change_24h,updated_at
+      ) VALUES(?,?,?,?,?)
+      ON CONFLICT(karat) DO UPDATE SET
+        price_syp=excluded.price_syp,
+        price_usd=excluded.price_usd,
+        change_24h=excluded.change_24h,
+        updated_at=excluded.updated_at
+    `).bind(x.karat, x.syp, x.usd, x.change, stamp));
+  }
+
+  if (parsed.ounce) {
+    statements.push(database(env).prepare(`
+      INSERT INTO gold_ounce(id,price_usd,change_24h,updated_at)
+      VALUES(1,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET
+        price_usd=excluded.price_usd,
+        change_24h=excluded.change_24h,
+        updated_at=excluded.updated_at
+    `).bind(parsed.ounce.usd, parsed.ounce.change, stamp));
+  }
+
+  if (central) {
+    statements.push(database(env).prepare(`
+      INSERT INTO settings(key,value,updated_at)
+      VALUES('central_usd_mid',?,?)
+      ON CONFLICT(key) DO UPDATE SET
+        value=excluded.value,updated_at=excluded.updated_at
+    `).bind(String((central.buy + central.sell) / 2), stamp));
+  }
+
+  statements.push(database(env).prepare(`
+    INSERT INTO settings(key,value,updated_at)
+    VALUES('last_sync',?,?)
+    ON CONFLICT(key) DO UPDATE SET
+      value=excluded.value,updated_at=excluded.updated_at
+  `).bind(stamp, stamp));
+
+  statements.push(database(env).prepare(`
+    INSERT INTO settings(key,value,updated_at)
+    VALUES('last_error','',?)
+    ON CONFLICT(key) DO UPDATE SET
+      value='',updated_at=excluded.updated_at
+  `).bind(stamp));
+
+  await database(env).batch(statements);
+  SETTINGS_CACHE.clear();
+  await log(env, "sync", `currencies=${market.length};gold=${parsed.rows.length}`);
+
+  await checkAndPostRateFluctuations(env, prevMap, market);
+  await checkAlerts(env);
+
+  return {
+    ok: true,
+    currencies: market.length,
+    gold: parsed.rows.length,
+    updated_at: stamp
+  };
+}
+
+async function syncSafe(env, force = false) {
+  try { return await sync(env, force); }
+  catch (e) {
+    console.error("sync failed", e);
+    try { await putSetting(env, "last_error", e.message); } catch {}
+    try { await checkAlerts(env); } catch {}
+    return { ok: false, error: e.message };
+  }
+}
+
+async function getRate(env, code) {
+  return database(env).prepare("SELECT * FROM exchange_rates WHERE currency_code=?").bind(code).first();
+}
+
+async function ratesText(env, lang = "ar", all = false) {
+  const mode = await setting(env, "price_mode", "auto");
+  const last = await setting(env, "last_sync");
+  if (mode === "auto" && (!last || Date.now() - Date.parse(last) >= SYNC_MINUTES * 60000)) {
+    await syncSafe(env, false);
+  }
+
+  const rows = await database(env).prepare("SELECT * FROM exchange_rates ORDER BY currency_code").all();
+  if (!rows.results?.length) {
+    return lang === "en" ? "No saved rates yet." : "لا توجد أسعار محفوظة حالياً.";
+  }
+
+  const list = rows.results;
+  const en = lang === "en";
+  let out = en
+    ? "🇸🇾 <b>Syria Cash | Exchange rates</b>\n━━━━━━━━━━━━━━━━━━\n"
+    : "🇸🇾 <b>Syria Cash | نشرة أسعار الصرف</b>\n━━━━━━━━━━━━━━━━━━\n";
+
+  if (!all) {
+    const usd = list.find(x => x.currency_code === "USD");
+    if (usd) {
+      out += en
+        ? `🇺🇸 <b>US Dollar (USD)</b>\n🟢 Sell: <b>${fmt(usd.sell)}</b> SYP\n🔴 Buy: <b>${fmt(usd.buy)}</b> SYP\n\n`
+        : `🇺🇸 <b>الدولار الأمريكي (USD)</b>\n🟢 مبيع: <b>${fmt(usd.sell)}</b> ل.س\n🔴 شراء: <b>${fmt(usd.buy)}</b> ل.س\n\n`;
+    }
+
+    const central = num(await setting(env, "central_usd_mid"));
+    if (central) {
+      out += en
+        ? `🏛 Central Bank Approx: <b>${fmt(central)}</b> SYP\n\n`
+        : `🏛 السعر الرسمي التقريبي: <b>${fmt(central)}</b> ل.س\n\n`;
+    }
+
+    for (const code of MAIN_CODES.filter(x => x !== "USD")) {
+      const r = list.find(x => x.currency_code === code);
+      if (!r) continue;
+      const n = CURRENCIES[code];
+      out += en
+        ? `${n[2]} <b>${n[1]} (${code})</b>\n🟢 Sell: <b>${fmt(r.sell)}</b> SYP\n🔴 Buy: <b>${fmt(r.buy)}</b> SYP\n\n`
+        : `${n[2]} <b>${n[0]} (${code})</b>\n🟢 مبيع: <b>${fmt(r.sell)}</b> ل.س\n🔴 شراء: <b>${fmt(r.buy)}</b> ل.س\n\n`;
+    }
+
+    out += en
+      ? "💡 More currencies are available under «Bots & Services → More currencies».\n"
+      : "💡 بقية العملات متاحة من زر «البوتات والخدمات ← باقي العملات».\n";
+  } else {
+    for (const r of list) {
+      const n = CURRENCIES[r.currency_code] || [r.name_ar, r.name_en, "💱"];
+      out += en
+        ? `${n[2]} <b>${esc(n[1])} (${r.currency_code})</b>\n🟢 Sell: <b>${fmt(r.sell)}</b> SYP\n🔴 Buy: <b>${fmt(r.buy)}</b> SYP\n\n`
+        : `${n[2]} <b>${esc(n[0])} (${r.currency_code})</b>\n🟢 مبيع: <b>${fmt(r.sell)}</b> ل.س\n🔴 شراء: <b>${fmt(r.buy)}</b> ل.س\n\n`;
+    }
+  }
+
+  const latestRateTs = list.reduce((acc, r) => (r.updated_at && r.updated_at > acc ? r.updated_at : acc), list[0].updated_at);
+  out += `━━━━━━━━━━━━━━━━━━\n🕒 ${en ? "Last update" : "آخر تحديث"}: ${esc(fmtSyriaTime(latestRateTs))}`;
+  out += await bulletinLinks(env);
+  return safeHtmlSlice(out, 4050);
+}
+
+async function goldText(env, lang = "ar") {
+  const mode = await setting(env, "price_mode", "auto");
+  const last = await setting(env, "last_sync");
+  if (mode === "auto" && (!last || Date.now() - Date.parse(last) >= SYNC_MINUTES * 60000)) {
+    await syncSafe(env, false);
+  }
+
+  const rows = await database(env).prepare("SELECT * FROM gold_prices ORDER BY karat DESC").all();
+  const ounce = await database(env).prepare("SELECT * FROM gold_ounce WHERE id=1").first();
+
+  if (!rows.results?.length) {
+    return lang === "en" ? "No gold prices available." : "لا توجد أسعار ذهب محفوظة حالياً.";
+  }
+
+  const en = lang === "en";
+  let out = en
+    ? "🥇 <b>Syria Cash | Gold Prices</b>\n━━━━━━━━━━━━━━━━━━\n"
+    : "🥇 <b>Syria Cash | أسعار الذهب</b>\n━━━━━━━━━━━━━━━━━━\n";
+
+  for (const x of rows.results) {
+    out += en
+      ? `▪️ <b>${x.karat}K Gold</b>\n💵 ${fmt(x.price_usd)} USD\n🇸🇾 <b>${fmt(x.price_syp)} SYP</b>\n${x.change_24h === null ? "" : `📊 Change: ${fmt(x.change_24h)}%\n`}\n`
+      : `▪️ <b>عيار ${x.karat}</b>\n💵 ${fmt(x.price_usd)} USD\n🇸🇾 <b>${fmt(x.price_syp)} ل.س</b>\n${x.change_24h === null ? "" : `📊 التغير: ${fmt(x.change_24h)}%\n`}\n`;
+  }
+
+  if (ounce) {
+    out += `━━━━━━━━━━━━━━━━━━\n⚖️ ${en ? "Gold Ounce" : "أونصة الذهب"}: <b>${fmt(ounce.price_usd)} USD</b>\n`;
+  }
+
+  const latestGoldTs = rows.results.reduce((acc, r) => (r.updated_at && r.updated_at > acc ? r.updated_at : acc), rows.results[0].updated_at);
+  out += `━━━━━━━━━━━━━━━━━━\n🕒 ${en ? "Last update" : "آخر تحديث"}: ${esc(fmtSyriaTime(latestGoldTs))}`;
+  out += await bulletinLinks(env);
+  return safeHtmlSlice(out, 4050);
+}
+
+function alertDirectionKeyboard(code, lang = "ar") {
+  const en = lang === "en";
+  const bar = actionBar(lang, { back: "alert", cancel: true, includeHome: true });
+  return {
+    inline_keyboard: [
+      [
+        { text: en ? "📈 Above price" : "📈 أعلى من السعر", callback_data: `alrd_above_${code}` },
+        { text: en ? "📉 Below price" : "📉 أقل من السعر", callback_data: `alrd_below_${code}` }
+      ],
+      ...bar.inline_keyboard
+    ]
+  };
+}
+
+function alertTargetKeyboard(code, dir, sellPrice, lang = "ar") {
+  const en = lang === "en";
+  const mult = dir === "above" ? 1 : -1;
+  const pcts = [1, 2, 5];
+  const quickRow = [];
+
+  for (const p of pcts) {
+    const val = Number((sellPrice * (1 + (mult * p / 100))).toFixed(2));
+    const sign = dir === "above" ? "+" : "-";
+    quickRow.push({
+      text: `${sign}${p}% (${fmt(val)})`,
+      callback_data: `alrp_${code}_${dir}_${val}`
+    });
+  }
+
+  const rows = [
+    quickRow,
+    [{
+      text: en ? "✍️ Custom target price" : "✍️ إدخال سعر مستهدف مخصص",
+      callback_data: `alrcust_${code}_${dir}`
+    }]
+  ];
+
+  const bar = actionBar(lang, { back: `alrc_${code}`, cancel: true, includeHome: true });
+  rows.push(...bar.inline_keyboard);
+  return { inline_keyboard: rows };
+}
+
+async function createAlertSafe(env, userId, code, targetPrice, direction) {
+  const price = num(targetPrice);
+  if (!price || !CURRENCIES[code] || !["above", "below"].includes(direction)) {
+    return { ok: false, reason: "invalid" };
+  }
+
+  const existing = await database(env).prepare(`
+    SELECT id FROM price_alerts
+    WHERE telegram_id=? AND currency_code=? AND direction=?
+      AND ABS(target_price - ?) < 0.0001 AND active=1
+    LIMIT 1
+  `).bind(String(userId), code, direction, price).first();
+
+  if (existing) {
+    return { ok: false, reason: "duplicate", id: existing.id };
+  }
+
+  const res = await database(env).prepare(`
+    INSERT INTO price_alerts(
+      telegram_id,currency_code,target_price,direction,active
+    ) VALUES(?,?,?,?,1)
+  `).bind(String(userId), code, price, direction).run();
+
+  return { ok: true, id: res.meta?.last_row_id, price };
+}
+
+async function userAlertsView(env, userId, lang = "ar") {
+  const rows = await database(env).prepare(`
+    SELECT * FROM price_alerts
+    WHERE telegram_id=? AND active=1
+    ORDER BY id DESC
+  `).bind(String(userId)).all();
+
+  const list = rows.results || [];
+  const en = lang === "en";
+
+  if (!list.length) {
+    const bar = actionBar(lang, { back: "hub_alerts", cancel: false, includeHome: true });
+    return {
+      text: en ? "🔔 You have no active price alerts." : "🔔 لا توجد لديك تنبيهات أسعار نشطة حالياً.",
+      keyboard: {
+        inline_keyboard: [
+          [{ text: en ? "🎯 Create alert" : "🎯 إنشاء تنبيه", callback_data: "alert" }],
+          ...bar.inline_keyboard
+        ]
+      }
+    };
+  }
+
+  let text = en
+    ? "🔔 <b>Your Active Price Alerts</b>\n━━━━━━━━━━━━━━━━━━\n"
+    : "🔔 <b>تنبيهات الأسعار النشطة الخاصة بك</b>\n━━━━━━━━━━━━━━━━━━\n";
+
+  const kbRows = [];
+  for (const a of list) {
+    const dirLabel = a.direction === "above"
+      ? (en ? "Above or equal" : "أعلى أو يساوي")
+      : (en ? "Below or equal" : "أقل أو يساوي");
+    text += `#${a.id} | <b>${esc(a.currency_code)}</b> | ${dirLabel}: <b>${fmt(a.target_price)}</b> ${en ? "SYP" : "ل.س"}\n`;
+    kbRows.push([{
+      text: en ? `🗑 Delete alert #${a.id} (${a.currency_code})` : `🗑 حذف التنبيه #${a.id} (${a.currency_code})`,
+      callback_data: `del_alert_${a.id}`
+    }]);
+  }
+
+  kbRows.push([{ text: en ? "🎯 New alert" : "🎯 إنشاء تنبيه جديد", callback_data: "alert" }]);
+  const bar = actionBar(lang, { back: "hub_alerts", cancel: false, includeHome: true });
+  kbRows.push(...bar.inline_keyboard);
+
+  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: kbRows } };
+}
+
+async function userAdsView(env, userId, lang = "ar") {
+  await expireSponsoredAdIfNeeded(env);
+
+  const rows = await database(env).prepare(`
+    SELECT * FROM ad_requests
+    WHERE telegram_id=?
+    ORDER BY id DESC LIMIT 15
+  `).bind(String(userId)).all();
+
+  const list = rows.results || [];
+  const en = lang === "en";
+
+  const bar = actionBar(lang, { back: "hub_ads", cancel: false, includeHome: true });
+  const kbRows = [
+    [{ text: en ? "🛒 Order new ad" : "🛒 طلب إعلان ممول جديد", callback_data: "sponsored_ad" }],
+    ...bar.inline_keyboard
+  ];
+
+  if (!list.length) {
+    return {
+      text: en
+        ? "📋 <b>My Ads</b>\n\nYou have not submitted any ad requests yet."
+        : "📋 <b>إعلاناتي</b>\n\nلم تقم بإرسال أي طلبات إعلان ممول بعد.",
+      keyboard: { inline_keyboard: kbRows }
+    };
+  }
+
+  let out = en
+    ? "📋 <b>My Ads</b>\n━━━━━━━━━━━━━━━━━━\n\n"
+    : "📋 <b>إعلاناتي وحالة طلباتها</b>\n━━━━━━━━━━━━━━━━━━\n\n";
+
+  for (const x of list) {
+    let stLabel = en ? "⏳ Pending" : "⏳ قيد المراجعة";
+    if (x.status === "approved") {
+      const isAct = !x.expires_at || Date.parse(x.expires_at) > Date.now();
+      stLabel = isAct ? (en ? "🟢 Active" : "🟢 منشور ونشط") : (en ? "⌛ Expired" : "⌛ منتهي الصلاحية");
+    } else if (x.status === "expired") {
+      stLabel = en ? "⌛ Expired" : "⌛ منتهي الصلاحية";
+    } else if (x.status === "rejected") {
+      stLabel = en ? "❌ Rejected" : "❌ مرفوض";
+    }
+
+    const snippet = String(x.ad_text || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    out += `#${x.id} | <b>${stLabel}</b>\n`;
+    out += `⏱ ${en ? "Plan" : "الباقة"}: <b>${esc(x.duration_label)}</b> — ${en ? "Price" : "السعر"}: <b>${esc(x.price_text)}</b>\n`;
+    out += `📝 ${esc(snippet)}${snippet.length >= 80 ? "..." : ""}\n`;
+    if (x.expires_at) {
+      out += `⏳ ${en ? "Expires" : "الانتهاء"}: ${esc(fmtSyriaTime(x.expires_at))}\n`;
+    }
+    const safePost = safeHttpUrl(x.post_url);
+    if (safePost) {
+      out += `🔗 <a href="${esc(safePost)}">${en ? "View channel post" : "رابط المنشور في القناة"}</a>\n`;
+    }
+    out += "\n";
+  }
+
+  return { text: safeHtmlSlice(out, 3900), keyboard: { inline_keyboard: kbRows } };
+}
+
+async function showHome(env, chat, lang, messageId = null) {
+  await clearState(env, chat);
+  const text = lang === "en"
+    ? "🇸🇾 <b>Welcome to Syria Cash</b>\nExchange rates, gold prices and useful financial tools.\n\nChoose a service:"
+    : "🇸🇾 <b>أهلاً بك في Syria Cash</b>\nمنصتك لمتابعة أسعار العملات والذهب والخدمات المالية في سوريا.\n\nاختر الخدمة التي تريدها:";
+  const kb = await menu(env, lang);
+  if (messageId) return edit(env, chat, messageId, text, kb);
+  return send(env, chat, text, kb);
+}
+
+async function currencyResult(env, chat, id, from, to, amount, lang, messageId = null) {
+  const en = lang === "en";
+  if (from === to) {
+    await clearState(env, id);
+    const kb = actionBar(lang, { back: "calc", retry: "calc", cancel: false, includeHome: true });
+    const msg = en ? "Please choose two different currencies." : "اختر عملتين مختلفتين لإتمام التحويل.";
+    return messageId ? edit(env, chat, messageId, msg, kb) : send(env, chat, msg, kb);
+  }
+
+  let result, detail;
+
+  if (from === "SYP") {
+    const r = await getRate(env, to);
+    if (!r) throw Error(en ? `Rate for ${to} is unavailable` : `سعر ${to} غير متوفر`);
+    result = amount / Number(r.sell);
+    detail = en ? `Sell rate: ${fmt(r.sell)} SYP per 1 ${to}` : `سعر المبيع ${fmt(r.sell)} ل.س لكل 1 ${to}`;
+  } else if (to === "SYP") {
+    const r = await getRate(env, from);
+    if (!r) throw Error(en ? `Rate for ${from} is unavailable` : `سعر ${from} غير متوفر`);
+    result = amount * Number(r.buy);
+    detail = en ? `Buy rate: ${fmt(r.buy)} SYP per 1 ${from}` : `سعر الشراء ${fmt(r.buy)} ل.س لكل 1 ${from}`;
+  } else {
+    const a = await getRate(env, from);
+    const b = await getRate(env, to);
+    if (!a || !b) throw Error(en ? "Could not find rate for one of the currencies" : "تعذر العثور على سعر إحدى العملتين");
+    result = amount * Number(a.buy) / Number(b.sell);
+    detail = en ? "Calculated using Buy and Sell rates" : "تم احتساب التحويل وفق سعري الشراء والمبيع";
+  }
+
+  await clearState(env, id);
+
+  const out = en
+    ? `🧮 <b>Currency Conversion Result</b>
+━━━━━━━━━━━━━━━━━━
+From: <b>${from}</b>
+To: <b>${to}</b>
+Amount: <b>${fmt(amount, 6)} ${from}</b>
+
+💱 <b>Result: ${fmt(result, 6)} ${to}</b>
+
+📌 ${esc(detail)}
+<i>Indicative rate only, excludes fees.</i>`
+    : `🧮 <b>نتيجة تحويل العملات</b>
+━━━━━━━━━━━━━━━━━━
+من: <b>${from}</b>
+إلى: <b>${to}</b>
+المبلغ: <b>${fmt(amount, 6)} ${from}</b>
+
+💱 <b>الناتج: ${fmt(result, 6)} ${to}</b>
+
+📌 ${esc(detail)}
+<i>النتيجة تقديرية ولا تشمل أي عمولات إضافية.</i>`;
+
+  const kb = actionBar(lang, { back: "calc", retry: "calc", cancel: false, includeHome: true });
+  return messageId ? edit(env, chat, messageId, out, kb) : send(env, chat, out, kb);
+}
+
+async function finishGoldCalc(env, chat, id, karat, lang, messageId = null) {
+  const st = await getState(env, id);
+  if (!st || st.state !== "gold_karat") return;
+  const en = lang === "en";
+
+  const row = await database(env).prepare("SELECT price_syp,price_usd FROM gold_prices WHERE karat=?").bind(karat).first();
+
+  if (!row) {
+    const kb = actionBar(lang, { back: "goldcalc", retry: "goldcalc", cancel: false, includeHome: true });
+    const msg = en ? "Price for this karat is unavailable." : "سعر هذا العيار غير متوفر حالياً.";
+    return messageId ? edit(env, chat, messageId, msg, kb) : send(env, chat, msg, kb);
+  }
+
+  const weight = Number(st.data.weight);
+  await clearState(env, id);
+
+  const out = en
+    ? `⚖️ <b>Gold Calculator Result</b>
+━━━━━━━━━━━━━━━━━━
+Weight: <b>${fmt(weight, 3)} g</b>
+Karat: <b>${karat}K</b>
+Gram price: <b>${fmt(row.price_usd)} USD</b>
+
+💵 Value in USD: <b>${fmt(weight * row.price_usd)} USD</b>
+🇸🇾 Value in SYP: <b>${fmt(weight * row.price_syp)} SYP</b>
+
+<i>Excludes craftsmanship fees.</i>`
+    : `⚖️ <b>نتيجة حاسبة الذهب</b>
+━━━━━━━━━━━━━━━━━━
+الوزن: <b>${fmt(weight, 3)} غرام</b>
+العيار: <b>${karat}</b>
+سعر الغرام: <b>${fmt(row.price_usd)} USD</b>
+
+💵 القيمة بالدولار: <b>${fmt(weight * row.price_usd)} USD</b>
+🇸🇾 القيمة بالليرة: <b>${fmt(weight * row.price_syp)} ل.س</b>
+
+<i>لا تشمل النتيجة أجور الصياغة أو المصنعية.</i>`;
+
+  const kb = actionBar(lang, { back: "goldcalc", retry: "goldcalc", cancel: false, includeHome: true });
+  return messageId ? edit(env, chat, messageId, out, kb) : send(env, chat, out, kb);
+}
+
+async function checkAlerts(env) {
+  const alertsRes = await database(env).prepare("SELECT * FROM price_alerts WHERE active=1").all();
+  const list = alertsRes.results || [];
+  if (!list.length) return;
+
+  const ratesRes = await database(env).prepare("SELECT currency_code, sell FROM exchange_rates").all();
+  const rateMap = new Map();
+  for (const r of ratesRes.results || []) {
+    rateMap.set(r.currency_code, Number(r.sell));
+  }
+
+  const uniqueUserIds = [...new Set(list.map(a => String(a.telegram_id)).filter(Boolean))];
+  const userMeta = new Map();
+  for (let i = 0; i < uniqueUserIds.length; i += 50) {
+    const chunk = uniqueUserIds.slice(i, i + 50);
+    const placeholders = chunk.map(() => "?").join(",");
+    const uRes = await database(env).prepare(
+      `SELECT telegram_id, language, is_banned FROM users WHERE telegram_id IN (${placeholders})`
+    ).bind(...chunk).all();
+    for (const u of uRes.results || []) {
+      userMeta.set(String(u.telegram_id), { lang: u.language || "ar", banned: Number(u.is_banned) === 1 });
+    }
+  }
+
+  for (const a of list) {
+    const uInfo = userMeta.get(String(a.telegram_id));
+    if (uInfo?.banned) continue;
+    const en = uInfo?.lang === "en";
+
+    const current = rateMap.get(a.currency_code);
+    if (!Number.isFinite(current) || current <= 0) continue;
+
+    const target = Number(a.target_price);
+    const reached = a.direction === "above" ? current >= target : current <= target;
+    if (!reached) continue;
+
+    const changed = await database(env).prepare(`
+      UPDATE price_alerts
+      SET active=0,triggered_at=?
+      WHERE id=? AND active=1
+    `).bind(now(), a.id).run();
+
+    if (!changed.meta?.changes) continue;
+
+    const msg = en
+      ? `🎯 <b>Price Alert Triggered!</b>\n\nCurrency: <b>${esc(a.currency_code)}</b>\nCurrent Sell Price: <b>${fmt(current)}</b> SYP\nTarget Price: <b>${fmt(target)}</b> SYP\n🕒 Time: ${esc(fmtSyriaTime())}\n\nThis alert has been deactivated automatically.`
+      : `🎯 <b>وصل السعر إلى هدفك!</b>\n\nالعملة: <b>${esc(a.currency_code)}</b>\nالسعر الحالي (مبيع): <b>${fmt(current)}</b> ل.س\nالسعر المستهدف: <b>${fmt(target)}</b> ل.س\n🕒 التوقيت: ${esc(fmtSyriaTime())}\n\nتم إيقاف هذا التنبيه تلقائياً لضمان عدم تكرار الإرسال.`;
+
+    try {
+      await send(env, a.telegram_id, msg, actionBar(en ? "en" : "ar", { back: "home", cancel: false, includeHome: true }));
+    } catch (e) {
+      console.error("alert notification failed", a.id, e);
+      try {
+        await database(env).prepare(`
+          UPDATE price_alerts
+          SET active=1,triggered_at=NULL
+          WHERE id=? AND active=0
+        `).bind(a.id).run();
+      } catch {}
+    }
+  }
+}
+
+async function faqText(env, lang) {
+  const rows = await database(env).prepare("SELECT * FROM faq WHERE active=1 ORDER BY id").all();
+  if (!rows.results?.length) {
+    return lang === "en" ? "No FAQ available." : "لا توجد أسئلة شائعة حالياً.";
+  }
+
+  let out = lang === "en" ? "❓ <b>Frequently Asked Questions</b>\n\n" : "❓ <b>الأسئلة الشائعة</b>\n\n";
+  for (const x of rows.results) {
+    out += `<b>${esc(lang === "en" ? (x.question_en || x.question_ar) : x.question_ar)}</b>\n`;
+    out += `${esc(lang === "en" ? (x.answer_en || x.answer_ar) : x.answer_ar)}\n\n`;
+  }
+  return safeHtmlSlice(out, 4050);
+}
+
+async function contactText(env) {
+  return `📞 <b>التواصل مع الإدارة</b>\n\n${esc(await setting(env, "contact_text", "لم يتم تحديد معلومات التواصل بعد."))}`;
+}
+
+async function sponsoredAdView(env, lang = "ar") {
+  await expireSponsoredAdIfNeeded(env);
+
+  const promoText = String(await setting(env, "ad_promo_text", "") || "").trim();
+  const en = lang === "en";
+
+  const plansRes = await database(env).prepare("SELECT * FROM ad_plans WHERE active=1 ORDER BY duration_hours ASC, id ASC").all();
+  const plans = plansRes.results || [];
+
+  const kbRows = [];
+  if (plans.length) {
+    for (let i = 0; i < plans.length; i += 2) {
+      kbRows.push(plans.slice(i, i + 2).map(p => ({
+        text: `🛒 ${p.label} — ${p.price_text}`,
+        callback_data: `adreq_plan_${p.id}`
+      })));
+    }
+  }
+
+  kbRows.push([{ text: en ? "📋 My ads" : "📋 إعلاناتي", callback_data: "my_ads" }]);
+  const bar = actionBar(lang, { back: "hub_ads", cancel: false, includeHome: true });
+  kbRows.push(...bar.inline_keyboard);
+
+  let body = promoText
+    ? `${esc(promoText)}\n\n`
+    : (en ? "📣 <b>Sponsored Ads</b>\n\n" : "📣 <b>الإعلان الممول</b>\n\n");
+
+  body += plans.length
+    ? (en ? "👇 Choose a duration plan below:" : "👇 اختر مدة وسعر الباقة المناسبة لبدء طلب إعلانك:")
+    : (en ? "⚠️ No ad plans configured yet." : "⚠️ لم يتم إضافة مدد وأسعار للإعلان الممول بعد.");
+
+  return { text: safeHtmlSlice(body, 4050), keyboard: { inline_keyboard: kbRows } };
+}
+
+async function finalizeAdRequest(env, chat, id, data, lang) {
+  const photos = Array.isArray(data.photos) ? data.photos.filter(Boolean).slice(0, 5) : [];
+  const safeUrl = safeHttpUrl(data.ad_url);
+  const priceText = String(data.price_text || "");
+  const fin = parsePriceAmount(priceText);
+
+  const ins = await database(env).prepare(`
+    INSERT INTO ad_requests(
+      telegram_id,plan_id,duration_label,duration_hours,price_text,price_amount,price_currency,ad_text,ad_url,phone,latitude,longitude,photos_json,status
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending_payment')
+  `).bind(
+    String(id),
+    data.plan_id || null,
+    String(data.duration_label || ""),
+    Number(data.duration_hours || 24),
+    priceText,
+    fin.amount,
+    fin.unit,
+    String(data.ad_text || ""),
+    safeUrl,
+    String(data.phone || ""),
+    data.latitude ?? null,
+    data.longitude ?? null,
+    JSON.stringify(photos)
+  ).run();
+
+  const reqId = ins.meta?.last_row_id;
+  await setState(env, id, "ad_payment_tx", { ad_request_id: reqId, price_text: priceText, duration_label: data.duration_label });
+  await activity(env, id, "ad_request_created", `id=${reqId};plan=${data.duration_label};status=pending_payment`);
+  const shamLink = String(await setting(env, "sham_cash_link", "") || "").trim();
+  await send(env, chat,
+    `💳 <b>دفع رسوم الإعلان #${reqId}</b>\n\nالباقة: <b>${esc(data.duration_label)}</b>\nالمبلغ المطلوب: <b>${esc(priceText)}</b>\nطريقة الدفع: <b>شام كاش</b>\n${shamLink ? `حساب شام كاش:\n<code>${esc(shamLink)}</code>\n` : "⚠️ لم تضبط الإدارة حساب شام كاش بعد. تواصل مع الإدارة قبل التحويل.\n"}\nبعد التحويل أرسل <b>رقم العملية</b> هنا. لن يصل إعلانك إلى مراجعة المحتوى قبل تأكيد الدفع من الإدارة.`,
+    actionBar(lang, { back: "hub_ads", cancel: true, includeHome: true })
+  );
+  return;
+
+}
+
+async function myBotsView(env, lang = "ar") {
+  const r = await database(env).prepare("SELECT * FROM my_bots WHERE active=1 ORDER BY id DESC").all();
+  const list = r.results || [];
+  const en = lang === "en";
+
+  if (!list.length) {
+    return {
+      text: en
+        ? "📂 <b>My Bots</b>\n\nNo bots have been added by the administration yet."
+        : "📂 <b>بوتاتي</b>\n\nلم يتم إضافة بوتات خاصة في القائمة بعد.",
+      keyboard: actionBar(lang, { back: "hub_bots", cancel: false, includeHome: true })
+    };
+  }
+
+  let text = en
+    ? "📂 <b>Our Official Bots</b>\n━━━━━━━━━━━━━━━━━━\n\n"
+    : "📂 <b>قائمة بوتاتنا الرسمية</b>\n━━━━━━━━━━━━━━━━━━\n\n";
+
+  const rows = [];
+  for (const b of list) {
+    const raw = String(b.username_or_url || "").trim();
+    const candidate = /^https?:\/\//i.test(raw)
+      ? raw
+      : `https://t.me/${raw.replace(/^@/, "")}`;
+    const url = safeHttpUrl(candidate, CHANNEL_DEFAULT);
+    text += `🤖 <b>${esc(b.name)}</b>\n`;
+    if (b.description) text += `${esc(b.description)}\n`;
+    text += "\n";
+    rows.push([{ text: `🤖 ${b.name}`, url }]);
+  }
+
+  const bar = actionBar(lang, { back: "hub_bots", cancel: false, includeHome: true });
+  rows.push(...bar.inline_keyboard);
+  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
+}
+
+async function adminFeaturesView(env) {
+  const keys = Object.keys(FEATURES);
+  const rows = [];
+  for (let i = 0; i < keys.length; i += 2) {
+    const pair = [];
+    for (const k of keys.slice(i, i + 2)) {
+      const enabled = await isFeatureEnabled(env, k);
+      pair.push({
+        text: `${enabled ? "✅" : "❌"} ${FEATURES[k][0]}`,
+        callback_data: `adm_feat_tog_${k}`
+      });
+    }
+    rows.push(pair);
+  }
+  rows.push([
+    { text: "✅ تفعيل الكل", callback_data: "adm_feat_all_1" },
+    { text: "❌ تعطيل الكل", callback_data: "adm_feat_all_0" }
+  ]);
+  rows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
+
+  return {
+    text: "🎛 <b>التحكم بتفعيل وتعطيل أزرار وميزات البوت</b>\n━━━━━━━━━━━━━━━━━━\nاضغط على أي زر لتبديل حالته فوراً (✅ مفعّل | ❌ معطّل):\n\n<i>عند تعطيل أي زر سيختفي من قوائم المستخدمين، ويمكنك إعادة تفعيله في أي وقت.</i>",
+    keyboard: { inline_keyboard: rows }
+  };
+}
+
+async function adminUsersView(env) {
+  const totalRes = await database(env).prepare("SELECT COUNT(*) n FROM users").first();
+  const bannedRes = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=1").first();
+  const recentRes = await database(env).prepare(
+    "SELECT telegram_id, username, first_name, is_banned, ban_reason, last_seen FROM users ORDER BY last_seen DESC LIMIT 12"
+  ).all();
+  const bannedListRes = await database(env).prepare(
+    "SELECT telegram_id, username, first_name, ban_reason, banned_at FROM users WHERE is_banned=1 ORDER BY banned_at DESC LIMIT 12"
+  ).all();
+
+  const list = recentRes.results || [];
+  const bannedList = bannedListRes.results || [];
+
+  let text = `👤 <b>إدارة المستخدمين (حظر / رفع الحظر / إزالة)</b>
+━━━━━━━━━━━━━━━━━━
+👥 إجمالي المستخدمين: <b>${totalRes?.n || 0}</b> | 🚫 المحظورون: <b>${bannedRes?.n || 0}</b>
+
+📌 <b>للحظر أو الإزالة أو رفع الحظر عبر المعرف:</b>
+• أرسل: <code>ID | السبب</code> (مثال: <code>123456789 | إساءة استخدام</code>)
+• أو استخدم الأزرار السريعة أدناه.\n\n`;
+
+  if (bannedList.length) {
+    text += "🚫 <b>قائمة المحظورين حالياً:</b>\n";
+    for (const u of bannedList) {
+      text += `• <code>${esc(u.telegram_id)}</code> ${u.username ? `(@${esc(u.username)})` : ""} ${u.ban_reason ? `— ${esc(u.ban_reason)}` : ""}\n`;
+    }
+    text += "\n";
+  }
+
+  const rows = [];
+  for (const u of bannedList.slice(0, 6)) {
+    rows.push([
+      { text: `♻️ رفع الحظر ${u.telegram_id}`, callback_data: `adm_unban_${u.telegram_id}` },
+      { text: `🗑 إزالة ${u.telegram_id}`, callback_data: `adm_rm_user_${u.telegram_id}` }
+    ]);
+  }
+  for (const u of list.filter(x => Number(x.is_banned) !== 1).slice(0, 6)) {
+    rows.push([
+      { text: `🚫 تأكيد حظر ${u.telegram_id}`, callback_data: `adm_ban_confirm_${u.telegram_id}` },
+      { text: `🗑 إزالة ${u.telegram_id}`, callback_data: `adm_rm_user_${u.telegram_id}` }
+    ]);
+  }
+
+  rows.push([
+    { text: "🚫 حظر مستخدم (إدخال ID)", callback_data: "adm_ban_prompt" },
+    { text: "♻️ رفع حظر (إدخال ID)", callback_data: "adm_unban_prompt" }
+  ]);
+  rows.push([
+    { text: "🗑 إزالة مستخدم (إدخال ID)", callback_data: "adm_rm_user_prompt" },
+    { text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }
+  ]);
+
+  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
+}
+
+async function adminStats(env, advanceJobs = false) {
+  await expireSponsoredAdIfNeeded(env);
+  if (advanceJobs) {
+    await processBroadcastJobs(env, 4000);
+  }
+
+  const total = await database(env).prepare("SELECT COUNT(*) n FROM users").first();
+  const banned = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=1").first();
+  const since1d = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const since7d = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  const day = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=0 AND last_seen>=?").bind(since1d).first();
+  const week = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=0 AND last_seen>=?").bind(since7d).first();
+  const alerts = await database(env).prepare("SELECT COUNT(*) n FROM price_alerts WHERE active=1").first();
+  const support = await database(env).prepare("SELECT COUNT(*) n FROM support_messages WHERE status='new'").first();
+  const pendingAds = await database(env).prepare("SELECT COUNT(*) n FROM ad_requests WHERE status='pending'").first();
+  const pendingSham = await database(env).prepare("SELECT COUNT(*) n FROM sham_exchanges WHERE status='pending'").first();
+  const activeJobs = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_jobs WHERE status IN ('queued','running')").first();
+  const uncertainDeliveries = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_deliveries WHERE status='uncertain'").first();
+  const adMeta = await getAdRevenueAndStats(env);
+
+  const maint = await setting(env, "maintenance_mode", "0") === "1" ? "مفعل" : "معطل";
+  const menuState = await setting(env, "show_menu", "1") === "1" ? "ظاهرة" : "مخفية";
+  const adState = await setting(env, "ad_enabled", "0") === "1" ? "مفعل" : "معطل";
+  const fSub = await setting(env, "force_sub_enabled", "0") === "1" ? "مفعل" : "معطل";
+  const fluctOn = await setting(env, "fluct_alert_enabled", "1") === "1" ? "مفعل" : "معطل";
+
+  let revLine = "لا توجد إيرادات مسجلة بعد";
+  if (adMeta.revenueByUnit.size) {
+    revLine = [...adMeta.revenueByUnit.entries()].map(([u, v]) => `${fmt(v)} ${esc(u)}`).join(" | ");
+  }
+
+  return safeHtmlSlice(`📊 <b>إحصائيات Syria Cash الشاملة</b>
+━━━━━━━━━━━━━━━━━━
+👥 إجمالي المستخدمين: <b>${total?.n || 0}</b> | 🚫 المحظورون: <b>${banned?.n || 0}</b>
+🟢 نشطون خلال 24 ساعة: <b>${day?.n || 0}</b>
+📅 نشطون خلال 7 أيام: <b>${week?.n || 0}</b>
+🎯 التنبيهات النشطة: <b>${alerts?.n || 0}</b>
+📨 رسائل الدعم الجديدة: <b>${support?.n || 0}</b>
+💸 طلبات شام كاش المعلقة: <b>${pendingSham?.n || 0}</b>
+📣 مهام الإذاعة قيد التنفيذ: <b>${activeJobs?.n || 0}</b>⚠️ إرسالات تحتاج مراجعة: <b>${uncertainDeliveries?.n || 0}</b>
+━━━━━━━━━━━━━━━━━━
+📣 <b>إحصائيات الإعلانات:</b>
+• إجمالي الإعلانات: <b>${adMeta.totalCount}</b> | نشط: <b>${adMeta.activeCount}</b> | معلق: <b>${pendingAds?.n || 0}</b> | منتهي: <b>${adMeta.expiredCount}</b> | مرفوض: <b>${adMeta.rejectedCount}</b>
+• المال المكتسب من الإعلانات: <b>${revLine}</b>
+━━━━━━━━━━━━━━━━━━
+📈 نشر تقلب الأسعار: <b>${fluctOn}</b> (${esc(await setting(env, "fluct_min_pct", "1.0"))}%)
+🔒 الاشتراك الإجباري: <b>${fSub}</b>
+⚙️ وضع الأسعار: <b>${esc(await setting(env, "price_mode", "auto"))}</b>
+🛠 وضع الصيانة: <b>${maint}</b>
+📋 قائمة المستخدم: <b>${menuState}</b>
+📣 الإعلان الممول: <b>${adState}</b>
+🕒 ${esc(fmtSyriaTime())}`, 4050);
+}
+
+async function adminAdStatsView(env) {
+  const st = await getAdRevenueAndStats(env);
+
+  let revText = "لا توجد أرباح/إيرادات إعلانات مقبولة بعد.\n";
+  if (st.revenueByUnit.size) {
+    revText = "";
+    for (const [unit, val] of st.revenueByUnit.entries()) {
+      revText += `• <b>${fmt(val)} ${esc(unit)}</b>\n`;
+    }
+  }
+
+  let plansBreakdown = "";
+  if (st.countByPlan.size) {
+    for (const [pName, cnt] of st.countByPlan.entries()) {
+      plansBreakdown += `• ${esc(pName)}: <b>${cnt}</b> طلب/إعلان\n`;
+    }
+  }
+
+  let recentText = "";
+  for (const x of st.recentAds) {
+    const snippet = String(x.ad_text || "").replace(/\s+/g, " ").trim().slice(0, 55);
+    recentText += `#${x.id} [${esc(x.status)}] | ${esc(x.duration_label)} (${esc(x.price_text)}) | ${esc(snippet)}\n`;
+  }
+
+  const text = `📈 <b>سجلات وإحصائيات الإعلانات الشاملة</b>
+━━━━━━━━━━━━━━━━━━
+📌 <b>الأعداد:</b>
+• إجمالي الطلبات/الإعلانات: <b>${st.totalCount}</b>
+• المقبولة إجمالاً: <b>${st.approvedCount + st.expiredCount}</b> (نشط الآن: <b>${st.activeCount}</b> | منتهي: <b>${st.expiredCount}</b>)
+• قيد الانتظار: <b>${st.pendingCount}</b>
+• المرفوضة: <b>${st.rejectedCount}</b>
+
+💰 <b>إجمالي المال المكتسب من الإعلانات المقبولة:</b>
+${revText}
+📦 <b>توزيع الطلبات حسب الباقة:</b>
+${plansBreakdown || "—\n"}
+📜 <b>آخر السجلات:</b>
+${recentText || "لا توجد سجلات"}
+🕒 ${esc(fmtSyriaTime())}`;
+
+  return {
+    text: safeHtmlSlice(text, 3900),
+    keyboard: {
+      inline_keyboard: [
+        [
+          { text: "🗑 حذف الإعلانات", callback_data: "adm_ad_delete_menu" },
+          { text: "📥 الطلبات المعلقة", callback_data: "adm_ad_reqs" }
+        ],
+        [{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]
+      ]
+    }
+  };
+}
+
+async function adminAdDeleteMenuView(env) {
+  await expireSponsoredAdIfNeeded(env);
+
+  const rows = await database(env).prepare("SELECT * FROM ad_requests ORDER BY id DESC LIMIT 20").all();
+  const list = rows.results || [];
+
+  if (!list.length) {
+    return {
+      text: "🗑 لا توجد إعلانات أو طلبات إعلانات لحذفها حالياً.",
+      keyboard: { inline_keyboard: [[{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]] }
+    };
+  }
+
+  let text = "🗑 <b>حذف الإعلانات وطلبات الإعلان</b>\n━━━━━━━━━━━━━━━━━━\nاختر الإعلان أو الطلب الذي تريد حذفه نهائياً:\n\n";
+  const kbRows = [];
+
+  for (const x of list) {
+    const snippet = String(x.ad_text || "").replace(/\s+/g, " ").trim().slice(0, 45);
+    text += `#${x.id} | [${esc(x.status)}] | ${esc(x.duration_label)} (${esc(x.price_text)}) | ${esc(snippet)}\n`;
+    kbRows.push([{
+      text: `🗑 حذف #${x.id} (${x.status})`,
+      callback_data: `adm_del_ad_${x.id}`
+    }]);
+  }
+
+  kbRows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
+  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
+}
+
+async function resetOperationalDatabase(env) {
+  const tablesToClear = [
+    "users",
+    "exchange_rates",
+    "gold_prices",
+    "gold_ounce",
+    "admin_logs",
+    "user_states",
+    "user_activity",
+    "price_alerts",
+    "support_messages",
+    "ad_requests",
+    "broadcast_jobs",
+    "sham_exchanges"
+  ];
+
+  const { ch } = await getChannelTarget(env);
+  const digestMsgId = String(await setting(env, "ad_digest_msg_id", "") || "").trim();
+  if (ch && digestMsgId) {
+    await tg(env, "deleteMessage", { chat_id: ch, message_id: Number(digestMsgId) }).catch(() => {});
+  }
+
+  await database(env).batch(
+    tablesToClear.map(t => database(env).prepare(`DELETE FROM ${t}`))
+  );
+
+  await putSetting(env, "ad_enabled", "0");
+  await putSetting(env, "ad_text", "");
+  await putSetting(env, "ad_url", "");
+  await putSetting(env, "ad_expires_at", "");
+  await putSetting(env, "ad_digest_msg_id", "");
+  await putSetting(env, "last_sync", "");
+  await putSetting(env, "last_fluct_post", "");
+  await putSetting(env, "last_error", "");
+
+  const adminIds = getAdminIds(env);
+  if (adminIds.length) {
+    await database(env).batch(
+      adminIds.map(aid =>
+        database(env).prepare(`
+          INSERT OR REPLACE INTO users(telegram_id,username,first_name,language,is_banned)
+          VALUES(?,'admin','Admin','ar',0)
+        `).bind(aid)
+      )
+    );
+  }
+  await log(env, "database_reset", "Cleared operational tables while keeping settings, plans, my_bots, and faq");
+}
+
+async function adminLogs(env) {
+  const a = await database(env).prepare("SELECT * FROM admin_logs ORDER BY id DESC LIMIT 15").all();
+  const u = await database(env).prepare("SELECT * FROM user_activity ORDER BY id DESC LIMIT 10").all();
+  const bj = await database(env).prepare("SELECT * FROM broadcast_jobs ORDER BY id DESC LIMIT 8").all();
+
+  let out = "🧾 <b>سجلات الإدارة (بتوقيت دمشق)</b>\n━━━━━━━━━━━━━━━━━━\n";
+  out += (a.results || []).map(x =>
+    `🛠 ${esc(x.action)} — ${esc(x.details || "")}\n🕒 ${esc(fmtSyriaTime(x.created_at))}`
+  ).join("\n\n");
+
+  if (bj.results?.length) {
+    out += "\n\n📣 <b>حالة مهام الإذاعة</b>\n━━━━━━━━━━━━━━━━━━\n";
+    out += bj.results.map(x =>
+      `#${x.id} [${esc(x.status)}] (${esc(x.kind)}) | تم: <b>${x.sent_count}</b> / ${x.total_targets} | محظور: ${x.blocked_count} | فشل: ${x.failed_count}${x.last_error ? `\n⚠️ خطأ: <code>${esc(x.last_error)}</code>` : ""}\n🕒 ${esc(fmtSyriaTime(x.updated_at))}`
+    ).join("\n\n");
+  }
+
+  out += "\n\n👥 <b>آخر نشاط المستخدمين</b>\n━━━━━━━━━━━━━━━━━━\n";
+  out += (u.results || []).map(x =>
+    `👤 <code>${esc(x.telegram_id)}</code> — ${esc(x.action)}\n🕒 ${esc(fmtSyriaTime(x.created_at))}`
+  ).join("\n\n");
+
+  return safeHtmlSlice(out, 3900);
+}
+
+async function doBroadcast(env, text) {
+  const { ch: channelId } = await getChannelTarget(env);
+  const queued = await enqueueBroadcastJob(env, {
+    kind: "admin_broadcast",
+    messageHtml: `📢 <b>رسالة من إدارة Syria Cash</b>\n\n${esc(text)}`,
+    channelMessageHtml: channelId ? `📢 <b>إعلان Syria Cash</b>\n\n${esc(text)}` : ""
+  });
+  await processBroadcastJobs(env, 4500);
+  const job = await database(env).prepare("SELECT * FROM broadcast_jobs WHERE id=?").bind(queued.jobId).first();
+  return {
+    jobId: queued.jobId,
+    totalTargets: queued.totalTargets,
+    status: job?.status || "queued",
+    sent: Number(job?.sent_count || 0),
+    blocked: Number(job?.blocked_count || 0),
+    failed: Number(job?.failed_count || 0),
+    channelSent: Boolean(queued.channelSent)
+  };
+}
+
+async function adminSupport(env) {
+  const r = await database(env).prepare(`
+    SELECT * FROM support_messages
+    WHERE status='new'
+    ORDER BY id DESC LIMIT 10
+  `).all();
+
+  if (!r.results?.length) {
+    return "📨 <b>لا توجد رسائل دعم جديدة حالياً.</b>";
+  }
+
+  let out = "📨 <b>رسائل الدعم الجديدة</b>\n\n";
+  for (const x of r.results || []) {
+    out += `#${x.id} | <code>${esc(x.telegram_id)}</code>\n${esc(x.message)}\n🕒 ${esc(fmtSyriaTime(x.created_at))}\n\n`;
+  }
+  return safeHtmlSlice(out, 3900);
+}
+
+async function adminAlertsView(env, manage = false) {
+  const r = await database(env).prepare("SELECT * FROM price_alerts WHERE active=1 ORDER BY id DESC LIMIT 20").all();
+  const list = r.results || [];
+  if (!list.length) {
+    return {
+      text: "🎯 لا توجد تنبيهات نشطة حالياً.",
+      keyboard: { inline_keyboard: [[{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]] }
+    };
+  }
+
+  let out = manage ? "🗑 <b>إدارة التنبيهات النشطة (حذف)</b>\n\n" : "🎯 <b>التنبيهات النشطة</b>\n\n";
+  const rows = [];
+
+  for (const x of list) {
+    out += `#${x.id} | <b>${esc(x.currency_code)}</b> | ${fmt(x.target_price)} | ${esc(x.direction)} | <code>${esc(x.telegram_id)}</code>\n`;
+    if (manage) {
+      rows.push([{
+        text: `❌ حذف #${x.id} (${x.currency_code} - ${fmt(x.target_price)})`,
+        callback_data: `adm_del_alert_${x.id}`
+      }]);
+    }
+  }
+
+  rows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
+  return { text: safeHtmlSlice(out, 3900), keyboard: { inline_keyboard: rows } };
+}
+
+async function adminAdPlansView(env) {
+  const r = await database(env).prepare("SELECT * FROM ad_plans WHERE active=1 ORDER BY duration_hours ASC, id ASC").all();
+  const plans = r.results || [];
+
+  let text = "⏱ <b>إدارة مدد وأسعار الإعلان الممول</b>\n━━━━━━━━━━━━━━━━━━\n";
+  if (!plans.length) {
+    text += "لا توجد مدد مضافة حالياً.\n";
+  } else {
+    for (const p of plans) {
+      text += `#${p.id} | <b>${esc(p.label)}</b> | ${p.duration_hours} ساعة | السعر: <b>${esc(p.price_text)}</b>\n`;
+    }
+  }
+  text += "\n➕ <b>لإضافة باقة جديدة</b>، أرسل:\n<code>التسمية | عدد_الساعات | السعر</code>\nمثال: <code>48 ساعة | 48 | 18$</code>\n\n✏️ <b>لتعديل باقة موجودة</b>، اضغط على زر التعديل بجانبها.";
+
+  const rows = [];
+  for (const p of plans) {
+    rows.push([
+      { text: `✏️ تعديل #${p.id} (${p.label})`, callback_data: `adm_edit_plan_${p.id}` },
+      { text: `🗑 حذف #${p.id}`, callback_data: `adm_del_plan_${p.id}` }
+    ]);
+  }
+  rows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
+
+  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
+}
+
+async function adminAdRequestsView(env) {
+  const r = await database(env).prepare("SELECT * FROM ad_requests WHERE status='pending' ORDER BY id DESC LIMIT 15").all();
+  const list = r.results || [];
+
+  if (!list.length) {
+    return {
+      text: "📥 لا توجد طلبات إعلان ممول قيد الانتظار حالياً.",
+      keyboard: { inline_keyboard: [[{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]] }
+    };
+  }
+
+  let text = "📥 <b>طلبات الإعلان الممول المعلقة</b>\n━━━━━━━━━━━━━━━━━━\n\n";
+  const rows = [];
+
+  for (const x of list) {
+    let photos = [];
+    try { photos = JSON.parse(x.photos_json || "[]"); } catch {}
+    text += `#${x.id} | مستخدم: <code>${esc(x.telegram_id)}</code>\nالمدة: <b>${esc(x.duration_label)}</b> (${x.duration_hours}س) | السعر: <b>${esc(x.price_text)}</b>\nالنص: ${esc(x.ad_text)}\n${x.ad_url ? `الرابط: ${esc(x.ad_url)}\n` : ""}${x.phone ? `الهاتف: ${esc(x.phone)}\n` : ""}${photos.length ? `الصور: ${photos.length}\n` : ""}\n`;
+    rows.push([
+      { text: `✅ موافقة ونشر #${x.id}`, callback_data: `adm_ad_approve_${x.id}` },
+      { text: `❌ رفض #${x.id}`, callback_data: `adm_ad_reject_${x.id}` }
+    ]);
+  }
+
+  rows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
+  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
+}
+
+async function adminMyBotsView(env) {
+  const r = await database(env).prepare("SELECT * FROM my_bots WHERE active=1 ORDER BY id DESC").all();
+  const list = r.results || [];
+
+  let text = "📂 <b>إدارة قائمة بوتاتي</b>\n━━━━━━━━━━━━━━━━━━\n";
+  if (!list.length) {
+    text += "لا توجد بوتات مضافة حالياً.\n";
+  } else {
+    for (const b of list) {
+      text += `#${b.id} | <b>${esc(b.name)}</b> — <code>${esc(b.username_or_url)}</code>\n${b.description ? `${esc(b.description)}\n` : ""}\n`;
+    }
+  }
+  text += "\nلإضافة بوت جديد أرسل:\n<code>اسم البوت | المعرف أو الرابط | الوصف</code>\nمثال: <code>بوت خدماتي | @MyBot | بوت خدمات متكامل</code>";
+
+  const rows = [];
+  for (const b of list) {
+    rows.push([{ text: `🗑 حذف #${b.id} (${b.name})`, callback_data: `adm_del_bot_${b.id}` }]);
+  }
+  rows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
+  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
+}
+
+async function adminShamRequestsView(env) {
+  const pending = await database(env).prepare("SELECT * FROM sham_exchanges WHERE status='pending' ORDER BY id DESC LIMIT 15").all();
+  const recent = await database(env).prepare("SELECT * FROM sham_exchanges WHERE status!='pending' ORDER BY id DESC LIMIT 10").all();
+
+  const pList = pending.results || [];
+  const rList = recent.results || [];
+
+  let text = "💸 <b>تصريف العملات عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\n";
+  if (!pList.length) {
+    text += "✅ لا توجد طلبات تصريف معلقة حالياً.\n";
+  } else {
+    text += "⏳ <b>الطلبات المعلقة:</b>\n\n";
+    for (const x of pList) {
+      text += `#${x.id} | العميل: <code>${esc(x.telegram_id)}</code>\nالعملة: <b>${esc(x.currency_code)}</b> | المرسل: <b>${esc(x.sent_amount)}</b>\nرقم العملية: <code>${esc(x.tx_id)}</code>\nبيانات الاستلام: ${esc(x.recipient_info)}\n🕒 ${esc(fmtSyriaTime(x.created_at))}\n\n`;
+    }
+  }
+
+  if (rList.length) {
+    text += "━━━━━━━━━━━━━━━━━━\n📜 <b>آخر السجلات المكتملة/المرفوضة:</b>\n";
+    for (const x of rList) {
+      const stIcon = x.status === "completed" ? "✅" : "❌";
+      text += `${stIcon} #${x.id} | <code>${esc(x.telegram_id)}</code> | أرسل: ${esc(x.sent_amount)} (${esc(x.currency_code)}) | استلم: ${esc(x.delivered_amount || "—")} | عملية: <code>${esc(x.tx_id)}</code>\n`;
+    }
+  }
+
+  const rows = [];
+  for (const x of pList) {
+    rows.push([
+      { text: `✅ اعتماد وإرسال #${x.id}`, callback_data: `adm_sham_ok_${x.id}` },
+      { text: `❌ رفض #${x.id}`, callback_data: `adm_sham_no_${x.id}` }
+    ]);
+  }
+  rows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
+  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
+}
+
+async function processShamDecision(env, exId, action, deliveredAmount = "", note = "") {
+  const exRow = await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='pending'").bind(exId).first();
+  if (!exRow) return { ok: false, error: "الطلب غير موجود أو تم التعامل معه مسبقاً" };
+
+  if (action === "complete") {
+    const delivered = String(deliveredAmount || "").trim();
+    const cleanNote = String(note || "").trim();
+    if (!delivered) return { ok: false, error: "أدخل المبلغ المرسل" };
+    const doneAt = now();
+    const updated = await database(env).prepare(`
+      UPDATE sham_exchanges SET status='completed', delivered_amount=?, admin_note=?, completed_at=?
+      WHERE id=? AND status='pending'
+    `).bind(delivered, cleanNote, doneAt, exId).run();
+    if (!updated.meta?.changes) return { ok: false, error: "تم التعامل مع الطلب مسبقاً" };
+    await log(env, "sham_exchange_complete", `id=${exId};delivered=${delivered}`);
+    try {
+      await send(env, exRow.telegram_id, `✅ <b>تم إتمام عملية التصريف بنجاح!</b>
+━━━━━━━━━━━━━━━━━━
+🧾 رقم الطلب: <b>#${exId}</b>
+💱 العملة: <b>${esc(exRow.currency_code)}</b>
+📤 المبلغ المستلم منك: <b>${esc(exRow.sent_amount)}</b>
+🔢 رقم عمليتك: <code>${esc(exRow.tx_id)}</code>
+📥 <b>المبلغ المرسل إليك: ${esc(delivered)}</b>
+${cleanNote ? `📝 ملاحظة الإدارة: ${esc(cleanNote)}\n` : ""}🕒 وقت الإتمام: ${esc(fmtSyriaTime(doneAt))}
+━━━━━━━━━━━━━━━━━━
+🙏 <b>شكراً لاستخدامك بوت Syria Cash، يسعدنا خدمتك دائماً!</b>`);
+    } catch {}
+    return { ok: true, status: "completed" };
+  }
+
+  const rejected = await database(env).prepare(
+    "UPDATE sham_exchanges SET status='rejected', completed_at=? WHERE id=? AND status='pending'"
+  ).bind(now(), exId).run();
+  if (!rejected.meta?.changes) return { ok: false, error: "تم التعامل مع الطلب مسبقاً" };
+  await log(env, "sham_exchange_reject", `id=${exId}`);
+  try {
+    await send(env, exRow.telegram_id, `❌ نعتذر، تم رفض طلب تصريف شام كاش رقم <b>#${exId}</b> لعدم تطابق بيانات العملية. يرجى التواصل مع الإدارة للمراجعة.`);
+  } catch {}
+  return { ok: true, status: "rejected" };
+}
+
+async function recoverStaleAdApprovals(env) {
+  const result = await database(env).prepare(`
+    UPDATE ad_requests
+    SET status='needs_review'
+    WHERE status='processing'
+      AND starts_at IS NOT NULL
+      AND julianday(starts_at) <= julianday('now', '-15 minutes')
+  `).run();
+  if (result.meta?.changes) {
+    await log(env, "ad_approval_needs_review", `count=${result.meta.changes};reason=stale_external_publish_uncertain`);
+  }
+}
+
+async function processAdDecision(env, reqId, action) {
+  const reqRow = await database(env).prepare("SELECT * FROM ad_requests WHERE id=? AND status='pending'").bind(reqId).first();
+  if (!reqRow) return { ok: false, error: "الطلب غير موجود أو تمت معالجته" };
+
+  if (action === "approve") {
+    const claimed = await database(env).prepare(
+      "UPDATE ad_requests SET status='processing', starts_at=? WHERE id=? AND status='pending'"
+    ).bind(now(), reqId).run();
+    if (!claimed.meta?.changes) return { ok: false, error: "تم التعامل مع الطلب مسبقاً" };
+    let pub;
+    try {
+      pub = await publishApprovedAdEverywhere(env, reqRow);
+    } catch (e) {
+      await database(env).prepare(
+        "UPDATE ad_requests SET status='needs_review' WHERE id=? AND status='processing'"
+      ).bind(reqId).run().catch(() => {});
+      await log(env, "ad_approval_needs_review", `id=${reqId};reason=publish_step_failed;err=${String(e?.message || e).slice(0, 300)}`).catch(() => {});
+      throw e;
+    }
+    if (pub.needsReview) {
+      try { await send(env, reqRow.telegram_id, `⚠️ استلمت الإدارة طلب إعلانك #${reqId}، لكن تعذّر تأكيد نشره في القناة. تم تحويله للمراجعة اليدوية ولن يتم احتساب النشر الآن.`); } catch {}
+      return { ok: true, status: "needs_review", ...pub };
+    }
+    try {
+      await send(env, reqRow.telegram_id, `✅ <b>تمت الموافقة ونشر إعلانك الممول #${reqId}!</b>\nالمدة: <b>${esc(reqRow.duration_label)}</b>\nينتهي ويُحذف تلقائياً في: <code>${esc(fmtSyriaTime(pub.expiresIso))}</code>${pub.jobId ? `\n📣 تمت جدولة الإذاعة للمشتركين (رقم المهمة #${pub.jobId} - إجمالي المستهدفين: ${pub.queuedTargets})` : "\n⚠️ تم النشر في القناة، لكن تعذرت جدولة الإذاعة للمستخدمين؛ تتابع الإدارة الأمر."}${pub.postUrl ? `\n🔗 رابط المنشور: ${esc(pub.postUrl)}` : ""}`);
+    } catch {}
+    return { ok: true, status: "approved", ...pub };
+  }
+
+  if (action !== "reject") return { ok: false, error: "قرار غير صالح" };
+  const rejected = await database(env).prepare(
+    "UPDATE ad_requests SET status='rejected' WHERE id=? AND status='pending'"
+  ).bind(reqId).run();
+  if (!rejected.meta?.changes) return { ok: false, error: "تم التعامل مع الطلب مسبقاً" };
+  await log(env, "ad_reject", `id=${reqId}`);
+  try {
+    await send(env, reqRow.telegram_id, `❌ نعتذر، تم رفض طلب الإعلان الممول رقم <b>#${reqId}</b>.`);
+  } catch {}
+  return { ok: true, status: "rejected" };
+}
+
+async function handleMessageState(env, chat, id, m, text, lang, admin) {
+  const st = await getState(env, id);
+  if (!st) return false;
+
+  if (st.state === "admin_ban_user" && admin && text) {
+    const parts = text.split("|").map(s => s.trim());
+    const targetId = parts[0] || "";
+    const reason = parts.slice(1).join("|").trim();
+    const res = await banUser(env, targetId, reason);
+    await clearState(env, id);
+    if (!res.ok) {
+      await send(env, chat, `⚠️ ${esc(res.error)}`, await adminKeyboard(env));
+      return true;
+    }
+    const view = await adminUsersView(env);
+    await send(env, chat, `🚫 تم حظر المستخدم <code>${esc(targetId)}</code> بنجاح.\n\n` + view.text, view.keyboard);
+    return true;
+  }
+
+  if (st.state === "admin_unban_user" && admin && text) {
+    const targetId = text.trim();
+    const res = await unbanUser(env, targetId);
+    await clearState(env, id);
+    if (!res.ok) {
+      await send(env, chat, `⚠️ ${esc(res.error)}`, await adminKeyboard(env));
+      return true;
+    }
+    const view = await adminUsersView(env);
+    await send(env, chat, `♻️ تم رفع الحظر عن المستخدم <code>${esc(targetId)}</code> بنجاح.\n\n` + view.text, view.keyboard);
+    return true;
+  }
+
+  if (st.state === "admin_remove_user" && admin && text) {
+    const targetId = text.trim();
+    const res = await removeUser(env, targetId);
+    await clearState(env, id);
+    if (!res.ok) {
+      await send(env, chat, `⚠️ ${esc(res.error)}`, await adminKeyboard(env));
+      return true;
+    }
+    const view = await adminUsersView(env);
+    await send(env, chat, `🗑 تمت إزالة المستخدم <code>${esc(targetId)}</code> وبياناته المرتبطة.\n\n` + view.text, view.keyboard);
+    return true;
+  }
+
+  if (st.state === "currency_amount") {
+    if (!text) return false;
+    const amount = Number(normalizeDigits(text));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1e15) {
+      await send(env, chat, lang === "en" ? "Please enter a valid amount, e.g., 100 or 250000." : "أدخل مبلغاً صحيحاً، مثال: 100 أو 250000.", actionBar(lang, { back: "home", retry: "calc", cancel: true, includeHome: true }));
+      return true;
+    }
+
+    await setState(env, id, "currency_source", { amount });
+    await send(env, chat, lang === "en" ? "Step 2: Choose source currency:" : "الخطوة 2: اختر عملة المصدر:", currencyPicker("src", lang, true, "calc", null, true));
+    return true;
+  }
+
+  if (st.state === "currency_source" || st.state === "currency_target") {
+    await send(env, chat, lang === "en" ? "Please choose a currency from the buttons:" : "يرجى اختيار العملة من الأزرار المعروضة:", currencyPicker(st.state === "currency_source" ? "src" : "dst", lang, true, "calc", null, true));
+    return true;
+  }
+
+  if (st.state === "gold_weight") {
+    if (!text) return false;
+    const w = Number(normalizeDigits(text));
+    if (!Number.isFinite(w) || w <= 0 || w > 100000) {
+      await send(env, chat, lang === "en" ? "Please enter a valid weight in grams, e.g., 5 or 2.5." : "أدخل وزناً صحيحاً بالغرام، مثال: 5 أو 2.5.", actionBar(lang, { back: "home", retry: "goldcalc", cancel: true, includeHome: true }));
+      return true;
+    }
+
+    await setState(env, id, "gold_karat", { weight: w });
+    const bar = actionBar(lang, { back: "goldcalc", cancel: true, includeHome: true });
+    await send(env, chat, lang === "en" ? "Choose gold karat:" : "اختر عيار الذهب:", {
+      inline_keyboard: [
+        [
+          { text: "24", callback_data: "goldk_24" },
+          { text: "22", callback_data: "goldk_22" },
+          { text: "21", callback_data: "goldk_21" },
+          { text: "18", callback_data: "goldk_18" },
+          { text: "14", callback_data: "goldk_14" }
+        ],
+        ...bar.inline_keyboard
+      ]
+    });
+    return true;
+  }
+
+  if (st.state === "alert_custom_price") {
+    if (!text) return false;
+    const price = num(text);
+    if (!price) {
+      await send(env, chat, "أرسل سعراً رقمياً صحيحاً أكبر من الصفر.", actionBar(lang, { back: `alrd_${st.data.direction}_${st.data.code}`, cancel: true, includeHome: true }));
+      return true;
+    }
+
+    const code = st.data.code;
+    const direction = st.data.direction;
+    const created = await createAlertSafe(env, id, code, price, direction);
+    await clearState(env, id);
+
+    const kb = actionBar(lang, { back: "hub_alerts", cancel: false, includeHome: true });
+    if (!created.ok && created.reason === "duplicate") {
+      await send(env, chat, "⚠️ يوجد لديك بالفعل تنبيه نشط مطابق لهذا الهدف والاتجاه.", kb);
+      return true;
+    }
+
+    await send(env, chat, `✅ تم إنشاء التنبيه بنجاح.
+
+العملة: <b>${esc(code)}</b>
+المرجع: <b>سعر المبيع (Sell)</b>
+السعر المستهدف: <b>${fmt(price)}</b> ل.س
+الشرط: ${direction === "above" ? "عند وصول سعر المبيع إلى هذا الرقم أو أعلى" : "عند وصول سعر المبيع إلى هذا الرقم أو أقل"}
+
+سيصلك إشعار مرة واحدة عند تحقق الشرط.`, kb);
+    return true;
+  }
+
+  if (st.state === "ad_payment_tx") {
+    if (!text) return false;
+    const txId = text.trim();
+    if (txId.length < 4 || txId.length > 100 || !/^[A-Za-z0-9\-_/]+$/.test(txId)) {
+      await send(env, chat, "⚠️ رقم العملية غير صالح. أرسل رقم العملية كما يظهر في إيصال شام كاش.");
+      return true;
+    }
+    const adId = Number(st.data?.ad_request_id);
+    const row = await database(env).prepare("SELECT * FROM ad_requests WHERE id=? AND telegram_id=? AND status='pending_payment'").bind(adId, String(id)).first();
+    if (!row) { await clearState(env, id); await send(env, chat, "⚠️ انتهت صلاحية طلب الدفع. ابدأ طلب إعلان جديداً."); return true; }
+    try {
+      await database(env).prepare("UPDATE ad_requests SET payment_tx_id=?, payment_submitted_at=?, status='payment_review' WHERE id=? AND status='pending_payment'").bind(txId, now(), adId).run();
+    } catch (e) {
+      const msg = String(e?.message || e).toLowerCase();
+      if (msg.includes("unique") || msg.includes("constraint")) {
+        await send(env, chat, "❌ رقم العملية مستخدم مسبقاً لطلب آخر. تحقق من الرقم وأرسل رقم العملية الصحيح.");
+        return true;
+      }
+      throw e;
+    }
+    await clearState(env, id);
+    await activity(env, id, "ad_payment_submitted", `id=${adId};tx=${txId}`);
+    const adminText = `💳 <b>إثبات دفع إعلان #${adId}</b>\nالمستخدم: <code>${id}</code>\nالمبلغ: <b>${esc(row.price_text)}</b>\nرقم العملية: <code>${esc(txId)}</code>\nالحالة: بانتظار تحقق الإدارة.`;
+    await sendToAdmins(env, adminText, { inline_keyboard: [[
+      { text: `✅ تأكيد الدفع #${adId}`, callback_data: `adm_ad_payok_${adId}` },
+      { text: `❌ رفض الدفع #${adId}`, callback_data: `adm_ad_payno_${adId}` }
+    ]] });
+    await send(env, chat, `✅ استلمنا رقم العملية للطلب #${adId}. سيُراجع الدفع، وبعد تأكيده سيصل الإعلان إلى الإدارة لمراجعة المحتوى.`);
+    return true;
+  }
+
+  if (st.state === "ad_req_text") {
+    if (!text) return false;
+    const adText = text.trim();
+    if (!adText || adText.length > 2000) {
+      await send(env, chat, "أرسل نص إعلان صالح (حتى 2000 حرف).", actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true }));
+      return true;
+    }
+
+    await setState(env, id, "ad_req_url", { ...st.data, ad_text: adText });
+    const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
+    await send(env, chat, "🔗 <b>الخطوة 2: رابط الإعلان (اختياري)</b>\nأرسل رابط الإعلان (يبدأ بـ https:// أو http://) أو اضغط على زر <b>تخطي</b>:", {
+      inline_keyboard: [
+        [{ text: "⏭ تخطي الرابط", callback_data: "ad_skip_url" }],
+        ...bar.inline_keyboard
+      ]
+    });
+    return true;
+  }
+
+  if (st.state === "ad_req_url") {
+    if (!text) return false;
+    const validUrl = safeHttpUrl(text);
+    if (!validUrl) {
+      const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
+      await send(env, chat, "⚠️ الرابط غير صالح. يجب أن يبدأ بـ https:// أو http://، أو اضغط على زر تخطي:", {
+        inline_keyboard: [
+          [{ text: "⏭ تخطي الرابط", callback_data: "ad_skip_url" }],
+          ...bar.inline_keyboard
+        ]
+      });
+      return true;
+    }
+
+    await setState(env, id, "ad_req_phone", { ...st.data, ad_url: validUrl });
+    await send(env, chat, "📱 <b>الخطوة 3: رقم الهاتف للتواصل (اختياري)</b>\nاضغط على زر <b>مشاركة رقم الهاتف</b> بالأسفل أو اختر <b>تخطي</b>:", {
+      keyboard: [
+        [{ text: "📱 مشاركة رقم الهاتف", request_contact: true }],
+        [{ text: "⏭ تخطي رقم الهاتف" }]
+      ],
+      resize_keyboard: true,
+      one_time_keyboard: true
+    });
+    return true;
+  }
+
+  if (st.state === "ad_req_phone") {
+    let phone = "";
+    if (m.contact?.phone_number) {
+      phone = String(m.contact.phone_number);
+    } else if (text === "⏭ تخطي رقم الهاتف" || text === "تخطي") {
+      phone = "";
+    } else if (text && /^[+\d\s-]{6,20}$/.test(text.trim())) {
+      phone = text.trim();
+    } else {
+      await send(env, chat, "يرجى الضغط على زر <b>مشاركة رقم الهاتف</b> أو زر <b>تخطي رقم الهاتف</b> من لوحة الأزرار بالأسفل.");
+      return true;
+    }
+
+    await setState(env, id, "ad_req_location", { ...st.data, phone });
+    await send(env, chat, "📍 <b>الخطوة 4: مشاركة الموقع الجغرافي (اختياري)</b>\nاضغط على زر <b>مشاركة الموقع</b> بالأسفل أو اختر <b>تخطي</b>:", {
+      keyboard: [
+        [{ text: "📍 مشاركة الموقع", request_location: true }],
+        [{ text: "⏭ تخطي الموقع" }]
+      ],
+      resize_keyboard: true,
+      one_time_keyboard: true
+    });
+    return true;
+  }
+
+  if (st.state === "ad_req_location") {
+    let lat = null, lon = null;
+    if (m.location) {
+      lat = m.location.latitude;
+      lon = m.location.longitude;
+    } else if (text === "⏭ تخطي الموقع" || text === "تخطي") {
+      lat = null;
+      lon = null;
+    } else {
+      await send(env, chat, "يرجى الضغط على زر <b>مشاركة الموقع</b> أو زر <b>تخطي الموقع</b> من لوحة الأزرار بالأسفل.");
+      return true;
+    }
+
+    await setState(env, id, "ad_req_photos", { ...st.data, latitude: lat, longitude: lon, photos: [] });
+
+    const rm = await tg(env, "sendMessage", {
+      chat_id: chat,
+      text: "🖼 جاري الانتقال لخطوة الصور...",
+      reply_markup: { remove_keyboard: true }
+    }).catch(() => null);
+    if (rm?.message_id) {
+      await tg(env, "deleteMessage", { chat_id: chat, message_id: rm.message_id }).catch(() => {});
+    }
+
+    const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
+    await send(env, chat, "🖼 <b>الخطوة 5: صور الإعلان (اختياري)</b>\nيمكنك إرسال صورة أو أكثر لإرفاقها بالإعلان (حتى 5 صور)، أو اضغط على <b>تخطي / إنهاء وإرسال</b>:", {
+      inline_keyboard: [
+        [{ text: "⏭ تخطي الصور وإرسال الطلب", callback_data: "ad_finish_photos" }],
+        ...bar.inline_keyboard
+      ]
+    });
+    return true;
+  }
+
+  if (st.state === "ad_req_photos") {
+    if (m.photo && Array.isArray(m.photo) && m.photo.length) {
+      const bestPhoto = m.photo[m.photo.length - 1].file_id;
+      const photos = Array.isArray(st.data.photos) ? [...st.data.photos] : [];
+      if (photos.length >= 5) {
+        const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
+        await send(env, chat, "⚠️ لقد وصلت للحد الأقصى (5 صور). اضغط على <b>إنهاء وإرسال الطلب الآن</b> أو <b>مسح الصور</b>:", {
+          inline_keyboard: [
+            [{ text: "✅ إنهاء وإرسال الطلب الآن", callback_data: "ad_finish_photos" }],
+            [{ text: "🗑 مسح الصور وإعادة البدء", callback_data: "ad_clear_photos" }],
+            ...bar.inline_keyboard
+          ]
+        });
+        return true;
+      }
+      photos.push(bestPhoto);
+      await setState(env, id, "ad_req_photos", { ...st.data, photos });
+
+      const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
+      await send(env, chat, `✅ تم استلام الصورة (${photos.length}/5).\nأرسل صورة أخرى أو اضغط على <b>إنهاء وإرسال الطلب</b>:`, {
+        inline_keyboard: [
+          [{ text: "✅ إنهاء وإرسال الطلب الآن", callback_data: "ad_finish_photos" }],
+          [{ text: "🗑 مسح الصور", callback_data: "ad_clear_photos" }],
+          ...bar.inline_keyboard
+        ]
+      });
+      return true;
+    }
+    if (text === "تخطي" || text === "إنهاء") {
+      await setState(env, id, "ad_submitting", st.data);
+      await finalizeAdRequest(env, chat, id, st.data, lang);
+      return true;
+    }
+    const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
+    await send(env, chat, "أرسل صورة للإعلان أو اضغط على زر <b>تخطي الصور وإرسال الطلب</b>:", {
+      inline_keyboard: [
+        [{ text: "⏭ تخطي الصور وإرسال الطلب", callback_data: "ad_finish_photos" }],
+        ...bar.inline_keyboard
+      ]
+    });
+    return true;
+  }
+
+  if (st.state === "sham_sent_amount") {
+    if (!text) return false;
+    const amt = text.trim();
+    if (!amt || amt.length > 100) {
+      await send(env, chat, "أدخل المبلغ الذي قمت بإرساله بشكل صحيح (مثال: 100$ أو 1500000 ل.س).", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+      return true;
+    }
+    await setState(env, id, "sham_tx_id", { ...st.data, sent_amount: amt });
+    await send(env, chat, "🧾 <b>الخطوة 3: رقم العملية (Transaction ID)</b>\nأرسل رقم عملية التحويل التي تمت عبر شام كاش:", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+    return true;
+  }
+
+  if (st.state === "sham_tx_id") {
+    if (!text) return false;
+    const txId = text.trim();
+    if (!txId || txId.length > 120 || !/^[A-Za-z0-9._:/#-]{3,120}$/.test(txId)) {
+      await send(env, chat, "أدخل رقم عملية صحيح (3 إلى 120 رمزاً بدون فراغات أو رموز خاصة).", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+      return true;
+    }
+    const duplicateTx = await database(env).prepare(
+      "SELECT id FROM sham_exchanges WHERE lower(tx_id)=lower(?) LIMIT 1"
+    ).bind(txId).first();
+    if (duplicateTx) {
+      await send(env, chat, "⚠️ رقم العملية هذا مسجل مسبقاً. تحقق من الرقم وأرسل رقم عملية مختلفاً.", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+      return true;
+    }
+    await setState(env, id, "sham_recipient", { ...st.data, tx_id: txId });
+    await send(env, chat, "💳 <b>الخطوة 4: بيانات الاستلام</b>\nأرسل بياناتك لاستلام المبلغ المحوّل (مثلاً: رقم حساب شام كاش الخاص بك، أو الاسم الثلاثي ورقم الهاتف للتحويل):", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+    return true;
+  }
+
+  if (st.state === "sham_recipient") {
+    if (!text) return false;
+    const rec = text.trim();
+    if (!rec || rec.length > 500) {
+      await send(env, chat, "أدخل بيانات استلام واضحة.", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+      return true;
+    }
+
+    const ins = await database(env).prepare(`
+      INSERT INTO sham_exchanges(telegram_id,username,currency_code,sent_amount,tx_id,recipient_info,status)
+      VALUES(?,?,?,?,?,?,'pending')
+    `).bind(
+      String(id),
+      m.from?.username || "",
+      String(st.data.currency_code || ""),
+      String(st.data.sent_amount || ""),
+      String(st.data.tx_id || ""),
+      rec
+    ).run();
+
+    const exId = ins.meta?.last_row_id;
+    await clearState(env, id);
+    await activity(env, id, "sham_exchange", `id=${exId};tx=${st.data.tx_id}`);
+
+    if (getAdminIds(env).length) {
+      try {
+        await sendToAdmins(env, `💸 <b>طلب تصريف عملات جديد عبر شام كاش #${exId}</b>
+━━━━━━━━━━━━━━━━━━
+👤 العميل: <code>${id}</code> ${m.from?.username ? `(@${esc(m.from.username)})` : ""}
+💱 العملة: <b>${esc(st.data.currency_code)}</b>
+💰 المبلغ المرسل: <b>${esc(st.data.sent_amount)}</b>
+🧾 رقم العملية: <code>${esc(st.data.tx_id)}</code>
+💳 بيانات الاستلام:
+${esc(rec)}
+🕒 التوقيت: ${esc(fmtSyriaTime())}`, {
+          inline_keyboard: [[
+            { text: `✅ تأكيد وإرسال المبلغ #${exId}`, callback_data: `adm_sham_ok_${exId}` },
+            { text: `❌ رفض #${exId}`, callback_data: `adm_sham_no_${exId}` }
+          ]]
+        });
+      } catch {}
+    }
+
+    await send(
+      env,
+      chat,
+      `✅ <b>تم استلام طلب التصريف رقم #${exId} بنجاح!</b>
+━━━━━━━━━━━━━━━━━━
+💱 العملة: <b>${esc(st.data.currency_code)}</b>
+💰 المبلغ المرسل: <b>${esc(st.data.sent_amount)}</b>
+🧾 رقم العملية: <code>${esc(st.data.tx_id)}</code>
+
+⏳ سيقوم المدير بالتحقق من رقم العملية يدوياً وإرسال المبلغ المستحق إليك في أقرب وقت.`,
+      actionBar(lang, { back: "home", cancel: false, includeHome: true })
+    );
+    return true;
+  }
+
+  if (st.state === "support_message") {
+    if (!text) return false;
+    if (text.length > 3000) {
+      await send(env, chat, "الرسالة طويلة جداً. أرسل رسالة أقصر.", actionBar(lang, { back: "hub_help", cancel: true, includeHome: true }));
+      return true;
+    }
+
+    const r = await database(env).prepare("INSERT INTO support_messages(telegram_id,message) VALUES(?,?)").bind(String(id), text).run();
+    const supportId = r.meta?.last_row_id;
+    await clearState(env, id);
+    await activity(env, id, "support", `message_id=${supportId}`);
+
+    if (getAdminIds(env).length) {
+      try {
+        await sendToAdmins(env, `📨 <b>رسالة دعم جديدة</b>\nرقم الرسالة: <b>${supportId}</b>\nالمستخدم: <code>${id}</code>\n\n${esc(text)}`, {
+          inline_keyboard: [[
+            { text: "✉️ الرد على المستخدم", callback_data: `adm_reply_${id}` }
+          ]]
+        });
+      } catch {}
+    }
+
+    await send(env, chat, "✅ تم إرسال رسالتك إلى الإدارة. شكراً لتواصلك معنا.", actionBar(lang, { back: "hub_help", cancel: false, includeHome: true }));
+    return true;
+  }
+
+  if (st.state === "admin_fluct_cfg" && admin && text) {
+    const parts = text.split("|").map(s => s.trim());
+    const minPct = Number(parts[0]);
+    const cdMin = parts[1] !== undefined ? Number(parts[1]) : 30;
+    if (!Number.isFinite(minPct) || minPct <= 0 || minPct > 100 || !Number.isFinite(cdMin) || cdMin < 1) {
+      await send(env, chat, "الصيغة الصحيحة:\n<code>نسبة_التقلب_المئوية | مدة_الانتظار_بالدقائق</code>\nمثال: <code>1.5 | 30</code>", {
+        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+      });
+      return true;
+    }
+    await putSetting(env, "fluct_min_pct", String(minPct));
+    await putSetting(env, "fluct_cooldown_min", String(Math.round(cdMin)));
+    await clearState(env, id);
+    await log(env, "fluct_cfg_update", `min=${minPct}%;cooldown=${cdMin}m`);
+    await send(env, chat, `✅ تم حفظ إعدادات نشر تقلب الأسعار:\nالحد الأدنى للتقلب: <b>${minPct}%</b>\nالفاصل الزمني بين النشرات: <b>${Math.round(cdMin)} دقيقة</b>`, await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_broadcast" && admin && text) {
+    await clearState(env, id);
+    const r = await doBroadcast(env, text);
+    await send(env, chat, `📣 تم جدولة وبدء إذاعة المهمة <b>#${r.jobId}</b>.\n👥 إجمالي المستهدفين: <b>${r.totalTargets}</b>\n📨 المُرسَل حتى الآن: <b>${r.sent}</b> | محظور: <b>${r.blocked}</b> | فشل: <b>${r.failed}</b>\n📌 الحالة: <b>${esc(r.status)}</b>\n📢 القناة: <b>${r.channelSent ? "تم النشر" : "تعذر"}</b>\n<i>تستمر الدفعات المتبقية تلقائياً في الخلفية عبر المجدول.</i>`, await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_contact" && admin && text) {
+    await putSetting(env, "contact_text", text);
+    await clearState(env, id);
+    await log(env, "contact_update", "Updated contact information");
+    await send(env, chat, "✅ تم تحديث معلومات التواصل.", await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_bot_dev" && admin && text) {
+    await putSetting(env, "bot_dev_contact", text);
+    await clearState(env, id);
+    await log(env, "bot_dev_update", "Updated bot dev contact");
+    await send(env, chat, "✅ تم تحديث رسالة طلب صناعة البوتات.", await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_support_bot" && admin && text) {
+    await putSetting(env, "support_bot_text", text);
+    await clearState(env, id);
+    await log(env, "support_bot_update", "Updated support bot text");
+    await send(env, chat, "✅ تم تحديث نص دعم البوت.", await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_sham_link" && admin && text) {
+    await putSetting(env, "sham_cash_link", text.trim());
+    await clearState(env, id);
+    await log(env, "sham_link_update", text.trim());
+    await send(env, chat, "✅ تم تحديث رابط/حساب شام كاش بنجاح.", await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_fsub_channel" && admin && text) {
+    const parts = text.split("|").map(s => s.trim());
+    const chId = parts[0] || "";
+    const candidateUrl = parts[1] || (chId.startsWith("@") ? `https://t.me/${chId.slice(1)}` : CHANNEL_DEFAULT);
+    const chUrl = safeHttpUrl(candidateUrl, CHANNEL_DEFAULT);
+    if (!chId) {
+      await send(env, chat, "أرسل معرف القناة مثل:\n<code>@DCo_Sy | https://t.me/DCo_Sy</code>", {
+        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+      });
+      return true;
+    }
+    await putSetting(env, "force_sub_channel", chId);
+    await putSetting(env, "force_sub_url", chUrl);
+    await clearState(env, id);
+    await log(env, "fsub_channel_update", `${chId} | ${chUrl}`);
+    await send(env, chat, `✅ تم حفظ قناة الاشتراك الإجباري:\nالمعرف: <code>${esc(chId)}</code>\nالرابط: ${esc(chUrl)}`, await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_add_bot" && admin && text) {
+    const parts = text.split("|").map(s => s.trim());
+    const bName = parts[0] || "";
+    const bUrl = parts[1] || "";
+    const bDesc = parts.slice(2).join("|").trim();
+    if (!bName || !bUrl) {
+      await send(env, chat, "الصيغة الصحيحة:\n<code>اسم البوت | @username أو الرابط | الوصف</code>", {
+        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_my_bots" }]]
+      });
+      return true;
+    }
+    await database(env).prepare("INSERT INTO my_bots(name,username_or_url,description,active) VALUES(?,?,?,1)").bind(bName, bUrl, bDesc).run();
+    await clearState(env, id);
+    await log(env, "my_bot_add", `${bName}:${bUrl}`);
+    const view = await adminMyBotsView(env);
+    await send(env, chat, "✅ تمت إضافة البوت إلى قائمة «بوتاتي».\n\n" + view.text, view.keyboard);
+    return true;
+  }
+
+  if (st.state === "admin_sham_complete" && admin && text) {
+    const exId = Number(st.data.ex_id);
+    const parts = text.split("|").map(s => s.trim());
+    const deliveredAmt = parts[0] || text.trim();
+    const note = parts.slice(1).join("|").trim();
+    const res = await processShamDecision(env, exId, "complete", deliveredAmt, note);
+    await clearState(env, id);
+    if (!res.ok) {
+      await send(env, chat, `⚠️ ${esc(res.error)}`, await adminKeyboard(env));
+      return true;
+    }
+    await send(env, chat, `✅ تم اعتماد الطلب <b>#${exId}</b> وإرسال إشعار التحويل ورسالة الشكر للعميل، وتم حفظه في السجل.`, await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_rate" && admin && text) {
+    const p = text.trim().split(/\s+/);
+    const code = String(p[0] || "").toUpperCase();
+    const buy = num(p[1]), sell = num(p[2]);
+    const n = CURRENCIES[code];
+
+    if (!n || !buy || !sell) {
+      await send(env, chat, "الصيغة الصحيحة:\nUSD 12000 12500", {
+        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+      });
+      return true;
+    }
+
+    await saveRate(env, code, buy, sell);
+    await clearState(env, id);
+    await send(env, chat, "✅ تم حفظ السعر وتحويل الوضع إلى يدوي، وتم فحص التنبيهات.", await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_gold" && admin && text) {
+    const p = text.trim().split(/\s+/);
+    const k = Number(normalizeDigits(p[0])), price = num(p[1]);
+    const usd = await getRate(env, "USD");
+    const usdSell = Number(usd?.sell);
+
+    if (!KARATS.includes(k) || !price) {
+      await send(env, chat, "الصيغة الصحيحة:\n21 1500000\n\nالترتيب: العيار، سعر الغرام بالليرة السورية.", {
+        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+      });
+      return true;
+    }
+
+    const hasUsd = Number.isFinite(usdSell) && usdSell > 0;
+    const priceUsd = hasUsd ? price / usdSell : 0;
+    await saveGold(env, k, price, priceUsd);    await clearState(env, id);
+    const note = hasUsd ? "" : "\n⚠️ تنبيه: لم يتوفر سعر مبيع للدولار (USD) فتم ضبط القيمة بالدولار على 0.";
+    await send(env, chat, "✅ تم حفظ سعر الذهب." + note, await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_faq" && admin && text) {
+    const parts = text.split("|");
+    if (parts.length < 2) {
+      await send(env, chat, "أرسل السؤال والجواب بهذا الشكل:\nالسؤال | الجواب", {
+        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+      });
+      return true;
+    }
+
+    await database(env).prepare("INSERT INTO faq(question_ar,answer_ar) VALUES(?,?)").bind(parts[0].trim(), parts.slice(1).join("|").trim()).run();
+    await clearState(env, id);
+    await send(env, chat, "✅ تمت إضافة السؤال الشائع.", await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_reply" && admin && text) {
+    const target = st.data.target;
+    await send(env, target, `📩 <b>رد الإدارة</b>\n\n${esc(text)}`);
+    await clearState(env, id);
+    await send(env, chat, "✅ تم إرسال الرد.", await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_maint_msg" && admin && text) {
+    const msg = text.trim();
+    if (!msg || msg.length > 1500) {
+      await send(env, chat, "أرسل رسالة صيانة صالحة (حتى 1500 حرف).", {
+        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+      });
+      return true;
+    }
+    await putSetting(env, "maintenance_msg", msg);
+    await clearState(env, id);
+    await log(env, "maintenance_msg", "Updated maintenance message");
+    await send(env, chat, "✅ تم تحديث رسالة الصيانة.", await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_ad_text" && admin && text) {
+    const adText = text.trim();
+    if (!adText || adText.length > 2000) {
+      await send(env, chat, "أرسل نصاً تحفيزياً صالحاً (حتى 2000 حرف).", {
+        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+      });
+      return true;
+    }
+    await putSetting(env, "ad_promo_text", adText);
+    await clearState(env, id);
+    await log(env, "ad_promo_update", "Updated ad promo text");
+    await send(env, chat, "✅ تم حفظ النص التحفيزي للإعلان الممول بنجاح.", await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_ad_plan" && admin && text) {
+    const parts = text.split("|").map(s => s.trim());
+    const label = parts[0] || "";
+    const hours = Number(parts[1]);
+    const priceText = parts.slice(2).join("|").trim();
+
+    if (!label || !Number.isFinite(hours) || hours <= 0 || hours > 8760 || !priceText) {
+      await send(env, chat, "الصيغة الصحيحة:\n<code>التسمية | عدد_الساعات | السعر</code>\nمثال: <code>48 ساعة | 48 | 18$</code>", {
+        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_ad_plans" }]]
+      });
+      return true;
+    }
+
+    await database(env).prepare("INSERT INTO ad_plans(label,duration_hours,price_text,active) VALUES(?,?,?,1)").bind(label, Math.round(hours), priceText).run();
+    await setState(env, id, "admin_ad_plan");
+    await log(env, "ad_plan_add", `${label}:${hours}h:${priceText}`);
+    const view = await adminAdPlansView(env);
+    await send(env, chat, "✅ تمت إضافة باقة الإعلان.\n\n" + view.text, view.keyboard);
+    return true;
+  }
+
+  if (st.state === "admin_edit_ad_plan" && admin && text) {
+    const planId = Number(st.data?.plan_id);
+    const parts = text.split("|").map(s => s.trim());
+    const label = parts[0] || "";
+    const hours = Number(parts[1]);
+    const priceText = parts.slice(2).join("|").trim();
+
+    if (!Number.isInteger(planId) || planId <= 0 || !label || !Number.isFinite(hours) || hours <= 0 || hours > 8760 || !priceText) {
+      await send(env, chat, "الصيغة الصحيحة للتعديل:\n<code>التسمية الجديدة | عدد_الساعات | السعر الجديد</code>\nمثال: <code>48 ساعة | 48 | 15$</code>", {
+        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_ad_plans" }]]
+      });
+      return true;
+    }
+
+    await database(env).prepare("UPDATE ad_plans SET label=?, duration_hours=?, price_text=? WHERE id=? AND active=1").bind(label, Math.round(hours), priceText, planId).run();
+    await setState(env, id, "admin_ad_plan");
+    await log(env, "ad_plan_edit", `id=${planId};${label}:${hours}h:${priceText}`);
+    const view = await adminAdPlansView(env);
+    await send(env, chat, `✅ تم تعديل الباقة #${planId} بنجاح.\n\n` + view.text, view.keyboard);
+    return true;
+  }
+
+  return false;
+}
+
+async function saveRate(env, code, buy, sell) {
+  const oldRow = await getRate(env, code);
+  const prevMap = new Map();
+  if (oldRow && Number(oldRow.sell) > 0) {
+    prevMap.set(code, { buy: Number(oldRow.buy), sell: Number(oldRow.sell) });
+  }
+
+  const n = CURRENCIES[code];
+  await database(env).prepare(`
+    INSERT INTO exchange_rates(
+      currency_code,name_ar,name_en,buy,sell,source,updated_at
+    ) VALUES(?,?,?,?,?,'Manual',?)
+    ON CONFLICT(currency_code) DO UPDATE SET
+      buy=excluded.buy,sell=excluded.sell,
+      source='Manual',updated_at=excluded.updated_at
+  `).bind(code, n[0], n[1], buy, sell, now()).run();
+
+  await putSetting(env, "price_mode", "manual");
+  await log(env, "set_rate", `${code}:${buy}/${sell}`);
+  await checkAndPostRateFluctuations(env, prevMap, [{ code, buy, sell }]);
+  await checkAlerts(env);
+}
+
+async function saveGold(env, k, priceSyp, priceUsd) {
+  await database(env).prepare(`
+    INSERT INTO gold_prices(karat,price_syp,price_usd,updated_at)
+    VALUES(?,?,?,?)
+    ON CONFLICT(karat) DO UPDATE SET
+      price_syp=excluded.price_syp,
+      price_usd=excluded.price_usd,
+      updated_at=excluded.updated_at
+  `).bind(k, priceSyp, priceUsd, now()).run();
+
+  await putSetting(env, "price_mode", "manual");
+  await log(env, "set_gold", `${k}:${priceSyp}`);
+}
+
+async function guardAccess(env, chat, id, chatType, lang, isCallback = false) {
+  const admin = await isAdmin(env, id, chatType);
+  const banInfo = await isUserBanned(env, id);
+  if (banInfo.banned && !admin) {
+    const banMsg = `🚫 <b>${lang === "en" ? "Account Banned" : "حسابك محظور"}</b>${banInfo.reason ? `\n${lang === "en" ? "Reason" : "السبب"}: ${esc(banInfo.reason)}` : ""}`;
+    if (!isCallback) await send(env, chat, banMsg);
+    return { ok: false, admin, reason: "banned", banMsg };
+  }
+
+  const maintActive = (await setting(env, "maintenance_mode", "0")) === "1";
+  if (maintActive && !admin) {
+    const maintMsg = await setting(env, "maintenance_msg", "البوت قيد الصيانة حالياً، يرجى المحاولة لاحقاً.");
+    if (!isCallback) await send(env, chat, `🛠 <b>${lang === "en" ? "Maintenance Mode" : "وضع الصيانة"}</b>\n\n${esc(maintMsg)}`);
+    return { ok: false, admin, reason: "maintenance", maintMsg };
+  }
+
+  const subCheck = await checkForceSub(env, id, admin);
+  if (!subCheck.ok) {
+    const prompt = forceSubPrompt(lang, subCheck.url, Boolean(subCheck.verificationError));
+    if (!isCallback) await send(env, chat, prompt.text, prompt.keyboard);
+    return { ok: false, admin, reason: "force_sub", prompt };
+  }
+
+  return { ok: true, admin };
+}
+
+async function handleTelegram(env, update) {
+  const m = update.message;
+  if (!m?.chat || !m.from) return;
+
+  const chat = m.chat.id;
+  const id = m.from.id;
+  const txt = String(m.text || "").trim();
+  const lang = await userLang(env, id);
+  const admin = await isAdmin(env, id, m.chat?.type);
+
+  const preBan = await isUserBanned(env, id);
+  if (preBan.banned && !admin) {
+    await send(env, chat, `🚫 <b>${lang === "en" ? "Account Banned" : "حسابك محظور"}</b>${preBan.reason ? `\n${lang === "en" ? "Reason" : "السبب"}: ${esc(preBan.reason)}` : ""}`);
+    return;
+  }
+
+  await upsertUser(env, m.from);
+
+  const access = await guardAccess(env, chat, id, m.chat?.type, lang, false);
+  if (!access.ok) return;
+
+  if (txt.startsWith("/start")) {
+    await clearState(env, id);
+    await showHome(env, chat, lang);
+    return;
+  }
+
+  const adminCmd = getAdminCmd(env);
+  if (txt === adminCmd) {
+    if (!admin) {
+      await log(env, "unauthorized_admin_cmd", `user=${id};chat=${chat}`);
+      return;
+    }
+    await clearState(env, id);
+    await log(env, "admin_panel_open", `user=${id}`);
+    await send(env, chat, "🛠 <b>لوحة إدارة Syria Cash</b>\nاختر الإجراء:", await adminKeyboard(env));
+    return;
+  }
+
+  if (txt === "/stats") {
+    if (!admin) return;
+    await send(env, chat, await adminStats(env, false), await adminKeyboard(env));
+    return;
+  }
+
+  if (txt === "/sync") {
+    if (!admin) return;
+    const r = await syncSafe(env, true);
+    await send(env, chat, r.ok ? `✅ تم تحديث ${r.currencies} عملة و${r.gold} عيار ذهب.` : `❌ ${esc(r.error)}`, await adminKeyboard(env));
+    return;
+  }
+
+  if (txt === "/cancel") {
+    await clearState(env, id);
+    const rm = await tg(env, "sendMessage", {
+      chat_id: chat,
+      text: "⏳",
+      reply_markup: { remove_keyboard: true }
+    }).catch(() => null);
+    if (rm?.message_id) {
+      await tg(env, "deleteMessage", { chat_id: chat, message_id: rm.message_id }).catch(() => {});
+    }
+    await send(env, chat, lang === "en" ? "Operation cancelled." : "تم إلغاء العملية.", actionBar(lang, { back: "home", cancel: false, includeHome: true }));
+    return;
+  }
+
+  if (txt === "/home") {
+    await showHome(env, chat, lang);
+    return;
+  }
+
+  if (await handleMessageState(env, chat, id, m, txt, lang, admin)) return;
+
+  if (txt === "/help") {
+    await send(env, chat, lang === "en" ? "Use the buttons below to navigate." : "استخدم الأزرار الظاهرة للتنقل بين خدمات البوت.", actionBar(lang, { back: "home", cancel: false, includeHome: true }));
+    return;
+  }
+
+  if (txt) {
+    await activity(env, id, "message", "User message received");
+    await send(env, chat, lang === "en" ? "Please use the navigation buttons." : "استخدم أزرار التنقل الظاهرة.", actionBar(lang, { back: "home", cancel: false, includeHome: true }));
+  }
+}
+
+async function handleCallback(env, c, publicOrigin) {
+  const id = c.from.id;
+  const chat = c.message?.chat?.id;
+  const messageId = c.message?.message_id || null;
+  if (!chat) return;
+
+  const data = String(c.data || "");
+  const lang = await userLang(env, id);
+  const admin = await isAdmin(env, id, c.message?.chat?.type);
+
+  await answerCallback(env, c);
+
+  const cbBan = await isUserBanned(env, id);
+  if (cbBan.banned && !admin) {
+    await edit(env, chat, messageId, `🚫 <b>${lang === "en" ? "Account Banned" : "حسابك محظور"}</b>${cbBan.reason ? `\n${lang === "en" ? "Reason" : "السبب"}: ${esc(cbBan.reason)}` : ""}`);
+    return;
+  }
+
+  const cbAccess = await guardAccess(env, chat, id, c.message?.chat?.type, lang, true);
+  if (!cbAccess.ok) {
+    if (cbAccess.reason === "maintenance") {
+      await edit(env, chat, messageId, `🛠 <b>${lang === "en" ? "Maintenance Mode" : "وضع الصيانة"}</b>\n\n${esc(cbAccess.maintMsg)}`);
+    } else if (cbAccess.reason === "force_sub") {
+      await edit(env, chat, messageId, cbAccess.prompt.text, cbAccess.prompt.keyboard);
+    }
+    return;
+  }
+
+  if (data === "check_sub" || data === "home" || data === "restore_menu") {
+    await showHome(env, chat, lang, messageId);
+    return;
+  }
+
+  const callbackFeatureMap = {
+    rates: "rates",
+    gold: "gold",
+    calc: "calc",
+    goldcalc: "goldcalc",
+    sham_exchange: "sham_exchange",
+    hub_alerts: "alerts",
+    alert: "alerts",
+    my_alerts: "alerts",
+    hub_ads: "ads",
+    sponsored_ad: "ads",
+    my_ads: "ads",
+    make_bot: "make_bot",
+    my_bots: "my_bots",
+    allrates: "allrates",
+    faq: "faq",
+    support: "support",
+    contact: "contact",
+    support_bot: "support_bot",
+    refresh: "refresh",
+    language: "language",
+    share: "share"
+  };
+
+  let reqFeat = callbackFeatureMap[data] || null;
+  if (!reqFeat) {
+    if (data.startsWith("src_") || data.startsWith("dst_")) reqFeat = "calc";
+    else if (data.startsWith("goldk_")) reqFeat = "goldcalc";
+    else if (data.startsWith("shamc_")) reqFeat = "sham_exchange";
+    else if (data.startsWith("alrc_") || data.startsWith("alrd_") || data.startsWith("alrp_") || data.startsWith("alrcust_") || data.startsWith("del_alert_")) reqFeat = "alerts";
+    else if (data.startsWith("adreq_plan_") || data === "ad_skip_url" || data === "ad_finish_photos" || data === "ad_clear_photos") reqFeat = "ads";
+    else if (data === "lang_ar" || data === "lang_en") reqFeat = "language";
+  }
+
+  if (reqFeat && !(await isFeatureEnabled(env, reqFeat))) {
+    await clearState(env, id);
+    await edit(env, chat, messageId, featureDisabledMsg(lang), actionBar(lang, { back: "home", cancel: false, includeHome: true }));
+    return;
+  }
+
+  if (data === "hub_alerts") {
+    await clearState(env, id);
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en" ? "🎯 <b>Price Alerts</b>\nChoose an action:" : "🎯 <b>إدارة تنبيهات الأسعار</b>\nاختر الإجراء المطلوب:",
+      alertsHubKeyboard(lang)
+    );
+    return;
+  }
+
+  if (data === "hub_ads") {
+    await clearState(env, id);
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en" ? "📣 <b>Sponsored Ads</b>\nOrder a new ad or view your ads:" : "📣 <b>الإعلانات الممولة</b>\nاطلب إعلاناً جديداً أو تابع حالة إعلاناتك:",
+      adsHubKeyboard(lang)
+    );
+    return;
+  }
+
+  if (data === "hub_bots") {
+    await clearState(env, id);
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en" ? "🤖 <b>Bots & Services</b>\nChoose a service:" : "🤖 <b>البوتات والخدمات الإضافية</b>\nاختر الخدمة التي تريدها:",
+      await botsHubKeyboard(env, lang)
+    );
+    return;
+  }
+
+  if (data === "hub_help") {
+    await clearState(env, id);
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en" ? "ℹ️ <b>Help & Support</b>\nChoose an option:" : "ℹ️ <b>المساعدة والدعم</b>\nاختر الخيار المناسب:",
+      await helpHubKeyboard(env, lang)
+    );
+    return;
+  }
+
+  if (data === "hub_settings") {
+    await clearState(env, id);
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en" ? "⚙️ <b>Settings & Channel</b>\nChoose an option:" : "⚙️ <b>الإعدادات والقناة</b>\nاختر الخيار المطلوب:",
+      await settingsHubKeyboard(env, lang)
+    );
+    return;
+  }
+
+  if (data === "cancel") {
+    await clearState(env, id);
+    await edit(env, chat, messageId, lang === "en" ? "Operation cancelled." : "تم إلغاء العملية.", actionBar(lang, { back: "home", cancel: false, includeHome: true }));
+    return;
+  }
+
+  if (data === "rates" || data === "allrates" || data === "gold") {
+    const html = data === "gold" ? await goldText(env, lang) : await ratesText(env, lang, data === "allrates");
+    const shareText = await bulletinShareText(env, html);
+    const shareLink = await createWhatsAppShareLink(env, publicOrigin, shareText);
+    const bar = actionBar(lang, { back: data === "allrates" ? "hub_bots" : "home", cancel: false, includeHome: true });
+    await edit(env, chat, messageId, html, {
+      inline_keyboard: [
+        [{ text: lang === "en" ? "🟢 Share bulletin on WhatsApp" : "🟢 مشاركة النشرة عبر واتساب", url: shareLink }],
+        ...bar.inline_keyboard
+      ]
+    });
+    return;
+  }
+
+  if (data === "refresh") {
+    const r = await syncSafe(env, true);
+    await edit(
+      env,
+      chat,
+      messageId,
+      r.ok
+        ? (lang === "en" ? `✅ Updated ${r.currencies} currencies and ${r.gold} gold karats.` : `✅ تم تحديث ${r.currencies} عملة و${r.gold} عيار ذهب بنجاح.`)
+        : (lang === "en" ? "⚠️ Temporarily unable to refresh prices. Please try again shortly." : "⚠️ تعذر تحديث الأسعار مؤقتاً، يرجى المحاولة لاحقاً."),
+      actionBar(lang, { back: "hub_settings", retry: r.ok ? null : "refresh", cancel: false, includeHome: true })
+    );
+    return;
+  }
+
+  if (data === "calc") {
+    await setState(env, id, "currency_amount");
+    await edit(env, chat, messageId, lang === "en" ? "🧮 <b>Currency Calculator</b>\nSend the amount to convert:" : "🧮 <b>حاسبة العملات</b>\nأرسل المبلغ الذي تريد تحويله:", actionBar(lang, { back: "home", cancel: true, includeHome: true }));
+    return;
+  }
+
+  if (data.startsWith("src_") || data.startsWith("dst_")) {
+    const code = data.slice(4);
+    const st = await getState(env, id);
+    if (!st) {
+      await edit(env, chat, messageId, lang === "en" ? "⚠️ Session expired. Please start again." : "⚠️ انتهت الجلسة السابقة. يرجى البدء من جديد.", actionBar(lang, { back: "calc", retry: "calc", cancel: false, includeHome: true }));
+      return;
+    }
+
+    if (data.startsWith("src_") && st.state === "currency_source") {
+      await setState(env, id, "currency_target", { ...st.data, from: code });
+      await edit(env, chat, messageId, lang === "en" ? `Choose target currency from <b>${code}</b>:` : `اختر العملة التي تريد التحويل إليها من <b>${code}</b>:`, currencyPicker("dst", lang, true, "calc", null, true));
+      return;
+    }
+
+    if (data.startsWith("dst_") && st.state === "currency_target") {
+      try {
+        await currencyResult(env, chat, id, st.data.from, code, Number(st.data.amount), lang, messageId);
+      } catch (e) {
+        await clearState(env, id);
+        await edit(env, chat, messageId, lang === "en" ? `Calculation failed: ${esc(e.message)}` : `تعذر الحساب: ${esc(e.message)}`, actionBar(lang, { back: "calc", retry: "calc", cancel: false, includeHome: true }));
+      }
+      return;
+    }
+  }
+
+  if (data === "goldcalc") {
+    await setState(env, id, "gold_weight");
+    await edit(env, chat, messageId, lang === "en" ? "⚖️ <b>Gold Calculator</b>\nSend weight in grams:" : "⚖️ <b>حاسبة الذهب</b>\nأرسل الوزن بالغرام:", actionBar(lang, { back: "home", cancel: true, includeHome: true }));
+    return;
+  }
+
+  if (data.startsWith("goldk_")) {
+    const k = Number(data.split("_")[1]);
+    const st = await getState(env, id);
+    if (!st || st.state !== "gold_karat") {
+      await edit(env, chat, messageId, lang === "en" ? "⚠️ Session expired. Please start again." : "⚠️ انتهت الجلسة السابقة. يرجى البدء من جديد.", actionBar(lang, { back: "goldcalc", retry: "goldcalc", cancel: false, includeHome: true }));
+      return;
+    }
+    if (KARATS.includes(k)) await finishGoldCalc(env, chat, id, k, lang, messageId);
+    return;
+  }
+
+  if (data === "alert") {
+    await clearState(env, id);
+    const kb = currencyPicker("alrc", lang, false, "hub_alerts", null, false);
+    kb.inline_keyboard.unshift([{
+      text: lang === "en" ? "🔔 My alerts" : "🔔 تنبيهاتي النشطة",
+      callback_data: "my_alerts"
+    }]);
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en"
+        ? "🎯 <b>Create Price Alert</b>\nChoose currency (based on Sell price):"
+        : "🎯 <b>تنبيه السعر الحدي</b>\nاختر العملة (يعتمد التنبيه على سعر المبيع Sell):",
+      kb
+    );
+    return;
+  }
+
+  if (data.startsWith("alrc_")) {
+    const code = data.slice(5).toUpperCase();
+    if (!CURRENCIES[code]) return;
+    const mode = await setting(env, "price_mode", "auto");
+    const last = await setting(env, "last_sync");
+    if (mode === "auto" && (!last || Date.now() - Date.parse(last) >= SYNC_MINUTES * 60000)) {
+      await syncSafe(env, false);
+    }
+    const r = await getRate(env, code);
+    if (!r) {
+      await edit(env, chat, messageId, lang === "en" ? `⚠️ Rate for ${esc(code)} is unavailable.` : `⚠️ سعر العملة ${esc(code)} غير متوفر حالياً.`, actionBar(lang, { back: "alert", retry: `alrc_${code}`, cancel: false, includeHome: true }));
+      return;
+    }
+    const sellPrice = Number(r.sell);
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en"
+        ? `🎯 <b>Alert for ${esc(code)}</b>\n💵 Current Sell Price: <b>${fmt(sellPrice)}</b> SYP\n\nChoose alert direction:`
+        : `🎯 <b>تنبيه ${esc(code)}</b>\n💵 سعر المبيع الحالي: <b>${fmt(sellPrice)}</b> ل.س\n\nاختر اتجاه التنبيه:`,
+      alertDirectionKeyboard(code, lang)
+    );
+    return;
+  }
+
+  if (data.startsWith("alrd_above_") || data.startsWith("alrd_below_")) {
+    const isAbove = data.startsWith("alrd_above_");
+    const dir = isAbove ? "above" : "below";
+    const code = data.replace(/^alrd_(above|below)_/, "").toUpperCase();
+    if (!CURRENCIES[code]) return;
+
+    const r = await getRate(env, code);
+    if (!r) {
+      await edit(env, chat, messageId, lang === "en" ? `⚠️ Rate for ${esc(code)} is unavailable.` : `⚠️ سعر العملة ${esc(code)} غير متوفر حالياً.`, actionBar(lang, { back: "alert", retry: `alrc_${code}`, cancel: false, includeHome: true }));
+      return;
+    }
+    const sellPrice = Number(r.sell);
+    const dirText = lang === "en"
+      ? (dir === "above" ? "Above current price" : "Below current price")
+      : (dir === "above" ? "أعلى من السعر الحالي" : "أقل من السعر الحالي");
+
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en"
+        ? `🎯 <b>${esc(code)} — ${dirText}</b>\n💵 Current Sell Price: <b>${fmt(sellPrice)}</b> SYP\n\nChoose a quick percentage or enter a custom target:`
+        : `🎯 <b>${esc(code)} — ${dirText}</b>\n💵 سعر المبيع الحالي: <b>${fmt(sellPrice)}</b> ل.س\n\nاختر نسبة سريعة أو أدخل سعراً مخصصاً:`,
+      alertTargetKeyboard(code, dir, sellPrice, lang)
+    );
+    return;
+  }
+
+  if (data.startsWith("alrp_")) {
+    const parts = data.split("_");
+    const code = String(parts[1] || "").toUpperCase();
+    const dir = parts[2];
+    const price = num(parts[3]);
+    if (!CURRENCIES[code] || !["above", "below"].includes(dir) || !price) return;
+
+    const created = await createAlertSafe(env, id, code, price, dir);
+    await clearState(env, id);
+
+    const kb = actionBar(lang, { back: "hub_alerts", cancel: false, includeHome: true });
+    if (!created.ok && created.reason === "duplicate") {
+      await edit(env, chat, messageId, lang === "en" ? "⚠️ You already have an active alert with this target and direction." : "⚠️ يوجد لديك بالفعل تنبيه نشط مطابق لهذا الهدف والاتجاه.", kb);
+      return;
+    }
+
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en"
+        ? `✅ <b>Price alert created!</b>\n\nCurrency: <b>${esc(code)}</b>\nReference: <b>Sell Price</b>\nTarget: <b>${fmt(price)}</b> SYP\nCondition: ${dir === "above" ? "Sell >= target" : "Sell <= target"}\n\nYou will be notified once when reached.`
+        : `✅ تم إنشاء التنبيه بنجاح.\n\nالعملة: <b>${esc(code)}</b>\nالمرجع: <b>سعر المبيع (Sell)</b>\nالسعر المستهدف: <b>${fmt(price)}</b> ل.س\nالشرط: ${dir === "above" ? "عند وصول سعر المبيع إلى هذا الرقم أو أعلى" : "عند وصول سعر المبيع إلى هذا الرقم أو أقل"}\n\nسيصلك إشعار مرة واحدة عند تحقق الشرط.`,
+      kb
+    );
+    return;
+  }
+
+  if (data.startsWith("alrcust_")) {
+    const parts = data.split("_");
+    const code = String(parts[1] || "").toUpperCase();
+    const dir = parts[2];
+    if (!CURRENCIES[code] || !["above", "below"].includes(dir)) return;
+
+    await setState(env, id, "alert_custom_price", { code, direction: dir });
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en"
+        ? `✍️ <b>Custom target price for ${esc(code)}</b>\nSend the target price in SYP (e.g., 13500):`
+        : `✍️ <b>إدخال سعر مستهدف مخصص لعملة ${esc(code)}</b>\nأرسل السعر المستهدف بالليرة السورية (مثال: 13500):`,
+      actionBar(lang, { back: `alrd_${dir}_${code}`, cancel: true, includeHome: true })
+    );
+    return;
+  }
+
+  if (data === "my_alerts") {
+    const view = await userAlertsView(env, id, lang);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("del_alert_")) {
+    const alertId = Number(data.slice("del_alert_".length));
+    if (!Number.isInteger(alertId) || alertId <= 0) return;
+
+    const del = await database(env).prepare("DELETE FROM price_alerts WHERE id=? AND telegram_id=?").bind(alertId, String(id)).run();
+
+    const view = await userAlertsView(env, id, lang);
+    const prefix = del.meta?.changes
+      ? (lang === "en" ? "✅ Alert deleted.\n\n" : "✅ تم حذف التنبيه.\n\n")
+      : (lang === "en" ? "⚠️ Alert not found or not yours.\n\n" : "⚠️ التنبيه غير موجود أو لا يخصك.\n\n");
+    await edit(env, chat, messageId, prefix + view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "my_ads") {
+    const view = await userAdsView(env, id, lang);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "sponsored_ad") {
+    await clearState(env, id);
+    const view = await sponsoredAdView(env, lang);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adreq_plan_")) {
+    const planId = Number(data.slice("adreq_plan_".length));
+    if (!Number.isInteger(planId) || planId <= 0) return;
+
+    const plan = await database(env).prepare("SELECT * FROM ad_plans WHERE id=? AND active=1").bind(planId).first();
+    if (!plan) {
+      await edit(env, chat, messageId, lang === "en" ? "⚠️ This plan is unavailable." : "⚠️ هذه الباقة غير متاحة حالياً.", actionBar(lang, { back: "sponsored_ad", cancel: false, includeHome: true }));
+      return;
+    }
+
+    await setState(env, id, "ad_req_text", {
+      plan_id: plan.id,
+      duration_label: plan.label,
+      duration_hours: plan.duration_hours,
+      price_text: plan.price_text
+    });
+
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en"
+        ? `📝 <b>Sponsored Ad Request — Step 1</b>\nDuration: <b>${esc(plan.label)}</b> (${plan.duration_hours}h)\nPrice: <b>${esc(plan.price_text)}</b>\n\nSend the ad text you want to publish:`
+        : `📝 <b>طلب إعلان ممول — الخطوة 1</b>\nالمدة: <b>${esc(plan.label)}</b> (${plan.duration_hours} ساعة)\nالسعر: <b>${esc(plan.price_text)}</b>\n\nأرسل الآن نص الإعلان الذي تريد نشره:`,
+      actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true })
+    );
+    return;
+  }
+
+  if (data === "ad_skip_url") {
+    const st = await getState(env, id);
+    if (!st) {
+      await edit(env, chat, messageId, lang === "en" ? "⚠️ This ad session has expired. Please start a new request." : "⚠️ انتهت جلسة الإعلان. ابدأ طلباً جديداً من قائمة الإعلانات.", actionBar(lang, { back: "sponsored_ad", retry: "sponsored_ad", cancel: false, includeHome: true }));
+      return;
+    }
+    // Telegram may deliver an old/retried callback after the next step was already saved.
+    // Resume the current step instead of incorrectly declaring the whole session expired.
+    if (st.state === "ad_req_url") {
+      await setState(env, id, "ad_req_phone", { ...st.data, ad_url: "" });
+    } else if (!["ad_req_phone", "ad_req_location", "ad_req_photos"].includes(st.state)) {
+      await edit(env, chat, messageId, lang === "en" ? "⚠️ This ad request is no longer active. Please start a new request." : "⚠️ طلب الإعلان هذا لم يعد نشطاً. ابدأ طلباً جديداً من قائمة الإعلانات.", actionBar(lang, { back: "sponsored_ad", retry: "sponsored_ad", cancel: false, includeHome: true }));
+      return;
+    }
+    const current = await getState(env, id);
+    if (current?.state === "ad_req_phone") {
+      await send(env, chat, "📱 <b>الخطوة 3: رقم الهاتف للتواصل (اختياري)</b>\nاضغط على زر <b>مشاركة رقم الهاتف</b> بالأسفل أو اختر <b>تخطي</b>:", {
+        keyboard: [[{ text: "📱 مشاركة رقم الهاتف", request_contact: true }], [{ text: "⏭ تخطي رقم الهاتف" }]], resize_keyboard: true, one_time_keyboard: true
+      });
+    } else if (current?.state === "ad_req_location") {
+      await send(env, chat, "📍 <b>الخطوة 4: مشاركة الموقع الجغرافي (اختياري)</b>\nاضغط على زر <b>مشاركة الموقع</b> بالأسفل أو اختر <b>تخطي</b>:", {
+        keyboard: [[{ text: "📍 مشاركة الموقع", request_location: true }], [{ text: "⏭ تخطي الموقع" }]], resize_keyboard: true, one_time_keyboard: true
+      });
+    } else if (current?.state === "ad_req_photos") {
+      await send(env, chat, "🖼 <b>الخطوة 5: صور الإعلان (اختياري)</b>\nأرسل حتى 5 صور أو اضغط على زر تخطي الصور وإرسال الطلب.", { inline_keyboard: [[{ text: "⏭ تخطي الصور وإرسال الطلب", callback_data: "ad_finish_photos" }]] });
+    }
+    return;
+  }
+
+  if (data === "ad_clear_photos") {
+    const st = await getState(env, id);
+    if (!st || st.state !== "ad_req_photos") return;
+    await setState(env, id, "ad_req_photos", { ...st.data, photos: [] });
+    const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
+    await edit(env, chat, messageId, "🗑 تم مسح الصور المرفقة. أرسل صوراً جديدة أو اضغط على <b>تخطي الصور وإرسال الطلب</b>:", {
+      inline_keyboard: [
+        [{ text: "⏭ تخطي الصور وإرسال الطلب", callback_data: "ad_finish_photos" }],
+        ...bar.inline_keyboard
+      ]
+    });
+    return;
+  }
+
+  if (data === "ad_finish_photos") {
+    const st = await getState(env, id);
+    if (st?.state === "ad_payment_tx" || st?.state === "ad_submitting") {
+      await edit(env, chat, messageId, lang === "en" ? "✅ Your ad request is already being submitted or was submitted. Please wait for the payment step." : "✅ طلب إعلانك قيد الإرسال أو تم إرساله بالفعل. انتظر ظهور خطوة الدفع.", actionBar(lang, { back: "sponsored_ad", cancel: false, includeHome: true }));
+      return;
+    }
+    if (!st || st.state !== "ad_req_photos") {
+      await edit(env, chat, messageId, lang === "en" ? "⚠️ This ad request is no longer active. Please start a new request." : "⚠️ طلب الإعلان هذا لم يعد نشطاً. ابدأ طلباً جديداً من قائمة الإعلانات.", actionBar(lang, { back: "sponsored_ad", retry: "sponsored_ad", cancel: false, includeHome: true }));
+      return;
+    }
+    await setState(env, id, "ad_submitting", st.data);
+    await finalizeAdRequest(env, chat, id, st.data, lang);
+    return;
+  }
+
+  if (data === "sham_exchange") {
+    await clearState(env, id);
+    const shamLink = String(await setting(env, "sham_cash_link", "") || "").trim();
+    const kb = currencyPicker("shamc", lang, false, "home", null, false);
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en"
+        ? `💸 <b>Sham Cash Exchange</b>\n━━━━━━━━━━━━━━━━━━\n🔗 <b>Official Sham Cash account/link:</b>\n<code>${esc(shamLink)}</code>\n\n1️⃣ Choose currency below.\n2️⃣ Send funds to the Sham Cash account above.\n3️⃣ Send amount, transaction ID, and receiving details.\n\nChoose currency now:`
+        : `💸 <b>تصريف العملات عبر شام كاش (Sham Cash)</b>\n━━━━━━━━━━━━━━━━━━\n🔗 <b>حساب / رابط شام كاش المعتمد للإرسال:</b>\n<code>${esc(shamLink)}</code>\n\n📌 <b>خطوات التحويل:</b>\n1️⃣ اختر العملة التي تريد تصريفها من الأسفل.\n2️⃣ أرسل المبلغ على حساب شام كاش أعلاه.\n3️⃣ أرسل المبلغ ورقم العملية وبيانات استلامك ليقوم المدير بإرسال المبلغ إليك.\n\nاختر العملة الآن:`,
+      kb
+    );
+    return;
+  }
+
+  if (data.startsWith("shamc_")) {
+    const code = data.slice(6).toUpperCase();
+    if (!CURRENCIES[code]) return;
+    const shamLink = String(await setting(env, "sham_cash_link", "") || "").trim();
+    await setState(env, id, "sham_sent_amount", { currency_code: code });
+    await edit(
+      env,
+      chat,
+      messageId,
+      `💸 <b>تصريف عملة ${esc(code)} عبر شام كاش</b>
+━━━━━━━━━━━━━━━━━━
+🔗 أرسل المبلغ إلى حساب شام كاش التالي:
+<code>${esc(shamLink)}</code>
+
+✍️ <b>الخطوة 2:</b> أرسل الآن المبلغ الذي قمت بتحويله (مثال: 100 ${esc(code)}):`,
+      actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true })
+    );
+    return;
+  }
+
+  if (data === "make_bot") {
+    const devText = await setting(env, "bot_dev_contact", "لطلب صناعة بوت خاص تواصل مع الإدارة: @DCo_Sy");
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en"
+        ? `🤖 <b>Order Custom Bot</b>\n━━━━━━━━━━━━━━━━━━\n${esc(devText)}`
+        : `🤖 <b>طلب صناعة بوت خاص</b>\n━━━━━━━━━━━━━━━━━━\n${esc(devText)}`,
+      actionBar(lang, { back: "hub_bots", cancel: false, includeHome: true })
+    );
+    return;
+  }
+
+  if (data === "my_bots") {
+    const view = await myBotsView(env, lang);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "support_bot") {
+    const supBotText = await setting(env, "support_bot_text", "💝 لدعم استمرار وتطوير البوت تواصل مع الإدارة: @DCo_Sy");
+    await edit(
+      env,
+      chat,
+      messageId,
+      lang === "en"
+        ? `💝 <b>Support Bot</b>\n━━━━━━━━━━━━━━━━━━\n${esc(supBotText)}`
+        : `💝 <b>دعم البوت</b>\n━━━━━━━━━━━━━━━━━━\n${esc(supBotText)}`,
+      actionBar(lang, { back: "hub_help", cancel: false, includeHome: true })
+    );
+    return;
+  }
+
+  if (data === "faq") {
+    await edit(env, chat, messageId, await faqText(env, lang), actionBar(lang, { back: "hub_help", cancel: false, includeHome: true }));
+    return;
+  }
+
+  if (data === "contact") {
+    await edit(env, chat, messageId, await contactText(env), actionBar(lang, { back: "hub_help", cancel: false, includeHome: true }));
+    return;
+  }
+
+  if (data === "support") {
+    await setState(env, id, "support_message");
+    await edit(env, chat, messageId, lang === "en" ? "💬 <b>Support</b>\nWrite your message and we will forward it to admin." : "💬 <b>الدعم الفني</b>\nاكتب رسالتك وسنقوم بإرسالها إلى الإدارة.", actionBar(lang, { back: "hub_help", cancel: true, includeHome: true }));
+    return;
+  }
+
+  if (data === "language") {
+    const bar = actionBar(lang, { back: "hub_settings", cancel: false, includeHome: true });
+    await edit(env, chat, messageId, "اختر اللغة / Choose language:", {
+      inline_keyboard: [
+        [
+          { text: "العربية 🇸🇾", callback_data: "lang_ar" },
+          { text: "English 🇬🇧", callback_data: "lang_en" }
+        ],
+        ...bar.inline_keyboard
+      ]
+    });
+    return;
+  }
+
+  if (data === "lang_ar" || data === "lang_en") {
+    const l = data === "lang_en" ? "en" : "ar";
+    await database(env).prepare("UPDATE users SET language=? WHERE telegram_id=?").bind(l, String(id)).run();
+    await showHome(env, chat, l, messageId);
+    return;
+  }
+
+  if (data === "share") {
+    const link = await botLink(env);
+    const shareText = lang === "en" ? "Track exchange and gold rates in Syria via Syria Cash" : "تابع أسعار العملات والذهب في سوريا عبر Syria Cash";
+    const whatsAppLink = await createWhatsAppShareLink(env, publicOrigin, `${shareText}\n\n${link}`);
+    const bar = actionBar(lang, { back: "hub_settings", cancel: false, includeHome: true });
+    await edit(env, chat, messageId, lang === "en" ? "📤 <b>Share Syria Cash</b>" : "📤 <b>شارك Syria Cash</b>", {
+      inline_keyboard: [
+        [{
+          text: lang === "en" ? "📤 Share Bot on Telegram" : "📤 مشاركة البوت على تيليجرام",
+          url: `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(shareText)}`
+        }],
+        [{
+          text: lang === "en" ? "🟢 Share Bot on WhatsApp" : "🟢 مشاركة البوت على واتساب",
+          url: whatsAppLink
+        }],
+        ...bar.inline_keyboard
+      ]
+    });
+    return;
+  }
+
+  if (data.startsWith("adm_") && !admin) {
+    await send(env, chat, "⛔ غير مصرح لك باستخدام لوحة الإدارة.");
+    return;
+  }
+
+  if (data === "adm_panel") {
+    await clearState(env, id);
+    await edit(env, chat, messageId, "🛠 <b>لوحة إدارة Syria Cash</b>\nاختر الإجراء:", await adminKeyboard(env));
+    return;
+  }
+
+  if (data === "adm_users") {
+    await clearState(env, id);
+    const view = await adminUsersView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_ban_prompt") {
+    await setState(env, id, "admin_ban_user");
+    await edit(env, chat, messageId, "🚫 <b>حظر مستخدم</b>\nأرسل معرف المستخدم (والسبب اختيارياً):\n<code>معرف_المستخدم | السبب</code>\nمثال: <code>123456789 | مخالفة</code>", {
+      inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_users" }]]
+    });
+    return;
+  }
+
+  if (data === "adm_unban_prompt") {
+    await setState(env, id, "admin_unban_user");
+    await edit(env, chat, messageId, "♻️ <b>رفع الحظر عن مستخدم</b>\nأرسل معرف المستخدم (Telegram ID):", {
+      inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_users" }]]
+    });
+    return;
+  }
+
+  if (data === "adm_rm_user_prompt") {
+    await setState(env, id, "admin_remove_user");
+    await edit(env, chat, messageId, "🗑 <b>إزالة مستخدم نهائياً</b>\nأرسل معرف المستخدم (Telegram ID) لإزالته وحذف حالته وتنبيهاته:", {
+      inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_users" }]]
+    });
+    return;
+  }
+
+  if (data.startsWith("adm_ban_confirm_")) {
+    const targetId = data.slice("adm_ban_confirm_".length);
+    if (!/^\d+$/.test(targetId)) return;
+    await edit(
+      env,
+      chat,
+      messageId,
+      `⚠️ <b>تأكيد حظر المستخدم</b>\nهل أنت متأكد من حظر المستخدم <code>${esc(targetId)}</code>؟\nيمكنك أيضاً إرسال <code>${esc(targetId)} | السبب</code> لتحديد سبب مخصص.`,
+      {
+        inline_keyboard: [
+          [
+            { text: "🚫 تأكيد الحظر الآن", callback_data: `adm_ban_${targetId}` },
+            { text: "⬅️ إلغاء", callback_data: "adm_users" }
+          ]
+        ]
+      }
+    );
+    return;
+  }
+
+  if (data.startsWith("adm_ban_")) {
+    const targetId = data.slice("adm_ban_".length);
+    const res = await banUser(env, targetId, "محظور من قبل الإدارة");
+    const view = await adminUsersView(env);
+    const prefix = res.ok ? `🚫 تم حظر المستخدم <code>${esc(targetId)}</code>.\n\n` : `⚠️ ${esc(res.error)}\n\n`;
+    await edit(env, chat, messageId, prefix + view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_unban_")) {
+    const targetId = data.slice("adm_unban_".length);
+    const res = await unbanUser(env, targetId);
+    const view = await adminUsersView(env);
+    const prefix = res.ok ? `♻️ تم رفع الحظر عن <code>${esc(targetId)}</code>.\n\n` : `⚠️ ${esc(res.error)}\n\n`;
+    await edit(env, chat, messageId, prefix + view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_rm_user_")) {
+    const targetId = data.slice("adm_rm_user_".length);
+    const res = await removeUser(env, targetId);
+    const view = await adminUsersView(env);
+    const prefix = res.ok ? `🗑 تمت إزالة المستخدم <code>${esc(targetId)}</code>.\n\n` : `⚠️ ${esc(res.error)}\n\n`;
+    await edit(env, chat, messageId, prefix + view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_features") {
+    const view = await adminFeaturesView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_feat_tog_")) {
+    const key = data.slice("adm_feat_tog_".length);
+    if (!FEATURES[key]) return;
+    const cur = await isFeatureEnabled(env, key);
+    const next = cur ? "0" : "1";
+    await putSetting(env, FEATURES[key][2], next);
+    await log(env, "feature_toggle", `${key}=${next}`);
+    const view = await adminFeaturesView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_feat_all_1" || data === "adm_feat_all_0") {
+    const next = data.endsWith("_1") ? "1" : "0";
+    await database(env).batch(
+      Object.keys(FEATURES).map(k =>
+        database(env).prepare(`
+          INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
+          ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+        `).bind(FEATURES[k][2], next, now())
+      )
+    );
+    SETTINGS_CACHE.clear();
+    await log(env, "feature_toggle_all", `all=${next}`);
+    const view = await adminFeaturesView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_stats") {
+    await edit(env, chat, messageId, await adminStats(env, false), await adminKeyboard(env));
+    return;
+  }
+
+  if (data === "adm_ad_stats") {
+    const view = await adminAdStatsView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_ad_delete_menu") {
+    const view = await adminAdDeleteMenuView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_del_ad_")) {
+    const adId = Number(data.slice("adm_del_ad_".length));
+    if (!Number.isInteger(adId) || adId <= 0) return;
+    const ok = await deleteAdRequestCompletely(env, adId);
+    const view = await adminAdDeleteMenuView(env);
+    const msg = ok ? `✅ تم حذف الإعلان/الطلب #${adId} نهائياً.\n\n` : `⚠️ الإعلان #${adId} غير موجود.\n\n`;
+    await edit(env, chat, messageId, msg + view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_reset_db_confirm") {
+    await edit(
+      env,
+      chat,
+      messageId,
+      "⚠️ <b>تحذير خطير: تصفير قواعد البيانات</b>\n━━━━━━━━━━━━━━━━━━\nسيؤدي هذا الإجراء إلى حذف:\n• المستخدمين والنشاط\n• أسعار العملات والذهب\n• طلبات الإعلانات والسجلات المالية\n• التنبيهات ورسائل الدعم وسجلات الإدارة\n\n(سيتم الإبقاء على الباقات والأسئلة الشائعة وبوتاتي والإعدادات الأساسية).\n\nهل أنت متأكد تماماً من المتابعة؟",
+      {
+        inline_keyboard: [
+          [
+            { text: "🔥 نعم، صفّر قواعد البيانات الآن", callback_data: "adm_reset_db_execute" },
+            { text: "⬅️ إلغاء والرجوع", callback_data: "adm_panel" }
+          ]
+        ]
+      }    );
+    return;
+  }
+
+  if (data === "adm_reset_db_execute") {
+    await resetOperationalDatabase(env);
+    await edit(
+      env,
+      chat,
+      messageId,
+      "✅ <b>تم تصفير البيانات التشغيلية لقواعد البيانات بنجاح.</b>",
+      await adminKeyboard(env)
+    );
+    return;
+  }
+
+  if (data === "adm_logs") {
+    await edit(env, chat, messageId, await adminLogs(env), await adminKeyboard(env));
+    return;
+  }
+
+  if (data === "adm_fluct_toggle") {
+    const next = (await setting(env, "fluct_alert_enabled", "1")) === "1" ? "0" : "1";
+    await putSetting(env, "fluct_alert_enabled", next);
+    await log(env, "fluct_toggle", `enabled=${next}`);
+    await edit(
+      env,
+      chat,
+      messageId,
+      next === "1" ? "📈 تم تفعيل النشر التلقائي لتقلب أسعار الصرف في القناة." : "📉 تم إيقاف النشر التلقائي لتقلب أسعار الصرف.",
+      await adminKeyboard(env)
+    );
+    return;
+  }
+
+  if (data === "adm_fluct_cfg") {
+    await setState(env, id, "admin_fluct_cfg");
+    const curPct = await setting(env, "fluct_min_pct", "1.0");
+    const curCd = await setting(env, "fluct_cooldown_min", "30");
+    await edit(
+      env,
+      chat,
+      messageId,
+      `⚡ <b>إعدادات نشر تقلب أسعار الصرف</b>\nالنسبة الحالية: <b>${esc(curPct)}%</b> | الفاصل الزمني: <b>${esc(curCd)} دقيقة</b>\n\nأرسل القيم الجديدة بهذا الشكل:\n<code>نسبة_التقلب | دقائق_الانتظار</code>\nمثال: <code>1.5 | 30</code>`,
+      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]] }
+    );
+    return;
+  }
+
+  if (data === "adm_broadcast") {
+    await setState(env, id, "admin_broadcast");
+    await edit(env, chat, messageId, "📣 أرسل نص الإعلان الآن:", {
+      inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+    });
+    return;
+  }
+
+  if (data === "adm_sync") {
+    const r = await syncSafe(env, true);
+    await edit(env, chat, messageId, r.ok ? `✅ تم التحديث: ${r.currencies} عملة و${r.gold} عيار ذهب.` : `❌ ${esc(r.error)}`, await adminKeyboard(env));
+    return;
+  }
+
+  if (data === "adm_auto" || data === "adm_manual") {
+    const mode = data === "adm_auto" ? "auto" : "manual";
+    await putSetting(env, "price_mode", mode);
+    await log(env, "mode", mode);
+    await checkAlerts(env);
+    await edit(env, chat, messageId, `تم ضبط الوضع إلى <b>${mode}</b>.`, await adminKeyboard(env));
+    return;
+  }
+
+  if (data === "adm_setrate") {
+    await setState(env, id, "admin_rate");
+    await edit(env, chat, messageId, "أرسل بيانات السعر بهذا الشكل:\n\n<code>USD 12000 12500</code>\n\nالترتيب: رمز العملة، سعر الشراء، سعر المبيع.", {
+      inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+    });
+    return;
+  }
+
+  if (data === "adm_setgold") {
+    await setState(env, id, "admin_gold");
+    await edit(env, chat, messageId, "أرسل بيانات الذهب بهذا الشكل:\n\n<code>21 1500000</code>\n\nالترتيب: العيار، سعر الغرام بالليرة السورية.", {
+      inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+    });
+    return;
+  }
+
+  if (data === "adm_fsub_toggle") {
+    const next = (await setting(env, "force_sub_enabled", "0")) === "1" ? "0" : "1";
+    await putSetting(env, "force_sub_enabled", next);
+    await log(env, "force_sub_toggle", `enabled=${next}`);
+    await edit(
+      env,
+      chat,
+      messageId,
+      next === "1" ? "🔒 تم تفعيل الاشتراك الإجباري في القناة." : "🔓 تم إيقاف الاشتراك الإجباري في القناة.",
+      await adminKeyboard(env)
+    );
+    return;
+  }
+
+  if (data === "adm_fsub_edit") {
+    await setState(env, id, "admin_fsub_channel");
+    const curCh = await setting(env, "force_sub_channel", "@DCo_Sy");
+    const curUrl = await setting(env, "force_sub_url", CHANNEL_DEFAULT);
+    await edit(
+      env,
+      chat,
+      messageId,
+      `📢 <b>تعديل قناة الاشتراك الإجباري</b>\nالحالية: <code>${esc(curCh)}</code>\nالرابط: ${esc(curUrl)}\n\nأرسل المعرف والرابط بهذا الشكل (يجب أن يكون البوت مشرفاً في القناة):\n<code>@ChannelUsername | https://t.me/ChannelUsername</code>`,
+      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]] }
+    );
+    return;
+  }
+
+  if (data === "adm_my_bots") {
+    await setState(env, id, "admin_add_bot");
+    const view = await adminMyBotsView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_del_bot_")) {
+    const botId = Number(data.slice("adm_del_bot_".length));
+    if (!Number.isInteger(botId) || botId <= 0) return;
+    await database(env).prepare("UPDATE my_bots SET active=0 WHERE id=?").bind(botId).run();
+    await log(env, "my_bot_del", `id=${botId}`);
+    const view = await adminMyBotsView(env);
+    await edit(env, chat, messageId, `✅ تم حذف البوت #${botId}.\n\n` + view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_bot_dev") {
+    await setState(env, id, "admin_bot_dev");
+    const cur = await setting(env, "bot_dev_contact", "");
+    await edit(
+      env,
+      chat,
+      messageId,
+      `🤖 <b>تعديل نص ورابط زر «اطلب صناعة بوت»</b>\nالحالي:\n<i>${esc(cur)}</i>\n\nأرسل النص الجديد مع معرفك أو رابط التواصل:`,
+      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]] }
+    );
+    return;
+  }
+
+  if (data === "adm_sham_link") {
+    await setState(env, id, "admin_sham_link");
+    const cur = await setting(env, "sham_cash_link", "");
+    await edit(
+      env,
+      chat,
+      messageId,
+      `🔗 <b>تعديل رابط/حساب شام كاش</b>\nالحالي:\n<code>${esc(cur)}</code>\n\nأرسل رابط شام كاش أو رقم الحساب الجديد:`,
+      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]] }
+    );
+    return;
+  }
+
+  if (data === "adm_sham_reqs") {
+    const view = await adminShamRequestsView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_sham_ok_")) {
+    const exId = Number(data.slice("adm_sham_ok_".length));
+    if (!Number.isInteger(exId) || exId <= 0) return;
+    await setState(env, id, "admin_sham_complete", { ex_id: exId });
+    await edit(
+      env,
+      chat,
+      messageId,
+      `✅ <b>اعتماد طلب تصريف شام كاش #${exId}</b>\n\nأرسل الآن المبلغ الذي قمت بتحويله للعميل (ويمكنك إضافة ملاحظة بعد علامة | ):\nمثال:\n<code>1,250,000 ل.س | تم التحويل عبر شام كاش</code>`,
+      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_sham_reqs" }]] }
+    );
+    return;
+  }
+
+  if (data.startsWith("adm_sham_no_")) {
+    const exId = Number(data.slice("adm_sham_no_".length));
+    if (!Number.isInteger(exId) || exId <= 0) return;
+    const res = await processShamDecision(env, exId, "reject");
+    const view = await adminShamRequestsView(env);
+    const prefix = res.ok ? `❌ تم رفض الطلب #${exId}.\n\n` : `⚠️ ${esc(res.error)}\n\n`;
+    await edit(env, chat, messageId, prefix + view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_maint_toggle") {
+    const next = (await setting(env, "maintenance_mode", "0")) === "1" ? "0" : "1";
+    await putSetting(env, "maintenance_mode", next);
+    await log(env, "maintenance_toggle", `mode=${next}`);
+    await edit(
+      env,
+      chat,
+      messageId,
+      next === "1" ? "🔴 تم تفعيل وضع الصيانة للمستخدمين العاديين." : "🟢 تم إيقاف وضع الصيانة.",
+      await adminKeyboard(env)
+    );
+    return;
+  }
+
+  if (data === "adm_maint_msg") {
+    await setState(env, id, "admin_maint_msg");
+    const cur = await setting(env, "maintenance_msg", "البوت قيد الصيانة حالياً، يرجى المحاولة لاحقاً.");
+    await edit(
+      env,
+      chat,
+      messageId,
+      `✏️ <b>تعديل رسالة الصيانة</b>\nالرسالة الحالية:\n<i>${esc(cur)}</i>\n\nأرسل الرسالة الجديدة الآن:`,
+      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]] }
+    );
+    return;
+  }
+
+  if (data === "adm_ad_toggle") {
+    const next = (await setting(env, "ad_enabled", "0")) === "1" ? "0" : "1";
+    await putSetting(env, "ad_enabled", next);
+    await log(env, "ad_toggle", `enabled=${next}`);
+    await edit(
+      env,
+      chat,
+      messageId,
+      next === "1" ? "📢 تم تفعيل الإعلان الممول." : "🔕 تم إيقاف الإعلان الممول.",
+      await adminKeyboard(env)
+    );
+    return;
+  }
+
+  if (data === "adm_ad_edit") {
+    await setState(env, id, "admin_ad_text");
+    const curPromo = await setting(env, "ad_promo_text", "");
+    await edit(
+      env,
+      chat,
+      messageId,
+      `📝 <b>تعديل النص التحفيزي الثابت للمعلنين</b>\nالنص الحالي:\n<i>${esc(curPromo)}</i>\n\nأرسل النص التحفيزي الجديد الآن:`,
+      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]] }
+    );
+    return;
+  }
+
+  if (data === "adm_ad_plans") {
+    await setState(env, id, "admin_ad_plan");
+    const view = await adminAdPlansView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_edit_plan_")) {
+    const planId = Number(data.slice("adm_edit_plan_".length));
+    if (!Number.isInteger(planId) || planId <= 0) return;
+    const plan = await database(env).prepare("SELECT * FROM ad_plans WHERE id=? AND active=1").bind(planId).first();
+    if (!plan) {
+      const view = await adminAdPlansView(env);
+      await edit(env, chat, messageId, "⚠️ الباقة غير موجودة أو تم حذفها.\n\n" + view.text, view.keyboard);
+      return;
+    }
+    await setState(env, id, "admin_edit_ad_plan", { plan_id: planId });
+    await edit(
+      env,
+      chat,
+      messageId,
+      `✏️ <b>تعديل باقة الإعلان #${planId}</b>\n━━━━━━━━━━━━━━━━━━\nالبيانات الحالية:\n• التسمية: <b>${esc(plan.label)}</b>\n• المدة: <b>${plan.duration_hours}</b> ساعة\n• السعر: <b>${esc(plan.price_text)}</b>\n\nأرسل البيانات الجديدة بهذا الشكل:\n<code>التسمية | عدد_الساعات | السعر</code>\nمثال: <code>${esc(plan.label)} | ${plan.duration_hours} | ${esc(plan.price_text)}</code>`,
+      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_ad_plans" }]] }
+    );
+    return;
+  }
+
+  if (data.startsWith("adm_del_plan_")) {
+    const planId = Number(data.slice("adm_del_plan_".length));
+    if (!Number.isInteger(planId) || planId <= 0) return;
+    await database(env).prepare("UPDATE ad_plans SET active=0 WHERE id=?").bind(planId).run();
+    await log(env, "ad_plan_del", `id=${planId}`);
+    const view = await adminAdPlansView(env);
+    await edit(env, chat, messageId, `✅ تم حذف الباقة #${planId}.\n\n` + view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_ad_reqs") {
+    const view = await adminAdRequestsView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_ad_payok_")) {
+    const reqId = Number(data.slice("adm_ad_payok_".length));
+    if (!Number.isInteger(reqId) || reqId <= 0) return;
+    const row = await database(env).prepare("SELECT * FROM ad_requests WHERE id=? AND status='payment_review'").bind(reqId).first();
+    if (!row) { await edit(env, chat, messageId, "⚠️ الطلب غير موجود أو تمت معالجة الدفع مسبقاً.", await adminKeyboard(env)); return; }
+    const upd = await database(env).prepare("UPDATE ad_requests SET status='pending' WHERE id=? AND status='payment_review'").bind(reqId).run();
+    if (!upd.meta?.changes) { await edit(env, chat, messageId, "⚠️ تمت معالجة الطلب مسبقاً.", await adminKeyboard(env)); return; }
+    await log(env, "ad_payment_confirmed", `id=${reqId};tx=${row.payment_tx_id}`);
+    await send(env, row.telegram_id, `✅ <b>تم تأكيد دفع إعلانك #${reqId}</b>\nأصبح إعلانك الآن قيد مراجعة المحتوى من الإدارة.`).catch(() => {});
+    await edit(env, chat, messageId, `✅ تم تأكيد دفع الإعلان #${reqId}. أصبح الآن ضمن طلبات مراجعة المحتوى.`, await adminKeyboard(env));
+    return;
+  }
+
+  if (data.startsWith("adm_ad_payno_")) {
+    const reqId = Number(data.slice("adm_ad_payno_".length));
+    if (!Number.isInteger(reqId) || reqId <= 0) return;
+    const row = await database(env).prepare("SELECT * FROM ad_requests WHERE id=? AND status='payment_review'").bind(reqId).first();
+    if (!row) { await edit(env, chat, messageId, "⚠️ الطلب غير موجود أو تمت معالجة الدفع مسبقاً.", await adminKeyboard(env)); return; }
+    const upd = await database(env).prepare("UPDATE ad_requests SET status='payment_rejected' WHERE id=? AND status='payment_review'").bind(reqId).run();
+    if (!upd.meta?.changes) { await edit(env, chat, messageId, "⚠️ تمت معالجة الطلب مسبقاً.", await adminKeyboard(env)); return; }
+    await log(env, "ad_payment_rejected", `id=${reqId};tx=${row.payment_tx_id}`);
+    await send(env, row.telegram_id, `❌ تعذر تأكيد دفع إعلانك #${reqId}. يرجى مراجعة رقم العملية والتواصل مع الإدارة.`).catch(() => {});
+    await edit(env, chat, messageId, `❌ تم رفض إثبات الدفع للطلب #${reqId}.`, await adminKeyboard(env));
+    return;
+  }
+
+  if (data.startsWith("adm_ad_approve_")) {
+    const reqId = Number(data.slice("adm_ad_approve_".length));
+    if (!Number.isInteger(reqId) || reqId <= 0) return;
+    const res = await processAdDecision(env, reqId, "approve");
+    const view = await adminAdRequestsView(env);
+    const chNote = res.channelPublished
+      ? " في القناة"
+      : ` (⚠️ لم يُنشر في القناة: ${esc(res.channelError || "تحقق من القناة وصلاحيات البوت")})`;
+    const prefix = res.ok
+      ? `✅ تم اعتماد الإعلان #${reqId}${chNote} وجدولة الإذاعة لـ (${res.queuedTargets}) مشترك (مهمة #${res.jobId}).\n\n`
+      : `⚠️ ${esc(res.error)}\n\n`;
+    await edit(env, chat, messageId, prefix + view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_ad_reject_")) {
+    const reqId = Number(data.slice("adm_ad_reject_".length));
+    if (!Number.isInteger(reqId) || reqId <= 0) return;
+    const res = await processAdDecision(env, reqId, "reject");
+    const view = await adminAdRequestsView(env);
+    const prefix = res.ok ? `❌ تم رفض الطلب #${reqId}.\n\n` : `⚠️ ${esc(res.error)}\n\n`;
+    await edit(env, chat, messageId, prefix + view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_menu_toggle") {
+    const next = (await setting(env, "show_menu", "1")) === "1" ? "0" : "1";
+    await putSetting(env, "show_menu", next);
+    await log(env, "menu_toggle", `show_menu=${next}`);
+    await edit(
+      env,
+      chat,
+      messageId,
+      next === "1" ? "👁 تم إظهار قائمة المستخدم الرئيسية." : "🙈 تم إخفاء قائمة المستخدم الرئيسية وسيظهر زر «إظهار القائمة».",
+      await adminKeyboard(env)
+    );
+    return;
+  }
+
+  if (data === "adm_contact") {
+    await edit(env, chat, messageId, "اختر ما تريد تعديله:", {
+      inline_keyboard: [
+        [{ text: "📞 معلومات التواصل العامة", callback_data: "adm_contact_main" }],
+        [{ text: "💝 نص زر دعم البوت", callback_data: "adm_support_bot_edit" }],
+        [{ text: "⬅️ رجوع", callback_data: "adm_panel" }]
+      ]
+    });
+    return;
+  }
+
+  if (data === "adm_contact_main") {
+    await setState(env, id, "admin_contact");
+    await edit(env, chat, messageId, "أرسل معلومات التواصل الجديدة:", {
+      inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+    });
+    return;
+  }
+
+  if (data === "adm_support_bot_edit") {
+    await setState(env, id, "admin_support_bot");
+    await edit(env, chat, messageId, "أرسل النص الجديد لزر «دعم البوت»:", {
+      inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+    });
+    return;
+  }
+
+  if (data === "adm_faq") {
+    await setState(env, id, "admin_faq");
+    await edit(env, chat, messageId, "أرسل السؤال والجواب بهذا الشكل:\n\n<code>السؤال | الجواب</code>\n\nستتم إضافة سؤال جديد إلى القائمة.", {
+      inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+    });
+    return;
+  }
+
+  if (data === "adm_support") {
+    await edit(env, chat, messageId, await adminSupport(env), await adminKeyboard(env));
+    return;
+  }
+
+  if (data === "adm_alerts") {
+    const view = await adminAlertsView(env, false);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data === "adm_alerts_manage") {
+    const view = await adminAlertsView(env, true);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_del_alert_")) {
+    const alertId = Number(data.slice("adm_del_alert_".length));
+    if (!Number.isInteger(alertId) || alertId <= 0) return;
+    await database(env).prepare("DELETE FROM price_alerts WHERE id=?").bind(alertId).run();
+    await log(env, "delete_alert", `id=${alertId}`);
+    const view = await adminAlertsView(env, true);
+    await edit(env, chat, messageId, `✅ تم حذف التنبيه #${alertId}.\n\n` + view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_reply_")) {
+    const target = data.slice("adm_reply_".length);
+    if (!/^\d+$/.test(target)) return;
+    await setState(env, id, "admin_reply", { target });
+    await edit(env, chat, messageId, "اكتب الرد الذي تريد إرساله إلى المستخدم.", {
+      inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
+    });
+    return;
+  }
+}
+
+async function handleUpdate(env, request, ctx) {
+  const secret = String(env.WEBHOOK_SECRET || "");
+  const headerToken = String(request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "");
+
+  if (!secret || !timingSafeEqualStr(headerToken, secret)) {
+    return json({ ok: false, error: "Unauthorized" }, 401);
+  }
+
+  const parsedUpdate = await readJsonBodyLimited(request, MAX_WEBHOOK_BODY_BYTES);
+  if (!parsedUpdate.ok) {
+    return json({ ok: false, error: parsedUpdate.error }, parsedUpdate.status);
+  }
+  const update = parsedUpdate.value;
+  if (!update || typeof update !== "object" || Array.isArray(update)) {
+    return json({ ok: false, error: "Bad request" }, 400);
+  }
+
+  const task = (async () => {
+    try {
+      if (update.callback_query) await handleCallback(env, update.callback_query, new URL(request.url).origin);
+      else await handleTelegram(env, update);
+    } catch (e) {
+      console.error("Telegram update failed", e);
+    }
+  })();
+
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(task);
+  } else {
+    await task;
+  }
+
+  return json({ ok: true });
+}
+
+function adminPage(adminPath) {
+  const safeBase = JSON.stringify(adminPath);
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Syria Cash Admin V6.8.0</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1220;color:#eef3fb;font:16px Arial;line-height:1.8}
+header{padding:22px;background:#121e32;border-bottom:1px solid #263650}
+main{max-width:1050px;margin:20px auto;padding:12px}
+.card{background:#142239;border:1px solid #293d5b;border-radius:18px;padding:18px;margin:14px 0}
+h1,h2,h3{margin:0 0 12px}
+button,input,textarea{font:inherit;border-radius:10px;padding:12px;border:1px solid #385071}
+button{background:#2878ef;color:white;border:0;cursor:pointer;margin:5px;transition:opacity .15s}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.secondary{background:#33445e}
+button.danger{background:#b91c1c}
+button.success{background:#15803d}
+input,textarea{background:#0b1729;color:white;width:100%;margin:5px 0}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{background:#0d1a2d;border-radius:12px;padding:12px}
+.stat b{display:block;font-size:20px;color:#7cb3ff}
+.item{background:#0d1a2d;border:1px solid #243854;border-radius:12px;padding:12px;margin:8px 0}
+.muted{color:#9cb0cf;font-size:14px}
+.hidden{display:none}
+#msg{padding:12px;border-radius:12px;background:#102b47;margin:10px 0;white-space:pre-line}
+@media(max-width:720px){.grid,.grid3,.stats{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Syria Cash — لوحة الإدارة V6.8.0</h1>
+  <div class="muted">إدارة الأسعار، الذهب، التقلبات، الاشتراك الإجباري، شام كاش، البوتات، الإعلانات، والأرباح (بتوقيت دمشق)</div>
+</header>
+<main>
+  <div id="msg">أدخل مفتاح الإدارة للمتابعة.</div>
+  <div id="login" class="card">
+    <h2>تسجيل الدخول</h2>
+    <input id="key" type="password" placeholder="مفتاح الإدارة">
+    <button onclick="login()">دخول</button>
+  </div>
+  <div id="panel" class="hidden">
+    <div class="card">
+      <div class="stats" id="stats"></div>
+      <div class="grid" style="margin-top:12px">
+        <button onclick="syncNow()">تحديث الأسعار الآن</button>
+        <button onclick="advanceBroadcastNow()" class="success">متابعة دفعة الإذاعة الآن</button>
+        <button onclick="setMode('auto')" class="secondary">الوضع التلقائي</button>
+        <button onclick="setMode('manual')" class="secondary">الوضع اليدوي</button>
+        <button onclick="toggleMaint()" class="danger">تبديل وضع الصيانة</button>
+        <button onclick="toggleMenu()" class="secondary">إظهار / إخفاء قائمة المستخدم</button>
+        <button onclick="toggleFluct()" class="secondary">تبديل نشر تقلبات الأسعار</button>
+        <button onclick="resetDb()" class="danger">تصفير قواعد البيانات (تشغيلي)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>إدارة المستخدمين (حظر / رفع حظر / إزالة)</h3>
+      <div class="grid">
+        <input id="u_target_id" placeholder="معرف المستخدم Telegram ID (مثال: 123456789)">
+        <input id="u_ban_reason" placeholder="سبب الحظر (اختياري)">
+      </div>
+      <div>
+        <button onclick="banUserWeb()" class="danger">حظر المستخدم</button>
+        <button onclick="unbanUserWeb()" class="success">رفع الحظر</button>
+        <button onclick="removeUserWeb()" class="secondary">إزالة المستخدم نهائياً</button>
+      </div>
+      <div id="users_list" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card">
+      <h3>إعدادات نشر تقلبات الأسعار واشتراك القناة</h3>
+      <div class="grid">
+        <input id="fluct_pct" placeholder="نسبة التقلب % (مثال: 1.5)">
+        <input id="fluct_cd" placeholder="فاصل الانتظار بالدقائق (مثال: 30)">
+        <input id="fsub_ch" placeholder="معرف القناة (مثال: @DCo_Sy)">
+        <input id="fsub_url" placeholder="رابط القناة (مثال: https://t.me/DCo_Sy)">
+      </div>
+      <button onclick="saveFluctAndFsub()">حفظ التقلبات والقناة</button>
+      <button onclick="toggleFsub()" class="secondary">تفعيل / إيقاف الاشتراك الإجباري</button>
+    </div>
+
+    <div class="card">
+      <h3>تعديل سعر عملة</h3>
+      <div class="grid3">
+        <input id="cc" placeholder="رمز العملة مثل USD">
+        <input id="buy" placeholder="سعر الشراء">
+        <input id="sell" placeholder="سعر المبيع">
+      </div>
+      <button onclick="saveRate()">حفظ السعر</button>
+    </div>
+
+    <div class="card">
+      <h3>تعديل سعر الذهب</h3>
+      <div class="grid">
+        <input id="karat" placeholder="العيار: 24 أو 22 أو 21 أو 18 أو 14">
+        <input id="gprice" placeholder="سعر الغرام بالليرة السورية">
+      </div>
+      <button onclick="saveGold()">حفظ سعر الذهب</button>
+    </div>
+
+    <div class="card">
+      <h3>إذاعة رسالة</h3>
+      <textarea id="bcast" rows="4" placeholder="نص الإذاعة"></textarea>
+      <button onclick="broadcast()">إرسال وبدء الإذاعة</button>
+    </div>
+
+    <div class="card">
+      <h3>إعدادات شام كاش وصناعة البوتات ودعم البوت</h3>
+      <input id="sham_link" placeholder="رابط أو حساب شام كاش المعتمد">
+      <button onclick="saveShamLink()">حفظ رابط شام كاش</button>
+      <textarea id="bot_dev" rows="2" placeholder="نص زر اطلب صناعة بوت"></textarea>
+      <button onclick="saveBotDev()">حفظ نص صناعة البوتات</button>
+      <textarea id="sup_bot" rows="2" placeholder="نص زر دعم البوت"></textarea>
+      <button onclick="saveSupportBot()">حفظ نص دعم البوت</button>
+    </div>
+
+    <div class="card">
+      <h3>إدارة قائمة «بوتاتي»</h3>
+      <div class="grid3">
+        <input id="mb_name" placeholder="اسم البوت">
+        <input id="mb_url" placeholder="@username أو الرابط">
+        <input id="mb_desc" placeholder="وصف مختصر">
+      </div>
+      <button onclick="addMyBot()">إضافة بوت للقائمة</button>
+      <div id="my_bots_list"></div>
+    </div>
+
+    <div class="card">
+      <h3>إدارة الإعلانات الممولة والباقات والأرباح</h3>
+      <div id="ad_revenue_box" class="item"></div>
+      <button onclick="toggleAd()" class="secondary">تفعيل / إيقاف الإعلان الممول</button>
+      <textarea id="ad_promo" rows="3" placeholder="النص التحفيزي الثابت للمعلنين"></textarea>
+      <button onclick="saveAdPromo()">حفظ النص التحفيزي</button>
+      <div class="grid3" style="margin-top:10px">
+        <input id="plan_label" placeholder="المدة (مثال: 48 ساعة)">
+        <input id="plan_hours" placeholder="عدد الساعات (مثال: 48)">
+        <input id="plan_price" placeholder="السعر (مثال: 18$)">
+      </div>
+      <button onclick="addPlan()">إضافة باقة إعلان</button>
+      <div id="ad_plans_list"></div>
+      <h4 style="margin-top:14px">طلبات الإعلان الممول المعلقة</h4>
+      <div id="ad_reqs"></div>
+      <h4 style="margin-top:14px">سجل كافة الإعلانات (حذف مباشر)</h4>
+      <div id="all_ads_list"></div>
+    </div>
+
+    <div class="card">
+      <h3>طلبات تصريف شام كاش</h3>
+      <div id="sham_reqs"></div>
+    </div>
+
+    <div class="card">
+      <h3>إضافة سؤال شائع وتعديل التواصل</h3>
+      <input id="fq" placeholder="السؤال">
+      <input id="fa" placeholder="الجواب">
+      <button onclick="addFaq()">إضافة سؤال</button>
+      <input id="contact" placeholder="معلومات التواصل">
+      <button onclick="saveContact()">حفظ التواصل</button>
+    </div>
+
+    <div class="card">
+      <h3>رسائل الدعم الجديدة</h3>
+      <div id="support"></div>
+    </div>
+
+    <div class="card">
+      <h3>السجلات ومهام الإذاعة</h3>
+      <div id="logs"></div>
+    </div>
+  </div>
+</main>
+<script>
+const BASE = ${safeBase};
+let K = "";
+let BUSY = false;
+
+const msgEl = document.getElementById("msg");
+const show = t => { msgEl.textContent = t; };
+
+async function apiCall(path, body = null) {
+  if (!K) throw Error("أدخل مفتاح الإدارة أولاً");
+  const opt = {
+    method: body ? "POST" : "GET",
+    headers: { "x-admin-key": K }
+  };
+  if (body) {
+    opt.headers["content-type"] = "application/json";
+    opt.body = JSON.stringify(body);
+  }
+  const r = await fetch(BASE + path, opt);
+  const d = await r.json();
+  if (!r.ok || !d.ok) throw Error(d.error || "فشل الطلب");
+  return d;
+}
+
+function renderList(el, rows, formatter) {
+  el.innerHTML = "";
+  if (!rows || !rows.length) {
+    el.innerHTML = '<div class="muted">لا توجد عناصر</div>';
+    return;
+  }
+  for (const x of rows) {
+    const div = document.createElement("div");
+    div.className = "item";
+    div.innerHTML = formatter(x);
+    el.appendChild(div);
+  }
+}
+
+const escHtml = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function login() {
+  K = document.getElementById("key").value.trim();
+  if (!K) return show("أدخل مفتاح الإدارة");
+  try {
+    await load();
+    document.getElementById("login").classList.add("hidden");
+    document.getElementById("panel").classList.remove("hidden");
+    show("تم تسجيل الدخول");
+  } catch (e) {
+    K = "";
+    show("خطأ: " + e.message);
+  }
+}
+
+async function load() {
+  const d = await apiCall("/data");
+  const s = d.stats;
+  document.getElementById("stats").innerHTML =
+    \`<div class="stat"><b>\${s.users}</b>المستخدمون (محظور: \${s.banned_users})</div>\` +
+    \`<div class="stat"><b>\${s.active24h}</b>نشطون 24 ساعة</div>\` +
+    \`<div class="stat"><b>\${s.alerts}</b>التنبيهات النشطة</div>\` +
+    \`<div class="stat"><b>\${s.support}</b>رسائل الدعم الجديدة</div>\` +
+    \`<div class="stat"><b>\${s.pending_ads}</b>طلبات إعلان معلقة</div>\` +
+    \`<div class="stat"><b>\${s.pending_sham}</b>طلبات شام كاش معلقة</div>\` +
+    \`<div class="stat"><b>\${s.active_broadcast_jobs}</b>مهام إذاعة جارية</div>\` +
+    \`<div class="stat"><b>\${s.uncertain_deliveries || 0}</b>إرسالات تحتاج مراجعة</div>\` +
+    \`<div class="stat"><b>\${s.mode}</b>وضع الأسعار</div>\` +
+    \`<div class="stat"><b>\${s.maintenance ? "نعم" : "لا"}</b>وضع الصيانة</div>\`;
+
+  document.getElementById("ad_revenue_box").innerHTML =
+    \`<b>إجمالي الإعلانات:</b> \${escHtml(s.total_ads)} | <b>النشطة:</b> \${escHtml(s.active_ads)} | <b>المنتهية:</b> \${escHtml(s.expired_ads)}<br>\` +
+    \`<b>المال المكتسب من الإعلانات المقبولة:</b> \${escHtml(d.ad_revenue_summary || "لا توجد إيرادات بعد")}\`;
+
+  document.getElementById("contact").value = d.contact || "";
+  document.getElementById("bot_dev").value = d.bot_dev_contact || "";
+  document.getElementById("sup_bot").value = d.support_bot_text || "";
+  document.getElementById("sham_link").value = d.sham_cash_link || "";
+  document.getElementById("ad_promo").value = d.ad_promo_text || "";
+  document.getElementById("fluct_pct").value = d.fluct_min_pct || "1.0";
+  document.getElementById("fluct_cd").value = d.fluct_cooldown_min || "30";
+  document.getElementById("fsub_ch").value = d.force_sub_channel || "@DCo_Sy";
+  document.getElementById("fsub_url").value = d.force_sub_url || "";
+
+  renderList(document.getElementById("users_list"), d.users || [], x =>
+    \`<b>\${escHtml(x.telegram_id)}</b> \${x.username ? "(@" + escHtml(x.username) + ")" : ""} — \${Number(x.is_banned) === 1 ? "🚫 محظور" : "🟢 نشط"} \${x.ban_reason ? "(" + escHtml(x.ban_reason) + ")" : ""}<br>\` +
+    (Number(x.is_banned) === 1
+      ? \`<button onclick="quickUnban('\${escHtml(x.telegram_id)}')" class="success">رفع الحظر</button>\`
+      : \`<button onclick="quickBan('\${escHtml(x.telegram_id)}')" class="danger">حظر</button>\`) +
+    \`<button onclick="quickRemoveUser('\${escHtml(x.telegram_id)}')" class="secondary">إزالة</button>\`
+  );
+
+  renderList(document.getElementById("my_bots_list"), d.my_bots || [], x =>
+    \`<b>#\${escHtml(x.id)} \${escHtml(x.name)}</b> (\${escHtml(x.username_or_url)})<div class="muted">\${escHtml(x.description || "")}</div>\` +
+    \`<button onclick="delMyBot(\${Number(x.id)})" class="danger">حذف</button>\`
+  );
+
+  renderList(document.getElementById("ad_plans_list"), d.ad_plans || [], x =>
+    \`<b>#\${escHtml(x.id)} \${escHtml(x.label)}</b> — \${escHtml(x.duration_hours)} ساعة — <b>\${escHtml(x.price_text)}</b> \` +
+    \`<button onclick="delPlan(\${Number(x.id)})" class="danger">حذف</button>\`
+  );
+
+  renderList(document.getElementById("ad_reqs"), d.ad_requests || [], x =>
+    \`<b>طلب #\${escHtml(x.id)}</b> | مستخدم: <code>\${escHtml(x.telegram_id)}</code> | المدة: <b>\${escHtml(x.duration_label)}</b> | السعر: <b>\${escHtml(x.price_text)}</b><br>\` +
+    \`النص: \${escHtml(x.ad_text)}<br>\` +
+    (x.ad_url ? \`الرابط: \${escHtml(x.ad_url)}<br>\` : "") +
+    (x.phone ? \`الهاتف: \${escHtml(x.phone)}<br>\` : "") +
+    \`<button onclick="adDecision(\${Number(x.id)},'approve')">موافقة ونشر</button>\` +
+    \`<button onclick="adDecision(\${Number(x.id)},'reject')" class="danger">رفض</button>\`
+  );
+
+  renderList(document.getElementById("all_ads_list"), d.all_ads || [], x =>
+    \`<b>#\${escHtml(x.id)}</b> [\${escHtml(x.status)}] — \${escHtml(x.duration_label)} (\${escHtml(x.price_text)}) — \${escHtml(String(x.ad_text || "").slice(0, 70))} \` +
+    (x.status === "needs_review" ? \`<div class="muted">توقف النشر بعد انقطاع غير محسوم. افحص القناة يدوياً قبل إعادة المحاولة.</div><button onclick="retryReviewedAd(\${Number(x.id)})" class="secondary">تأكيد عدم النشر وإعادة الطلب للانتظار</button>\` : \`\`) +
+    \`<button onclick="deleteAdNow(\${Number(x.id)})" class="danger">حذف</button>\`
+  );
+
+  renderList(document.getElementById("sham_reqs"), d.sham_exchanges || [], x =>
+    \`<b>طلب #\${escHtml(x.id)}</b> | العميل: <code>\${escHtml(x.telegram_id)}</code> | العملة: <b>\${escHtml(x.currency_code)}</b> | المرسل: <b>\${escHtml(x.sent_amount)}</b><br>\` +
+    \`رقم العملية: <code>\${escHtml(x.tx_id)}</code> | الاستلام: \${escHtml(x.recipient_info)}<br>\` +
+    \`<input id="sham_deliv_\${Number(x.id)}" placeholder="المبلغ المرسل للعميل (مثال: 1,250,000 ل.س)">\` +
+    \`<input id="sham_note_\${Number(x.id)}" placeholder="ملاحظة إدارية (اختياري)">\` +
+    \`<button onclick="shamComplete(\${Number(x.id)})">تأكيد وإرسال</button>\` +
+    \`<button onclick="shamReject(\${Number(x.id)})" class="danger">رفض</button>\`
+  );
+
+  renderList(document.getElementById("support"), d.support || [], x =>
+    \`<b>#\${escHtml(x.id)}</b> من <code>\${escHtml(x.telegram_id)}</code>: \${escHtml(x.message)}<br>\` +
+    \`<input id="rep_\${Number(x.id)}" placeholder="اكتب الرد">\` +
+    \`<button onclick="replySupport('\${escHtml(x.telegram_id)}',\${Number(x.id)})">إرسال الرد</button>\`
+  );
+
+  renderList(document.getElementById("logs"), d.logs || [], x =>
+    \`<b>\${escHtml(x.action)}</b>: \${escHtml(x.details || "")} <span class="muted">(\${escHtml(x.created_at_syria || x.created_at)})</span>\`
+  );
+}
+
+async function run(fn) {
+  if (BUSY) return;
+  BUSY = true;
+  document.querySelectorAll("button").forEach(b => b.disabled = true);
+  try {
+    await fn();
+  } catch (e) {
+    show("خطأ: " + e.message);
+  } finally {
+    BUSY = false;
+    document.querySelectorAll("button").forEach(b => b.disabled = false);
+  }
+}
+
+const syncNow = () => run(async () => { const d = await apiCall("/sync", {}); await load(); show("تم التحديث: " + d.currencies + " عملة و" + d.gold + " ذهب"); });
+const advanceBroadcastNow = () => run(async () => { await apiCall("/broadcast/step", {}); await load(); show("تم تنفيذ دفعة إذاعة إضافية"); });
+const setMode = mode => run(async () => { await apiCall("/mode", { mode }); await load(); show("تم تغيير الوضع إلى " + mode); });
+const toggleMaint = () => run(async () => { const d = await apiCall("/maintenance/toggle", {}); await load(); show("وضع الصيانة: " + (d.maintenance_mode === "1" ? "مفعل" : "معطل")); });
+const toggleMenu = () => run(async () => { const d = await apiCall("/menu/toggle", {}); await load(); show("قائمة المستخدم: " + (d.show_menu === "1" ? "ظاهرة" : "مخفية")); });
+const toggleFluct = () => run(async () => { const d = await apiCall("/fluct/toggle", {}); await load(); show("نشر التقلبات: " + (d.fluct_alert_enabled === "1" ? "مفعل" : "معطل")); });
+const toggleFsub = () => run(async () => { const d = await apiCall("/fsub/toggle", {}); await load(); show("الاشتراك الإجباري: " + (d.force_sub_enabled === "1" ? "مفعل" : "معطل")); });
+const toggleAd = () => run(async () => { const d = await apiCall("/ad/toggle", {}); await load(); show("الإعلان الممول: " + (d.ad_enabled === "1" ? "مفعل" : "معطل")); });
+const resetDb = () => run(async () => {
+  if (!confirm("تحذير: سيتم حذف المستخدمين والطلبات والتنبيهات والسجلات التشغيلية. هل تريد المتابعة؟")) return;
+  const confirmation = prompt("للتأكيد اكتب RESET بالحروف الإنجليزية:");
+  if (confirmation !== "RESET") return show("تم إلغاء التصفير؛ لم يتم حذف أي بيانات.");
+  await apiCall("/db/reset", {});
+  await load();
+  show("تم تصفير قواعد البيانات التشغيلية بنجاح");
+});
+
+const banUserWeb = () => run(async () => {
+  const target_id = document.getElementById("u_target_id").value.trim();
+  const reason = document.getElementById("u_ban_reason").value.trim();
+  await apiCall("/users/ban", { target_id, reason });
+  await load();
+  show("تم حظر المستخدم " + target_id);
+});
+const unbanUserWeb = () => run(async () => {
+  const target_id = document.getElementById("u_target_id").value.trim();
+  await apiCall("/users/unban", { target_id });
+  await load();
+  show("تم رفع الحظر عن " + target_id);
+});
+const removeUserWeb = () => run(async () => {
+  const target_id = document.getElementById("u_target_id").value.trim();
+  if (!confirm("إزالة المستخدم نهائياً؟")) return;
+  await apiCall("/users/remove", { target_id });
+  await load();
+  show("تمت إزالة المستخدم " + target_id);
+});
+const quickBan = target_id => run(async () => { await apiCall("/users/ban", { target_id, reason: "محظور من لوحة الإدارة" }); await load(); show("تم حظر " + target_id); });
+const quickUnban = target_id => run(async () => { await apiCall("/users/unban", { target_id }); await load(); show("تم رفع الحظر عن " + target_id); });
+const quickRemoveUser = target_id => run(async () => { if (!confirm("إزالة المستخدم نهائياً؟")) return; await apiCall("/users/remove", { target_id }); await load(); show("تمت إزالة " + target_id); });
+
+const saveFluctAndFsub = () => run(async () => {
+  await apiCall("/fluct/config", {
+    min_pct: Number(document.getElementById("fluct_pct").value.trim()),
+    cooldown_min: Number(document.getElementById("fluct_cd").value.trim())
+  });
+  await apiCall("/fsub/config", {
+    channel: document.getElementById("fsub_ch").value.trim(),
+    url: document.getElementById("fsub_url").value.trim()
+  });
+  await load();
+  show("تم حفظ إعدادات التقلبات والاشتراك الإجباري");
+});
+
+const saveRate = () => run(async () => {
+  await apiCall("/rate", {
+    code: document.getElementById("cc").value.trim().toUpperCase(),
+    buy: Number(document.getElementById("buy").value),
+    sell: Number(document.getElementById("sell").value)
+  });
+  await load();
+  show("تم حفظ السعر");
+});
+
+const saveGold = () => run(async () => {
+  await apiCall("/gold", {
+    karat: Number(document.getElementById("karat").value),
+    price_syp: Number(document.getElementById("gprice").value)
+  });
+  await load();
+  show("تم حفظ سعر الذهب");
+});
+
+const broadcast = () => run(async () => {
+  const text = document.getElementById("bcast").value.trim();
+  if (!text) return show("أدخل نص الإذاعة");
+  const d = await apiCall("/broadcast", { text });
+  document.getElementById("bcast").value = "";
+  await load();
+  show(\`تمت جدولة الإذاعة #\${d.jobId} (المُرسَل: \${d.sent} / \${d.totalTargets} - الحالة: \${d.status})\`);
+});
+
+const saveShamLink = () => run(async () => { await apiCall("/sham/link", { link: document.getElementById("sham_link").value.trim() }); await load(); show("تم حفظ رابط شام كاش"); });
+const saveBotDev = () => run(async () => { await apiCall("/bot-dev", { text: document.getElementById("bot_dev").value.trim() }); await load(); show("تم حفظ نص صناعة البوتات"); });
+const saveSupportBot = () => run(async () => { await apiCall("/support-bot", { text: document.getElementById("sup_bot").value.trim() }); await load(); show("تم حفظ نص دعم البوت"); });
+const addMyBot = () => run(async () => {
+  await apiCall("/my-bots/add", {
+    name: document.getElementById("mb_name").value.trim(),
+    username_or_url: document.getElementById("mb_url").value.trim(),
+    description: document.getElementById("mb_desc").value.trim()
+  });
+  document.getElementById("mb_name").value = "";
+  document.getElementById("mb_url").value = "";
+  document.getElementById("mb_desc").value = "";
+  await load();
+  show("تمت إضافة البوت للقائمة");
+});
+const delMyBot = id => run(async () => { await apiCall("/my-bots/delete", { id }); await load(); show("تم حذف البوت"); });
+
+const saveAdPromo = () => run(async () => { await apiCall("/ad/promo", { text: document.getElementById("ad_promo").value.trim() }); await load(); show("تم حفظ النص التحفيزي"); });
+const addPlan = () => run(async () => {
+  await apiCall("/ad/plans/add", {
+    label: document.getElementById("plan_label").value.trim(),
+    duration_hours: Number(document.getElementById("plan_hours").value),
+    price_text: document.getElementById("plan_price").value.trim()
+  });
+  document.getElementById("plan_label").value = "";
+  document.getElementById("plan_hours").value = "";
+  document.getElementById("plan_price").value = "";
+  await load();
+  show("تمت إضافة الباقة");
+});
+const delPlan = id => run(async () => { await apiCall("/ad/plans/delete", { id }); await load(); show("تم حذف الباقة"); });
+const adDecision = (id, decision) => run(async () => { const d = await apiCall("/ad/decision", { id, decision }); await load(); show(decision === "approve" ? \`تم نشر الإعلان وجدولة إذاعة مهمة #\${d.jobId || ""}\` : "تم رفض الطلب"); });
+const retryReviewedAd = id => run(async () => {
+  if (!confirm("تأكدت بنفسك من عدم نشر الإعلان في القناة؟ إذا كان قد نُشر فلا تعِد المحاولة حتى لا يتكرر.")) return;
+  await apiCall("/ads/retry-reviewed", { id });
+  await load();
+  show("أعيد الطلب إلى قائمة الانتظار بعد تأكيدك.");
+});
+const deleteAdNow = id => run(async () => { await apiCall("/ad/delete", { id }); await load(); show("تم حذف الإعلان #" + id); });
+
+const shamComplete = id => run(async () => {
+  const delivered_amount = document.getElementById("sham_deliv_" + id).value.trim();
+  const note = document.getElementById("sham_note_" + id).value.trim();
+  await apiCall("/sham/decision", { id, decision: "complete", delivered_amount, note });
+  await load();
+  show("تم إتمام طلب شام كاش #" + id);
+});
+const shamReject = id => run(async () => { await apiCall("/sham/decision", { id, decision: "reject" }); await load(); show("تم رفض طلب شام كاش #" + id); });
+
+const addFaq = () => run(async () => { await apiCall("/faq", { question: document.getElementById("fq").value.trim(), answer: document.getElementById("fa").value.trim() }); await load(); show("تمت الإضافة"); });
+const saveContact = () => run(async () => { await apiCall("/contact", { contact: document.getElementById("contact").value.trim() }); await load(); show("تم حفظ التواصل"); });
+const replySupport = (telegram_id, id) => run(async () => {
+  const message = document.getElementById("rep_" + id).value.trim();
+  if (!message) return show("اكتب الرد");
+  await apiCall("/support/reply", { telegram_id, message });
+  await load();
+  show("تم إرسال الرد");
+});
+
+if (K) {
+  document.getElementById("key").value = K;
+  login();
+}
+</script>
+</body>
+</html>`;
+}
+
+async function adminIpFingerprint(request) {
+  const ip = String(request.headers.get("CF-Connecting-IP") || "unknown").trim();
+  const bytes = new TextEncoder().encode(ip || "unknown");
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+
+async function checkAdminAuthLimit(env, request) {
+  const fingerprint = await adminIpFingerprint(request);
+  const row = await database(env).prepare("SELECT window_start, attempts FROM admin_auth_limits WHERE ip_hash=?").bind(fingerprint).first();
+  if (!row) return { allowed: true, fingerprint };
+  const started = Date.parse(row.window_start || "");
+  if (!Number.isFinite(started) || Date.now() - started >= 15 * 60 * 1000) {
+    return { allowed: true, fingerprint };
+  }
+  return { allowed: Number(row.attempts || 0) < 8, fingerprint, retryAfter: Math.max(1, Math.ceil((15 * 60 * 1000 - (Date.now() - started)) / 1000)) };
+}
+
+async function recordAdminAuthFailure(env, fingerprint) {
+  const stamp = now();
+  const cutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  await database(env).prepare(`
+    INSERT INTO admin_auth_limits(ip_hash,window_start,attempts,updated_at)
+    VALUES(?,?,1,?)
+    ON CONFLICT(ip_hash) DO UPDATE SET
+      attempts=CASE WHEN admin_auth_limits.window_start<=? THEN 1 ELSE admin_auth_limits.attempts+1 END,
+      window_start=CASE WHEN admin_auth_limits.window_start<=? THEN excluded.window_start ELSE admin_auth_limits.window_start END,
+      updated_at=excluded.updated_at
+  `).bind(fingerprint, stamp, stamp, cutoff, cutoff).run();
+}
+
+async function clearAdminAuthFailures(env, fingerprint) {
+  await database(env).prepare("DELETE FROM admin_auth_limits WHERE ip_hash=?").bind(fingerprint).run();
+}
+
+async function handleAdmin(env, request) {
+  const adminPath = getAdminPath(env);
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+
+  if (request.method === "GET" && path === adminPath) {
+    return html(adminPage(adminPath));
+  }
+
+  if (!path.startsWith(adminPath + "/")) {
+    return json({ ok: false, error: "Not found" }, 404);
+  }
+
+  const authLimit = await checkAdminAuthLimit(env, request);
+  if (!authLimit.allowed) {
+    return new Response(JSON.stringify({ ok: false, error: "تم إيقاف محاولات الدخول مؤقتاً. حاول بعد انتهاء المهلة." }), {
+      status: 429,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "retry-after": String(authLimit.retryAfter || 900), "x-content-type-options": "nosniff" }
+    });
+  }
+  const key = String(request.headers.get("x-admin-key") || "");
+  const expectedKey = String(env.ADMIN_KEY || "");
+  if (!expectedKey || !timingSafeEqualStr(key, expectedKey)) {
+    await recordAdminAuthFailure(env, authLimit.fingerprint);
+    return json({ ok: false, error: "Unauthorized" }, 401);
+  }
+  await clearAdminAuthFailures(env, authLimit.fingerprint);
+
+  const sub = path.slice(adminPath.length);  let b = {};
+  if (request.method === "POST") {
+    const parsedBody = await readJsonBodyLimited(request, MAX_ADMIN_BODY_BYTES);
+    if (!parsedBody.ok) {
+      return json({ ok: false, error: parsedBody.error }, parsedBody.status);
+    }
+    b = parsedBody.value;
+  }
+
+  if (request.method === "GET" && sub === "/data") {
+    await recoverStaleAdApprovals(env);
+    await expireSponsoredAdIfNeeded(env);
+
+    const since1d = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const users = await database(env).prepare("SELECT COUNT(*) n FROM users").first();
+    const bannedUsers = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=1").first();
+    const active24h = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=0 AND last_seen>=?").bind(since1d).first();
+    const alerts = await database(env).prepare("SELECT COUNT(*) n FROM price_alerts WHERE active=1").first();
+    const supportCount = await database(env).prepare("SELECT COUNT(*) n FROM support_messages WHERE status='new'").first();
+    const pendingAds = await database(env).prepare("SELECT COUNT(*) n FROM ad_requests WHERE status='pending'").first();
+    const pendingSham = await database(env).prepare("SELECT COUNT(*) n FROM sham_exchanges WHERE status='pending'").first();
+    const activeBroadcastJobs = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_jobs WHERE status IN ('queued','running')").first();
+    const uncertainDeliveries = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_deliveries WHERE status='uncertain'").first();
+    const adStats = await getAdRevenueAndStats(env);
+
+    const support = await database(env).prepare("SELECT * FROM support_messages WHERE status='new' ORDER BY id DESC LIMIT 20").all();
+    const logs = await database(env).prepare("SELECT * FROM admin_logs ORDER BY id DESC LIMIT 30").all();
+    const adPlans = await database(env).prepare("SELECT * FROM ad_plans WHERE active=1 ORDER BY duration_hours ASC, id ASC").all();
+    const adRequests = await database(env).prepare("SELECT * FROM ad_requests WHERE status='pending' ORDER BY id DESC LIMIT 20").all();
+    const allAds = await database(env).prepare("SELECT * FROM ad_requests ORDER BY id DESC LIMIT 25").all();
+    const myBots = await database(env).prepare("SELECT * FROM my_bots WHERE active=1 ORDER BY id DESC").all();
+    const shamExchanges = await database(env).prepare("SELECT * FROM sham_exchanges WHERE status='pending' ORDER BY id DESC LIMIT 20").all();
+    const recentUsers = await database(env).prepare("SELECT telegram_id, username, first_name, is_banned, ban_reason, last_seen FROM users ORDER BY last_seen DESC LIMIT 25").all();
+
+    const formattedLogs = (logs.results || []).map(x => ({
+      ...x,
+      created_at_syria: fmtSyriaTime(x.created_at)
+    }));
+
+    const revSummary = adStats.revenueByUnit.size
+      ? [...adStats.revenueByUnit.entries()].map(([u, v]) => `${fmt(v)} ${u}`).join(" | ")
+      : "لا توجد إيرادات بعد";
+
+    return json({
+      ok: true,
+      stats: {
+        users: users?.n || 0,
+        banned_users: bannedUsers?.n || 0,
+        active24h: active24h?.n || 0,
+        alerts: alerts?.n || 0,
+        support: supportCount?.n || 0,
+        pending_ads: pendingAds?.n || 0,
+        pending_sham: pendingSham?.n || 0,
+        active_broadcast_jobs: activeBroadcastJobs?.n || 0,
+        uncertain_deliveries: uncertainDeliveries?.n || 0,
+        total_ads: adStats.totalCount,
+        active_ads: adStats.activeCount,
+        expired_ads: adStats.expiredCount,
+        mode: await setting(env, "price_mode", "auto"),
+        maintenance: await setting(env, "maintenance_mode", "0") === "1",
+        show_menu: await setting(env, "show_menu", "1") === "1",
+        ad_enabled: await setting(env, "ad_enabled", "0") === "1",
+        force_sub_enabled: await setting(env, "force_sub_enabled", "0") === "1",
+        fluct_alert_enabled: await setting(env, "fluct_alert_enabled", "1") === "1"
+      },
+      ad_revenue_summary: revSummary,
+      contact: await setting(env, "contact_text", ""),
+      bot_dev_contact: await setting(env, "bot_dev_contact", ""),
+      support_bot_text: await setting(env, "support_bot_text", ""),
+      sham_cash_link: await setting(env, "sham_cash_link", ""),
+      ad_promo_text: await setting(env, "ad_promo_text", ""),
+      fluct_min_pct: await setting(env, "fluct_min_pct", "1.0"),
+      fluct_cooldown_min: await setting(env, "fluct_cooldown_min", "30"),
+      force_sub_channel: await setting(env, "force_sub_channel", "@DCo_Sy"),
+      force_sub_url: await setting(env, "force_sub_url", CHANNEL_DEFAULT),
+      users: recentUsers.results || [],
+      my_bots: myBots.results || [],
+      ad_plans: adPlans.results || [],
+      ad_requests: adRequests.results || [],
+      all_ads: allAds.results || [],
+      sham_exchanges: shamExchanges.results || [],
+      support: support.results || [],
+      logs: formattedLogs
+    });
+  }
+
+  if (request.method === "POST" && sub === "/users/ban") {
+    const res = await banUser(env, b.target_id, b.reason || "");
+    if (!res.ok) return json({ ok: false, error: res.error }, 400);
+    return json(res);
+  }
+
+  if (request.method === "POST" && sub === "/users/unban") {
+    const res = await unbanUser(env, b.target_id);
+    if (!res.ok) return json({ ok: false, error: res.error }, 400);
+    return json(res);
+  }
+
+  if (request.method === "POST" && sub === "/users/remove") {
+    const res = await removeUser(env, b.target_id);
+    if (!res.ok) return json({ ok: false, error: res.error }, 400);
+    return json(res);
+  }
+
+  if (request.method === "POST" && sub === "/db/reset") {
+    await resetOperationalDatabase(env);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/fluct/toggle") {
+    const next = (await setting(env, "fluct_alert_enabled", "1")) === "1" ? "0" : "1";
+    await putSetting(env, "fluct_alert_enabled", next);
+    await log(env, "fluct_toggle_web", `enabled=${next}`);
+    return json({ ok: true, fluct_alert_enabled: next });
+  }
+
+  if (request.method === "POST" && sub === "/fluct/config") {
+    const minPct = Number(b.min_pct);
+    const cdMin = Number(b.cooldown_min);
+    if (!Number.isFinite(minPct) || minPct <= 0 || minPct > 100 || !Number.isFinite(cdMin) || cdMin < 1) {
+      return json({ ok: false, error: "قيم التقلب غير صالحة" }, 400);
+    }
+    await putSetting(env, "fluct_min_pct", String(minPct));
+    await putSetting(env, "fluct_cooldown_min", String(Math.round(cdMin)));
+    await log(env, "fluct_cfg_web", `min=${minPct}%;cd=${cdMin}m`);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/fsub/toggle") {
+    const next = (await setting(env, "force_sub_enabled", "0")) === "1" ? "0" : "1";
+    await putSetting(env, "force_sub_enabled", next);
+    await log(env, "fsub_toggle_web", `enabled=${next}`);
+    return json({ ok: true, force_sub_enabled: next });
+  }
+
+  if (request.method === "POST" && sub === "/fsub/config") {
+    const ch = String(b.channel || "").trim();
+    const chUrl = safeHttpUrl(b.url || (ch.startsWith("@") ? `https://t.me/${ch.slice(1)}` : CHANNEL_DEFAULT), CHANNEL_DEFAULT);
+    if (!ch) return json({ ok: false, error: "أدخل معرف القناة" }, 400);
+    await putSetting(env, "force_sub_channel", ch);
+    await putSetting(env, "force_sub_url", chUrl);
+    await log(env, "fsub_cfg_web", `${ch} | ${chUrl}`);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/sham/link") {
+    const link = String(b.link || "").trim();
+    if (!link) return json({ ok: false, error: "أدخل رابط أو حساب شام كاش" }, 400);
+    await putSetting(env, "sham_cash_link", link);
+    await log(env, "sham_link_web", link);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/sham/decision") {
+    const id = Number(b.id);
+    if (!Number.isInteger(id) || id <= 0) return json({ ok: false, error: "معرف الطلب غير صالح" }, 400);
+    if (!['complete', 'reject'].includes(b.decision)) return json({ ok: false, error: "قرار غير صالح" }, 400);
+    const res = await processShamDecision(env, id, b.decision, b.delivered_amount || "", b.note || "");
+    if (!res.ok) return json({ ok: false, error: res.error }, 400);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/bot-dev") {
+    await putSetting(env, "bot_dev_contact", String(b.text || "").trim());
+    await log(env, "bot_dev_web", "Updated bot dev contact");
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/support-bot") {
+    await putSetting(env, "support_bot_text", String(b.text || "").trim());
+    await log(env, "support_bot_web", "Updated support bot text");
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/my-bots/add") {
+    const name = String(b.name || "").trim();
+    const uOrUrl = String(b.username_or_url || "").trim();
+    const desc = String(b.description || "").trim();
+    if (!name || !uOrUrl) return json({ ok: false, error: "أدخل اسم البوت والمعرف أو الرابط" }, 400);
+    await database(env).prepare("INSERT INTO my_bots(name,username_or_url,description,active) VALUES(?,?,?,1)").bind(name, uOrUrl, desc).run();
+    await log(env, "my_bot_add_web", `${name}:${uOrUrl}`);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/my-bots/delete") {
+    const id = Number(b.id);
+    if (!Number.isInteger(id) || id <= 0) return json({ ok: false, error: "معرف غير صالح" }, 400);
+    await database(env).prepare("UPDATE my_bots SET active=0 WHERE id=?").bind(id).run();
+    await log(env, "my_bot_del_web", `id=${id}`);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/ad/toggle") {
+    const next = (await setting(env, "ad_enabled", "0")) === "1" ? "0" : "1";
+    await putSetting(env, "ad_enabled", next);
+    await log(env, "ad_toggle_web", `enabled=${next}`);
+    return json({ ok: true, ad_enabled: next });
+  }
+
+  if (request.method === "POST" && sub === "/ad/promo") {
+    const t = String(b.text || "").trim();
+    if (!t) return json({ ok: false, error: "النص التحفيزي مطلوب" }, 400);
+    await putSetting(env, "ad_promo_text", t);
+    await log(env, "ad_promo_web", "Updated ad promo text");
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/ad/plans/add") {
+    const label = String(b.label || "").trim();
+    const hours = Number(b.duration_hours);
+    const priceText = String(b.price_text || "").trim();
+    if (!label || !Number.isFinite(hours) || hours <= 0 || hours > 8760 || !priceText) {
+      return json({ ok: false, error: "بيانات الباقة غير مكتملة" }, 400);
+    }
+    await database(env).prepare("INSERT INTO ad_plans(label,duration_hours,price_text,active) VALUES(?,?,?,1)").bind(label, Math.round(hours), priceText).run();
+    await log(env, "ad_plan_add_web", `${label}:${hours}h:${priceText}`);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/ad/plans/delete") {
+    const id = Number(b.id);
+    if (!Number.isInteger(id) || id <= 0) return json({ ok: false, error: "معرف الباقة غير صالح" }, 400);
+    await database(env).prepare("UPDATE ad_plans SET active=0 WHERE id=?").bind(id).run();
+    await log(env, "ad_plan_del_web", `id=${id}`);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/ad/decision") {
+    const id = Number(b.id);
+    if (!Number.isInteger(id) || id <= 0) return json({ ok: false, error: "معرف الطلب غير صالح" }, 400);
+    if (!['approve', 'reject'].includes(b.decision)) return json({ ok: false, error: "قرار غير صالح" }, 400);
+    const res = await processAdDecision(env, id, b.decision);
+    if (!res.ok) return json({ ok: false, error: res.error }, 400);
+    return json({ ok: true, jobId: res.jobId, queuedTargets: res.queuedTargets });
+  }
+
+  if (request.method === "POST" && sub === "/ads/retry-reviewed") {
+    const id = Number(b.id);
+    if (!Number.isInteger(id) || id <= 0) return json({ ok: false, error: "معرف الطلب غير صالح" }, 400);
+    const updated = await database(env).prepare("UPDATE ad_requests SET status='pending', starts_at=NULL WHERE id=? AND status='needs_review'").bind(id).run();
+    if (!updated.meta?.changes) return json({ ok: false, error: "الطلب ليس بانتظار المراجعة أو تمت معالجته" }, 409);
+    await log(env, "ad_review_retry_authorized", `id=${id};admin_confirmed_not_published=1`);
+    return json({ ok: true, message: "أعيد الطلب إلى قائمة الانتظار. تحقق من القناة أولاً لتجنب نشر نسخة مكررة." });
+  }
+
+  if (request.method === "POST" && sub === "/ad/delete") {
+    const id = Number(b.id);
+    if (!Number.isInteger(id) || id <= 0) return json({ ok: false, error: "معرف الإعلان غير صالح" }, 400);
+    const ok = await deleteAdRequestCompletely(env, id);
+    if (!ok) return json({ ok: false, error: "الإعلان غير موجود" }, 404);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/maintenance/toggle") {
+    const next = (await setting(env, "maintenance_mode", "0")) === "1" ? "0" : "1";
+    await putSetting(env, "maintenance_mode", next);
+    await log(env, "maintenance_toggle_web", `mode=${next}`);
+    return json({ ok: true, maintenance_mode: next });
+  }
+
+  if (request.method === "POST" && sub === "/menu/toggle") {
+    const next = (await setting(env, "show_menu", "1")) === "1" ? "0" : "1";
+    await putSetting(env, "show_menu", next);
+    await log(env, "menu_toggle_web", `show_menu=${next}`);
+    return json({ ok: true, show_menu: next });
+  }
+
+  if (request.method === "POST" && sub === "/sync") {
+    const r = await syncSafe(env, true);
+    return r.ok ? json(r) : json({ ok: false, error: r.error }, 500);
+  }
+
+  if (request.method === "POST" && sub === "/mode") {
+    if (!["auto", "manual"].includes(b.mode)) return json({ ok: false, error: "الوضع غير صحيح" }, 400);
+    await putSetting(env, "price_mode", b.mode);
+    await log(env, "mode_web", b.mode);
+    await checkAlerts(env);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/rate") {
+    const buy = num(b.buy), sell = num(b.sell);
+    if (!CURRENCIES[b.code] || !buy || !sell) return json({ ok: false, error: "بيانات العملة غير صحيحة" }, 400);
+    await saveRate(env, b.code, buy, sell);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/gold") {
+    const k = Number(b.karat), price = num(b.price_syp);
+    const usd = await getRate(env, "USD");
+    const usdSell = Number(usd?.sell);
+    if (!KARATS.includes(k) || !price) return json({ ok: false, error: "بيانات الذهب غير صحيحة" }, 400);
+    const priceUsd = Number.isFinite(usdSell) && usdSell > 0 ? price / usdSell : 0;
+    await saveGold(env, k, price, priceUsd);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/broadcast") {
+    const t = boundedText(b.text, MAX_BROADCAST_CHARS);
+    if (t === null) return json({ ok: false, error: `الحد الأقصى لنص الإذاعة ${MAX_BROADCAST_CHARS} حرف.` }, 400);
+    if (!t) return json({ ok: false, error: "نص الإذاعة مطلوب" }, 400);
+    return json(await doBroadcast(env, t));
+  }
+
+  if (request.method === "POST" && sub === "/broadcast/step") {
+    await processBroadcastJobs(env, 6000);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/faq") {
+    const question = boundedText(b.question, MAX_FAQ_FIELD_CHARS);
+    const answer = boundedText(b.answer, MAX_FAQ_FIELD_CHARS);
+    if (question === null || answer === null) return json({ ok: false, error: `الحد الأقصى للسؤال والجواب ${MAX_FAQ_FIELD_CHARS} حرف لكل حقل.` }, 400);
+    if (!question || !answer) return json({ ok: false, error: "السؤال والجواب مطلوبان" }, 400);
+    await database(env).prepare("INSERT INTO faq(question_ar,answer_ar) VALUES(?,?)").bind(question, answer).run();
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/contact") {
+    const contact = boundedText(b.contact, 1500);
+    if (contact === null) return json({ ok: false, error: "الحد الأقصى لمعلومات التواصل 1500 حرف." }, 400);
+    await putSetting(env, "contact_text", contact);
+    return json({ ok: true });
+  }
+
+  if (request.method === "POST" && sub === "/support/reply") {
+    const reply = boundedText(b.message, MAX_SUPPORT_REPLY_CHARS);
+    const telegramId = String(b.telegram_id || "");
+    if (!/^\d+$/.test(telegramId) || reply === null || !reply) return json({ ok: false, error: "المعرف والرسالة مطلوبان، وبحد أقصى 3500 حرف للرسالة." }, 400);
+    await send(env, telegramId, `📩 <b>رد الإدارة</b>\n\n${esc(reply)}`);
+    await database(env).prepare("UPDATE support_messages SET status='replied' WHERE telegram_id=? AND status='new'").bind(telegramId).run();
+    return json({ ok: true });
+  }
+
+  return json({ ok: false, error: "Not found" }, 404);
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    try {
+      await init(env);
+    } catch (e) {
+      console.error("init failed", e);
+      return json({ ok: false, error: "Database initialization failed" }, 500);
+    }
+
+    const url = new URL(request.url);
+    const adminPath = getAdminPath(env);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+
+    const waMatch = path.match(/^\/w\/([a-f0-9]{32})$/i);
+    if (request.method === "GET" && waMatch) {
+      const row = await database(env).prepare(
+        "SELECT message FROM whatsapp_share_links WHERE token=? AND expires_at>? LIMIT 1"
+      ).bind(waMatch[1].toLowerCase(), new Date().toISOString()).first();
+      if (!row?.message) {
+        return new Response("رابط المشاركة منتهي الصلاحية. ارجع إلى Syria Cash وأنشئ رابطاً جديداً.", {
+          status: 410,
+          headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
+        });
+      }
+      const target = `https://wa.me/?text=${encodeURIComponent(row.message)}`;
+      return new Response(null, { status: 302, headers: { location: target, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+    }
+
+    if (request.method === "GET" && path === "/") {
+      return json({ ok: true, app: APP, version: VERSION });
+    }
+
+    if (path === adminPath || path.startsWith(adminPath + "/")) {
+      return handleAdmin(env, request);
+    }
+
+    if (request.method === "POST" && path === "/telegram/webhook") {
+      return handleUpdate(env, request, ctx);
+    }
+
+    return json({ ok: false, error: "Not found" }, 404);
+  },
+
+  async scheduled(event, env, ctx) {
+    const task = (async () => {
+      try {
+        await init(env);
+        await recoverStaleAdApprovals(env);
+        await syncSafe(env, false);
+        await processBroadcastJobs(env, BROADCAST_MAX_MS);
+      } catch (e) {
+        console.error("scheduled error", e);
+      }
+    })();
+
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(task);
+    } else {
+      await task;
+    }
+  }
+};
