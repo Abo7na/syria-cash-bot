@@ -1380,7 +1380,7 @@ function styledKeyboard(keyboard) {
     if (/^adm_sham_(?:list|status)_rejected(?:_|$)/.test(data)) return { ...button, style: "danger" };
     if (/^adm_sham_(?:list|status)_pending(?:_|$)/.test(data)) return { ...button, style: "primary" };
     if (/^(sham_confirm_yes|ad_finish_photos)$/.test(data) || /^adm_ad_payok_/.test(data)) return { ...button, style: "success" };
-    if (/^(cancel|ad_clear_photos)$/.test(data) || /(?:reject|delete|remove|ban|reset|payno)/i.test(data)) return { ...button, style: "danger" };
+    if (/^(cancel|ad_clear_photos)$/.test(data) || (!/^adm_sham_period_/.test(data) && /(?:reject|delete|remove|ban|reset|payno)/i.test(data))) return { ...button, style: "danger" };
     return button;
   })) };
 }
