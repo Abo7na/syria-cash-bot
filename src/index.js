@@ -1151,14 +1151,23 @@ async function userSupportHistoryView(env,userId,lang="ar") {
   return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
 }
 
-function operationDetailKeyboard(lang,backData){
+function operationDetailKeyboard(lang,backData,receiptText=""){
   const en=lang==="en";
-  return {inline_keyboard:[[
+  const rows=[];
+  if(receiptText){
+    const plain=String(receiptText).replace(/<[^>]*>/g,"").replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">");
+    const copyText=plain.slice(0,240);
+    rows.push([
+      {text:en?"📋 Copy summary":"📋 نسخ ملخص الإيصال",copy_text:{text:copyText}},
+      {text:en?"📤 Share receipt":"📤 مشاركة الإيصال",url:"https://t.me/share/url?text="+encodeURIComponent(plain)}
+    ]);
+  }
+  rows.push([
     {text:en?"↩️ Back":"↩️ رجوع",callback_data:backData},
     {text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}
-  ]]};
+  ]);
+  return {inline_keyboard:rows};
 }
-
 async function userOperationDetailView(env,userId,kind,itemId,lang="ar") {
   const en=lang==="en", id=Number(itemId);
   if(!Number.isInteger(id)||id<=0)return {text:en?"Operation not found.":"العملية غير موجودة.",keyboard:operationDetailKeyboard(lang,"my_operations")};
@@ -1174,7 +1183,7 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar") {
   if(kind==="ad")body+="\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
   if(kind==="support")body+="\n\n<b>"+(en?"Your message":"رسالتك")+":</b>\n"+esc(x.message)+"\n\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
   if(kind==="alert")body+="\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\n🎯 "+(en?"Target price":"السعر المطلوب للتنبيه")+": <b>"+fmt(x.target_price)+" SYP</b>\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
-  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`)};
+  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`,body)};
 }
 
 async function tg(env, method, payload) {
