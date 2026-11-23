@@ -5980,6 +5980,7 @@ async function handleCallback(env, c, publicOrigin) {
   const resetCategories = {
     logs: { title: "سجلات الإدارة ونشاط المستخدمين", tables: ["admin_logs", "user_activity"] },
     sham: { title: "طلبات وعمليات تصريف شام كاش", tables: ["sham_exchanges"] },
+    ads: { title: "طلبات الإعلانات والإعلانات المنشورة وسجلاتها", tables: ["ad_requests", "broadcast_jobs"] },
     users: { title: "بيانات المستخدمين وحالاتهم ومفضلاتهم", tables: ["users", "user_states", "user_favorite_services"], keepAdmins: true },
     alerts: { title: "تنبيهات الأسعار", tables: ["price_alerts"] },
     support: { title: "رسائل الدعم", tables: ["support_messages"] },
