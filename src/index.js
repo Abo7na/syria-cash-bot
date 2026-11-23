@@ -5992,8 +5992,18 @@ async function handleCallback(env, c, publicOrigin) {
     const key = data.slice("adm_data_confirm_".length);
     const item = resetCategories[key];
     if (!item) return;
-    await edit(env, chat, messageId, "⚠️ <b>تأكيد تصفير البيانات</b>\\n━━━━━━━━━━━━━━━━━━\\nسيتم حذف: <b>" + esc(item.title) + "</b>.\\nهذا الإجراء نهائي ولا يمكن التراجع عنه.\\n\\nهل تريد المتابعة؟",
-      { inline_keyboard: [[{ text: "🗑️ نعم، صفّر هذا القسم", callback_data: "adm_data_execute_" + key }], [{ text: "⬅️ إلغاء", callback_data: "adm_section_data" }]] });
+    await edit(
+      env,
+      chat,
+      messageId,
+      "⚠️ <b>تأكيد تصفير البيانات</b>\n━━━━━━━━━━━━━━━━━━\nسيتم حذف بيانات: <b>" + esc(item.title) + "</b>.\nلن تتأثر بقية أقسام البوت أو إعداداته.\nهذا الإجراء نهائي ولا يمكن التراجع عنه.\n\nهل أنت متأكد من المتابعة؟",
+      {
+        inline_keyboard: [
+          [{ text: "🗑️ تأكيد التصفير", callback_data: "adm_data_execute_" + key }],
+          [{ text: "❌ إلغاء والعودة", callback_data: "adm_section_data", style: "danger" }]
+        ]
+      }
+    );
     return;
   }
   if (data.startsWith("adm_data_execute_")) {
@@ -6021,13 +6031,11 @@ async function handleCallback(env, c, publicOrigin) {
       env,
       chat,
       messageId,
-      "⚠️ <b>تحذير خطير: تصفير قواعد البيانات</b>\n━━━━━━━━━━━━━━━━━━\nسيؤدي هذا الإجراء إلى حذف:\n• المستخدمين والنشاط\n• أسعار العملات والذهب\n• طلبات الإعلانات والسجلات المالية\n• التنبيهات ورسائل الدعم وسجلات الإدارة\n\n(سيتم الإبقاء على الباقات والأسئلة الشائعة وبوتاتي والإعدادات الأساسية).\n\nهل أنت متأكد تماماً من المتابعة؟",
+      "⚠️ <b>تأكيد التصفير الشامل</b>\n━━━━━━━━━━━━━━━━━━\nسيتم حذف البيانات التشغيلية، بما فيها:\n• حسابات المستخدمين ونشاطهم\n• أسعار العملات والذهب المخزنة\n• طلبات الإعلانات وسجلاتها\n• التنبيهات ورسائل الدعم\n• السجلات التشغيلية\n\nستبقى إعدادات البوت والباقات والأسئلة الشائعة وبوتاتي وحسابات الإدارة محفوظة.\n\nهذا الإجراء نهائي ولا يمكن التراجع عنه. هل تريد المتابعة؟",
       {
         inline_keyboard: [
-          [
-            { text: "🔥 نعم، صفّر قواعد البيانات الآن", callback_data: "adm_reset_db_execute" },
-            { text: "⬅️ إلغاء والرجوع", callback_data: "adm_panel" }
-          ]
+          [{ text: "🔴 تأكيد التصفير الشامل", callback_data: "adm_reset_db_execute" }],
+          [{ text: "❌ إلغاء والعودة", callback_data: "adm_panel", style: "danger" }]
         ]
       }
     );
