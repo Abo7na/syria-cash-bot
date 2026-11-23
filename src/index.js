@@ -6224,10 +6224,18 @@ async function handleCallback(env, c, publicOrigin) {
   }
 
   if (data === "adm_sham_reqs" || data.startsWith("adm_sham_list_") || data.startsWith("adm_sham_period_") || data.startsWith("adm_sham_status_")) {
+    const validStatuses=["pending","completed","rejected","refund_pending"];
     let status="pending", period="choose";
-    if(data.startsWith("adm_sham_list_")) { const p=data.slice("adm_sham_list_".length).split("_"); status=p[0]||"pending"; period=p[1]||"all"; }
-    else if(data.startsWith("adm_sham_period_")) { const p=data.slice("adm_sham_period_".length).split("_"); status=p[0]||"pending"; period=p[1]||"choose"; }
-    else if(data.startsWith("adm_sham_status_")) status=data.slice("adm_sham_status_".length);
+    if(data.startsWith("adm_sham_list_")) {
+      const match=data.match(/^adm_sham_list_(pending|completed|rejected|refund_pending)_(today|week|month|year|all)$/);
+      if(match){status=match[1];period=match[2];}
+    } else if(data.startsWith("adm_sham_period_")) {
+      const match=data.match(/^adm_sham_period_(pending|completed|rejected|refund_pending)_(today|week|month|year|all)$/);
+      if(match){status=match[1];period=match[2];}
+    } else if(data.startsWith("adm_sham_status_")) {
+      const requested=data.slice("adm_sham_status_".length);
+      status=validStatuses.includes(requested)?requested:"pending";
+    }
     const view=await adminShamRequestsView(env,status,period);
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
@@ -6351,7 +6359,7 @@ async function handleCallback(env, c, publicOrigin) {
     const exId = Number(data.slice("adm_sham_no_".length));
     if (!Number.isInteger(exId) || exId <= 0) return;
     const res = await processShamDecision(env, exId, "reject", "", "", String(id));
-    const view = await adminShamRequestsView(env);
+    const view = await adminShamRequestsView(env, res.ok ? "refund_pending" : "pending", "choose");
     const prefix = res.ok ? `❌ تم رفض الطلب #${exId}.\n\n` : `⚠️ ${esc(res.error)}\n\n`;
     await edit(env, chat, messageId, prefix + view.text, view.keyboard);
     return;
