@@ -947,22 +947,47 @@ async function userOperationsView(env, userId, lang = "ar") {
 async function userOperationsSectionView(env,userId,kind,lang="ar"){
   const en=lang==="en";
   const configs={
-    sham:{table:"sham_exchanges",title:en?"💸 <b>Sham Cash exchanges</b>":"💸 <b>سجل تصريف شام كاش</b>"},
-    ad:{table:"ad_requests",title:en?"📣 <b>Sponsored ads</b>":"📣 <b>سجل الإعلانات الممولة</b>"},
-    support:{table:"support_messages",title:en?"💬 <b>Support requests</b>":"💬 <b>سجل طلبات الدعم</b>"},
-    alert:{table:"price_alerts",title:en?"🎯 <b>Price alerts</b>":"🎯 <b>سجل تنبيهات الأسعار</b>"}
+    sham:{table:"sham_exchanges",fields:"id,sent_amount,currency_code,status",title:en?"💸 <b>Sham Cash exchanges</b>":"💸 <b>سجل تصريف شام كاش</b>"},
+    ad:{table:"ad_requests",fields:"id,duration_label,price_text,status",title:en?"📣 <b>Sponsored ads</b>":"📣 <b>سجل الإعلانات الممولة</b>"},
+    support:{table:"support_messages",fields:"id,message,status",title:en?"💬 <b>Support requests</b>":"💬 <b>سجل طلبات الدعم</b>"},
+    alert:{table:"price_alerts",fields:"id,currency_code,target_price,direction,active,triggered_at",title:en?"🎯 <b>Price alerts</b>":"🎯 <b>سجل تنبيهات الأسعار</b>"}
   };
   const cfg=configs[kind];
   if(!cfg)return {text:en?"Section not found.":"القسم غير موجود.",keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
-  const r=await database(env).prepare(`SELECT id FROM ${cfg.table} WHERE telegram_id=? ORDER BY id DESC LIMIT 30`).bind(String(userId)).all();
+  const r=await database(env).prepare(`SELECT ${cfg.fields} FROM ${cfg.table} WHERE telegram_id=? ORDER BY id DESC LIMIT 30`).bind(String(userId)).all();
   const items=r.results||[];
-  if(!items.length)return {text:cfg.title+"\n\n"+(en?"There are no records in this section yet.":"لا توجد لديك عمليات مسجلة في هذا القسم حالياً."),keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
+  if(!items.length)return {text:cfg.title+"\\n\\n"+(en?"There are no records in this section yet.":"لا توجد لديك عمليات مسجلة في هذا القسم حالياً."),keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
+  const statusMark=(status)=>{
+    if(["completed","approved","replied"].includes(String(status)))return "🟢";
+    if(["rejected","payment_rejected"].includes(String(status)))return "🔴";
+    if(["pending","new","pending_payment","payment_review","processing","needs_review"].includes(String(status)))return "🟡";
+    return "⚪";
+  };
+  const compact=(value,max=12)=>String(value??"").replace(/\\s+/g," ").trim().slice(0,max);
+  const buttonText=(x)=>{
+    let detail="";
+    let mark="⚪";
+    if(kind==="sham"){
+      detail=[compact(x.sent_amount,9),compact(x.currency_code,4)].filter(Boolean).join(" ");
+      mark=statusMark(x.status);
+    }else if(kind==="ad"){
+      detail=compact(x.duration_label||x.price_text,13);
+      mark=statusMark(x.status);
+    }else if(kind==="support"){
+      detail=compact(x.message,13)|| (en?"Support":"دعم");
+      mark=statusMark(x.status);
+    }else if(kind==="alert"){
+      detail=[compact(x.currency_code,4),compact(x.target_price,8)].filter(Boolean).join(" ");
+      mark=x.triggered_at?"🔔":Number(x.active)===1?"🟢":"⚪";
+    }
+    return `#${x.id}\\n${detail|| (en?"Details":"تفاصيل")} · ${mark}`;
+  };
   const rows=[];
   for(let i=0;i<items.length;i+=3){
-    rows.push(items.slice(i,i+3).map(x=>({text:`#${x.id}`,callback_data:`op_${kind}_${x.id}`})));
+    rows.push(items.slice(i,i+3).map(x=>({text:buttonText(x),callback_data:`op_${kind}_${x.id}`})));
   }
   rows.push(...actionBar(lang,{back:"my_operations",cancel:false,includeHome:true}).inline_keyboard);
-  return {text:cfg.title+"\n"+(en?"Choose an operation below to view its details.":"اختر رقم العملية من الأزرار أدناه لعرض تفاصيلها.")+`\n\n${en?"Total records":"إجمالي العمليات"}: ${items.length}`,keyboard:{inline_keyboard:rows}};
+  return {text:cfg.title+"\\n"+(en?"Each button shows the operation number, a short detail and its status.":"يعرض كل زر رقم العملية ومعلومة مختصرة عنها ورمز حالتها. اختر العملية لعرض التفاصيل.")+`\\n\\n${en?"Total records":"إجمالي العمليات"}: ${items.length}`,keyboard:{inline_keyboard:rows}};
 }
 async function userSupportHistoryView(env,userId,lang="ar") {
   const en=lang==="en";
