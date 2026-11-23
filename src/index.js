@@ -4410,9 +4410,9 @@ async function saveGold(env, k, priceSyp, priceUsd) {
   await log(env, "set_gold", `${k}:${priceSyp}`);
 }
 
-async function guardAccess(env, chat, id, chatType, lang, isCallback = false) {
+async function guardAccess(env, chat, id, chatType, lang, isCallback = false, knownBanInfo = null) {
   const admin = await isAdmin(env, id, chatType);
-  const banInfo = await isUserBanned(env, id);
+  const banInfo = knownBanInfo || await isUserBanned(env, id);
   if (banInfo.banned && !admin) {
     const banMsg = `🚫 <b>${lang === "en" ? "Account Banned" : "حسابك محظور"}</b>${banInfo.reason ? `\n${lang === "en" ? "Reason" : "السبب"}: ${esc(banInfo.reason)}` : ""}`;
     if (!isCallback) await send(env, chat, banMsg);
@@ -4454,7 +4454,7 @@ async function handleTelegram(env, update) {
 
   await upsertUser(env, m.from);
 
-  const access = await guardAccess(env, chat, id, m.chat?.type, lang, false);
+  const access = await guardAccess(env, chat, id, m.chat?.type, lang, false, preBan);
   if (!access.ok) return;
 
   if (txt.startsWith("/start")) {
@@ -4538,7 +4538,7 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
-  const cbAccess = await guardAccess(env, chat, id, c.message?.chat?.type, lang, true);
+  const cbAccess = await guardAccess(env, chat, id, c.message?.chat?.type, lang, true, cbBan);
   if (!cbAccess.ok) {
     if (cbAccess.reason === "maintenance") {
       await edit(env, chat, messageId, `🛠 <b>${lang === "en" ? "Maintenance Mode" : "وضع الصيانة"}</b>\n\n${esc(cbAccess.maintMsg)}`);
