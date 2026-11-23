@@ -6481,7 +6481,7 @@ async function load(){
 function makeCanvas(){
  const english=en(),allDetails=receipt.details||[],exchange=receipt.kind==="sham"||receipt.sentAmount!==undefined,state=receiptState();
  const rejected=state==="failed",completed=state==="success";
- const width=1080,pad=64,left=pad,right=width-pad,content=right-left,gap=24,cardW=(content-gap)/2;
+ const width=1080,pad=128,left=pad,right=width-pad,content=right-left,gap=24,cardW=(content-gap)/2;
  const payX=right-cardW,receiveX=left;
  const canvas=document.createElement("canvas");
  const c=canvas.getContext("2d");if(!c)throw Error("Canvas unavailable");
@@ -6526,36 +6526,36 @@ function makeCanvas(){
  }
  function amountCard(x,y,label,value,unit,color){
   rounded(x,y,cardW,190,18,colors.panel2,colors.border);
-  drawText(label,x+cardW/2,y+43,22,colors.muted,true,"center",cardW-32);
-  drawText(value,x+cardW/2,y+103,34,color,true,"center",cardW-34);
-  drawText(unit,x+cardW/2,y+145,19,colors.soft,false,"center",cardW-32);
+  drawText(label,x+cardW/2,y+43,23,colors.muted,true,"center",cardW-32);
+  drawText(value,x+cardW/2,y+103,38,color,true,"center",cardW-34);
+  drawText(unit,x+cardW/2,y+145,20,colors.soft,false,"center",cardW-32);
  }
  let y=0;
  const headerHeight=206;
  const amountHeight=exchange?228:0;
  const detailStart=headerHeight+(exchange?amountHeight:0)+55;
  const rowLayouts=rows.map(pair=>{
-  const keyLines=measureLines(pair[0],content*.42,20,true);
+  const keyLines=measureLines(pair[0],content*.42,22,true);
   let val=pair[0]===(english?"Expected amount":"المبلغ المتوقع")?formatMoney(receipt.expectedAmount,receipt.toCurrency):pair[1];
-  const valLines=measureLines(val,content*.48,21,true);
-  return {key:pair[0],value:val,keyLines,valLines,height:Math.max(66,Math.max(keyLines.length,valLines.length)*30+30)};
+  const valLines=measureLines(val,content*.48,23,true);
+  return {key:pair[0],value:val,keyLines,valLines,height:Math.max(70,Math.max(keyLines.length,valLines.length)*33+32)};
  });
  const detailHeight=exchange||rows.length?68+rowLayouts.reduce((sum,row)=>sum+row.height,0):0;
  const height=Math.max(470,detailStart+detailHeight+75);
  canvas.width=Math.round(width*.9);canvas.height=Math.round(height*.9);c.scale(.9,.9);
  c.fillStyle=colors.bg;c.fillRect(0,0,width,height);
- rounded(18,18,width-36,height-36,26,colors.panel,colors.border);
+ rounded(64,18,width-128,height-36,26,colors.panel,colors.border);
  // Brand and receipt classification
- c.save();c.direction="ltr";c.textAlign="right";font(48,true);const cashWidth=c.measureText("CASH").width;c.fillStyle=colors.gold;c.fillText("CASH",right,91);c.fillStyle=colors.white;c.fillText("SYRIA",right-cashWidth-14,91);c.restore();
- drawText(title,right,132,23,colors.muted,false,"right",520);
+ c.save();c.direction="ltr";c.textAlign="right";font(52,true);const cashWidth=c.measureText("CASH").width;c.fillStyle=colors.gold;c.fillText("CASH",right,91);c.fillStyle=colors.white;c.fillText("SYRIA",right-cashWidth-14,91);c.restore();
+ drawText(title,right,132,24,colors.muted,false,"right",520);
  rounded(left,55,220,52,26,statusBg);
- drawText(english?"OFFICIAL RECEIPT":"إيصال صرافة",left+110,88,21,statusColor,true,"center",200);
+ drawText(english?"OFFICIAL RECEIPT":"إيصال صرافة",left+110,88,22,statusColor,true,"center",200);
  rounded(left,121,220,42,21,statusBg);
- drawText(statusText,left+110,149,19,statusColor,true,"center",200);
+ drawText(statusText,left+110,149,20,statusColor,true,"center",200);
  rule(178);
  // Transaction identity
  drawText(english?"TRANSACTION NUMBER":"رقم العملية",right,218,20,colors.muted,false,"right",440);
- drawText(num,right,270,43,colors.white,true,"right",480);
+ drawText(num,right,270,46,colors.white,true,"right",480);
  drawText(receipt.date||"—",left,262,19,colors.muted,false,"left",460);
  rule(298);
  y=326;
@@ -6568,19 +6568,19 @@ function makeCanvas(){
  if(rowLayouts.length){
   rule(y);
   y+=48;
-  drawText(english?"TRANSACTION DETAILS":"تفاصيل العملية",right,y,22,colors.white,true,"right",content);
+  drawText(english?"TRANSACTION DETAILS":"تفاصيل العملية",right,y,23,colors.white,true,"right",content);
   y+=22;
   for(const row of rowLayouts){
    const keyX=right,keyWidth=content*.42,valX=left,valWidth=content*.48;
-   const keyCount=drawText(row.key,keyX,y+22,20,colors.muted,true,"right",keyWidth);
-   const valCount=drawText(row.value,valX,y+22,21,colors.white,true,"left",valWidth);
+   const keyCount=drawText(row.key,keyX,y+22,22,colors.muted,true,"right",keyWidth);
+   const valCount=drawText(row.value,valX,y+22,23,colors.white,true,"left",valWidth);
    const used=Math.max(keyCount,valCount);
-   const rowHeight=Math.max(66,used*30+30);
+   const rowHeight=Math.max(70,used*33+32);
    rule(y+rowHeight-1);y+=rowHeight;
   }
  }
  const footerY=height-38;
- drawText("Syria Cash  •  "+(english?"Electronic receipt":"إيصال إلكتروني"),width/2,footerY,17,colors.soft,false,"center",content);
+ drawText("Syria Cash  •  "+(english?"Electronic receipt":"إيصال إلكتروني"),width/2,footerY,18,colors.soft,false,"center",content);
  return canvas;
 }
 document.getElementById("download").onclick=async()=>{
