@@ -4472,10 +4472,25 @@ ${invoice}
   }
 
   if (st.state === "admin_reply" && admin && text) {
-    const target = st.data.target;
-    await send(env, target, `📩 <b>رد الإدارة</b>\n\n${esc(text)}`);
-    await clearState(env, id);
-    await send(env, chat, "✅ تم إرسال الرد.", await adminKeyboard(env));
+    const target = String(st.data.target || "");
+    const supportId = Number(st.data.support_id || 0);
+    if (!/^\d+$/.test(target)) {
+      await clearState(env,id);
+      await send(env,chat,"⚠️ معرف المستخدم غير صالح.",await adminKeyboard(env));
+      return true;
+    }
+    if (supportId > 0) {
+      const ticket = await database(env).prepare("SELECT id FROM support_messages WHERE id=? AND telegram_id=?").bind(supportId,target).first();
+      if (!ticket) {
+        await clearState(env,id);
+        await send(env,chat,"⚠️ طلب الدعم غير موجود.",await adminKeyboard(env));
+        return true;
+      }
+      await database(env).prepare("UPDATE support_messages SET admin_reply=?,status='replied',replied_at=? WHERE id=? AND telegram_id=?").bind(text.slice(0,MAX_SUPPORT_REPLY_CHARS),now(),supportId,target).run();
+    }
+    await send(env,target,`📩 <b>${supportId > 0 ? "رد الإدارة على طلب الدعم #" + supportId : "رد الإدارة"}</b>\n\n${esc(text)}`);
+    await clearState(env,id);
+    await send(env,chat,"✅ تم إرسال الرد.",await adminKeyboard(env));
     return true;
   }
 
