@@ -6337,20 +6337,53 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data.startsWith("adm_sham_refund_step2_")) {
+    const exId=Number(data.slice("adm_sham_refund_step2_".length));
+    if(!Number.isInteger(exId)||exId<=0)return;
+    const row=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='rejected' AND refund_status='pending'").bind(exId).first();
+    if(!row){await edit(env,chat,messageId,"⚠️ العملية غير موجودة أو تمت معالجة إعادة مبلغها مسبقاً.",await adminKeyboard(env));return;}
+    const amount=Number(row.total_to_send??row.sent_amount), currency=row.from_currency||row.currency_code;
+    if(!Number.isFinite(amount)||amount<=0){await edit(env,chat,messageId,"⚠️ مبلغ الإعادة غير صالح. لم يتم تأكيد أي شيء.",await adminKeyboard(env));return;}
+    await edit(env,chat,messageId,
+      `💸 <b>الخطوة الثانية: تأكيد التحويل</b>\n━━━━━━━━━━━━━━━━━━\n👤 الحساب: <code>${esc(row.recipient_info||"غير مسجل")}</code>\n💰 المبلغ: <b>${fmt(amount,shamCurrencyDecimals(currency))} ${esc(currency)}</b>\n\nهل أتممت تحويل هذا المبلغ إلى الزبون فعلياً؟`,
+      {inline_keyboard:[
+        [{text:"تم التحويل",callback_data:`adm_sham_refund_confirm_${exId}`,style:"success"}],
+        [{text:"إلغاء",callback_data:`adm_sham_refund_cancel_${exId}`,style:"danger"}],
+        [{text:"رجوع",callback_data:`adm_sham_refund_${exId}`}]
+      ]});
+    return;
+  }
+
+  if (data.startsWith("adm_sham_refund_cancel_")) {
+    const exId=Number(data.slice("adm_sham_refund_cancel_".length));
+    if(!Number.isInteger(exId)||exId<=0)return;
+    const row=await database(env).prepare("SELECT status,refund_status FROM sham_exchanges WHERE id=?").bind(exId).first();
+    if(!row||row.status!=="rejected"||row.refund_status!=="pending"){await edit(env,chat,messageId,"⚠️ لم تعد العملية بانتظار إعادة المبلغ.",await adminKeyboard(env));return;}
+    const view=await userOperationDetailView(env,id,"sham",exId,"ar",publicOrigin,true);
+    await edit(env,chat,messageId,view.text,{inline_keyboard:[
+      [{text:"بدء إعادة المبلغ",callback_data:`adm_sham_refund_${exId}`,style:"success"}],
+      [{text:"رجوع",callback_data:"adm_sham_status_refund_pending"}]
+    ]});
+    return;
+  }
+
   if (data.startsWith("adm_sham_refund_")) {
     const exId=Number(data.slice("adm_sham_refund_".length));
     if(!Number.isInteger(exId)||exId<=0)return;
     const row=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='rejected' AND refund_status='pending'").bind(exId).first();
     if(!row){await edit(env,chat,messageId,"⚠️ العملية غير موجودة أو تمت معالجة إعادة مبلغها مسبقاً.",await adminKeyboard(env));return;}
-    const amount=row.total_to_send??row.sent_amount, currency=row.from_currency||row.currency_code;
+    const amount=Number(row.total_to_send??row.sent_amount), currency=row.from_currency||row.currency_code;
+    if(!Number.isFinite(amount)||amount<=0){await edit(env,chat,messageId,"⚠️ مبلغ الإعادة غير صالح. لا يمكن بدء التحويل.",await adminKeyboard(env));return;}
     const username=String(row.username||"").trim();
     const customer=username?"@"+esc(username.replace(/^@/,"")):"غير متوفر اسم مستخدم";
+    const account=String(row.recipient_info||"").trim();
     await edit(env,chat,messageId,
-      `↩️ <b>مراجعة إعادة مبلغ العملية #${exId}</b>\n━━━━━━━━━━━━━━━━━━\n👤 الزبون: <code>${esc(row.telegram_id)}</code>\n🔗 اسم المستخدم: <b>${customer}</b>\n💰 المبلغ المطلوب إرجاعه: <b>${fmt(amount,shamCurrencyDecimals(currency))} ${esc(currency)}</b>\n\n⚠️ أعد المبلغ للزبون فعلياً أولاً، ثم اضغط تأكيد. لن يُرسل إشعار الإعادة قبل التأكيد.`,
+      `💸 <b>الخطوة الأولى: بيانات التحويل</b>\n━━━━━━━━━━━━━━━━━━\n👤 <b>حساب صاحب العملية</b>\n<code>${esc(account||"غير مسجل في بيانات العملية")}</code>\n🔗 الزبون: <b>${customer}</b>\n\n💰 <b>المبلغ المطلوب إرساله</b>\n<b>${fmt(amount,shamCurrencyDecimals(currency))} ${esc(currency)}</b>\n\nراجع الحساب والمبلغ قبل المتابعة.`,
       {inline_keyboard:[
-        [{text:"👤 فتح محادثة الزبون",url:"tg://user?id="+encodeURIComponent(String(row.telegram_id))}],
-        [{text:"✅ نعم، تمت إعادة المبلغ",callback_data:`adm_sham_refund_confirm_${exId}`}],
-        [{text:"⬅️ رجوع إلى طلبات انتظار الإعادة",callback_data:"adm_sham_status_refund_pending"}]
+        [{text:"إكمال",callback_data:`adm_sham_refund_step2_${exId}`,style:"success"}],
+        [{text:"إلغاء",callback_data:`adm_sham_refund_cancel_${exId}`,style:"danger"}],
+        [{text:"فتح محادثة الزبون",url:"tg://user?id="+encodeURIComponent(String(row.telegram_id))}],
+        [{text:"رجوع",callback_data:"adm_sham_status_refund_pending"}]
       ]});
     return;
   }
