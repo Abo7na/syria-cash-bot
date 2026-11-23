@@ -646,7 +646,7 @@ function shamInvoiceText(quote, breakdown, expected) {
   const totalLine = quote.feeMode === "separate"
     ? `المطلوب إرساله إجمالاً: ${fmt(breakdown.transferAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency} (المبلغ + الأجور)`
     : `سيتم تصريف المبلغ بعد الخصم: ${fmt(breakdown.conversionAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}`;
-  return `🧾 <b>فاتورة مراجعة قبل التأكيد</b>\\n━━━━━━━━━━━━━━━━━━\\nنوع العملية: <b>${typeLabel}</b>\\nمبلغ التصريف الأساسي: <b>${fmt(quote.sentAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\\nعملة الاستلام: <b>${quote.toCurrency}</b>\\nسعر الزبون النهائي بعد هامش الصرافة: <b>${fmt(quote.appliedRate, 8)}</b> ${quote.toCurrency} لكل 1 ${quote.fromCurrency}\\nأجور التصريف: <b>${fmt(breakdown.feeAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\\nطريقة دفع الأجور: <b>${quote.feeMode === "separate" ? "منفصلة" : "خصم من مبلغ الإرسال"}</b>\\n${totalLine}\\nالمبلغ المتوقع استلامه: <b>${fmt(expected, shamCurrencyDecimals(quote.toCurrency))} ${quote.toCurrency}</b>\\n━━━━━━━━━━━━━━━━━━\\nالسعر مثبت لهذا الطلب عند التأكيد.`;
+  return `🧾 <b>فاتورة مراجعة قبل التأكيد</b>\n━━━━━━━━━━━━━━━━━━\nنوع العملية: <b>${typeLabel}</b>\nمبلغ التصريف الأساسي: <b>${fmt(quote.sentAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\nعملة الاستلام: <b>${quote.toCurrency}</b>\nسعر الزبون النهائي بعد هامش الصرافة: <b>${fmt(quote.appliedRate, 8)}</b> ${quote.toCurrency} لكل 1 ${quote.fromCurrency}\nأجور التصريف: <b>${fmt(breakdown.feeAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\nطريقة دفع الأجور: <b>${quote.feeMode === "separate" ? "منفصلة" : "خصم من مبلغ الإرسال"}</b>\n${totalLine}\nالمبلغ المتوقع استلامه: <b>${fmt(expected, shamCurrencyDecimals(quote.toCurrency))} ${quote.toCurrency}</b>\n━━━━━━━━━━━━━━━━━━\nالسعر مثبت لهذا الطلب عند التأكيد.`;
 }
 
 function shamInvoiceKeyboard(lang = "ar") {
@@ -4958,7 +4958,7 @@ async function handleCallback(env, c, publicOrigin) {
       const quote = await getShamQuote(env, st.data.from_currency, to, st.data.sent_amount);
       await setState(env, id, "sham_fee_mode", { quote });
       await edit(env, chat, messageId,
-        `💱 <b>عرض السعر النهائي للزبون</b>\\nمبلغ الإرسال: <b>${fmt(quote.sentAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\\nعملة الاستلام: <b>${quote.toCurrency}</b>\\nسعر الصرف بعد هامش الصرافة: <b>${fmt(quote.appliedRate, 8)}</b> ${quote.toCurrency} لكل 1 ${quote.fromCurrency}\\nالمبلغ المتوقع استلامه قبل احتساب الأجور: <b>${fmt(roundCurrency(quote.receiveBeforeFee, quote.toCurrency), shamCurrencyDecimals(quote.toCurrency))} ${quote.toCurrency}</b>\\n\\nاختر طريقة دفع الأجور (الأجور ${fmt(quote.feePer100Usd, 4)}$ لكل 100$):`,
+        `💱 <b>عرض السعر النهائي للزبون</b>\nمبلغ الإرسال: <b>${fmt(quote.sentAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\nعملة الاستلام: <b>${quote.toCurrency}</b>\nسعر الصرف بعد هامش الصرافة: <b>${fmt(quote.appliedRate, 8)}</b> ${quote.toCurrency} لكل 1 ${quote.fromCurrency}\nالمبلغ المتوقع استلامه قبل احتساب الأجور: <b>${fmt(roundCurrency(quote.receiveBeforeFee, quote.toCurrency), shamCurrencyDecimals(quote.toCurrency))} ${quote.toCurrency}</b>\n\nاختر طريقة دفع الأجور (الأجور ${fmt(quote.feePer100Usd, 4)}$ لكل 100$):`,
         shamFeeModeKeyboard(lang));
     } catch (e) {
       await edit(env, chat, messageId, `⚠️ ${esc(e.message)}`, actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
@@ -4992,7 +4992,7 @@ async function handleCallback(env, c, publicOrigin) {
     const q = st.data.quote;
     await setState(env, id, "sham_fee_mode", { quote: q });
     await edit(env, chat, messageId,
-      `💱 <b>عرض السعر النهائي للزبون</b>\\nمبلغ الإرسال: <b>${fmt(q.sentAmount, shamCurrencyDecimals(q.fromCurrency))} ${q.fromCurrency}</b>\\nعملة الاستلام: <b>${q.toCurrency}</b>\\nسعر الصرف بعد هامش الصرافة: <b>${fmt(q.appliedRate, 8)}</b> ${q.toCurrency} لكل 1 ${q.fromCurrency}\\nالمبلغ المتوقع استلامه قبل احتساب الأجور: <b>${fmt(roundCurrency(q.receiveBeforeFee, q.toCurrency), shamCurrencyDecimals(q.toCurrency))} ${q.toCurrency}</b>\\n\\nاختر طريقة دفع الأجور (الأجور ${fmt(q.feePer100Usd, 4)}$ لكل 100$):`,
+      `💱 <b>عرض السعر النهائي للزبون</b>\nمبلغ الإرسال: <b>${fmt(q.sentAmount, shamCurrencyDecimals(q.fromCurrency))} ${q.fromCurrency}</b>\nعملة الاستلام: <b>${q.toCurrency}</b>\nسعر الصرف بعد هامش الصرافة: <b>${fmt(q.appliedRate, 8)}</b> ${q.toCurrency} لكل 1 ${q.fromCurrency}\nالمبلغ المتوقع استلامه قبل احتساب الأجور: <b>${fmt(roundCurrency(q.receiveBeforeFee, q.toCurrency), shamCurrencyDecimals(q.toCurrency))} ${q.toCurrency}</b>\n\nاختر طريقة دفع الأجور (الأجور ${fmt(q.feePer100Usd, 4)}$ لكل 100$):`,
       shamFeeModeKeyboard(lang));
     return;
   }
