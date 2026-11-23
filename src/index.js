@@ -1236,8 +1236,8 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
       "━━━━━━━━━━━━━━━━━━\n"+
       (en?"CUSTOMER RECEIPT":"المبلغ المستلم من العميل")+"\n"+
       (en?"Expected amount":"المبلغ المتوقع")+": <b>"+money(x.expected_receive,to)+"</b>\n"+
-      (en?"Actually transferred":"المبلغ المحوّل فعلياً")+": <b>"+(rejected?"<span>":completed?"":"<span>")+esc(deliveredLabel)+(rejected||!completed?"</span>":"")+"</b>\n"+
-      (en?"Exchange rate":"سعر التحويل")+": <code>1 "+esc(from)+" = "+esc(fmt(x.applied_rate??0,8))+" "+esc(to)+"</code>\n"+
+      (en?"Actually transferred":"المبلغ المحوّل فعلياً")+": <b>"+esc(deliveredLabel)+"</b>\n"+
+      (en?"Exchange rate":"سعر التحويل")+": <code>"+(x.applied_rate===null||x.applied_rate===undefined?"—":"1 "+esc(from)+" = "+esc(fmt(x.applied_rate,8))+" "+esc(to))+"</code>\n"+
       "━━━━━━━━━━━━━━━━━━\n"+
       (en?"Transaction reference":"مرجع العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
   }
@@ -1246,7 +1246,7 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
   if(kind==="alert")body+="\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\n🎯 "+(en?"Target price":"السعر المطلوب للتنبيه")+": <b>"+fmt(x.target_price)+" SYP</b>\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
   // Text operation details are kept independent from image receipt generation.
   return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`,body)};
-}}
+}
 
 async function tg(env, method, payload) {
   if (!env.BOT_TOKEN) throw Error("BOT_TOKEN secret is missing");
