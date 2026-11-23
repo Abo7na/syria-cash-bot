@@ -3543,31 +3543,32 @@ async function resetOperationalDatabase(env) {
   await log(env, "database_reset", "Cleared operational tables while keeping settings, plans, my_bots, and faq");
 }
 
-async function adminLogs(env) {
-  const a = await database(env).prepare("SELECT * FROM admin_logs ORDER BY id DESC LIMIT 15").all();
-  const u = await database(env).prepare("SELECT * FROM user_activity ORDER BY id DESC LIMIT 10").all();
-  const bj = await database(env).prepare("SELECT * FROM broadcast_jobs ORDER BY id DESC LIMIT 8").all();
-
-  let out = "🧾 <b>سجلات الإدارة (بتوقيت دمشق)</b>\n━━━━━━━━━━━━━━━━━━\n";
-  out += (a.results || []).map(x =>
-    `🛠 ${esc(x.action)} — ${esc(x.details || "")}\n🕒 ${esc(fmtSyriaTime(x.created_at))}`
-  ).join("\n\n");
-
-  if (bj.results?.length) {
-    out += "\n\n📣 <b>حالة مهام الإذاعة</b>\n━━━━━━━━━━━━━━━━━━\n";
-    out += bj.results.map(x =>
-      `#${x.id} [${esc(x.status)}] (${esc(x.kind)}) | تم: <b>${x.sent_count}</b> / ${x.total_targets} | محظور: ${x.blocked_count} | فشل: ${x.failed_count}${x.last_error ? `\n⚠️ خطأ: <code>${esc(x.last_error)}</code>` : ""}\n🕒 ${esc(fmtSyriaTime(x.updated_at))}`
-    ).join("\n\n");
-  }
-
-  out += "\n\n👥 <b>آخر نشاط المستخدمين</b>\n━━━━━━━━━━━━━━━━━━\n";
-  out += (u.results || []).map(x =>
-    `👤 <code>${esc(x.telegram_id)}</code> — ${esc(x.action)}\n🕒 ${esc(fmtSyriaTime(x.created_at))}`
-  ).join("\n\n");
-
-  return safeHtmlSlice(out, 3900);
+function adminActionLabel(action) {
+  const labels = { user_ban:'حظر مستخدم',user_unban:'إلغاء حظر مستخدم',user_remove:'إزالة مستخدم',broadcast_channel_fail:'فشل النشر في القناة',broadcast_duplicate_prevented:'منع إذاعة مكررة',broadcast_queued:'إضافة مهمة إذاعة',ad_auto_expired:'انتهاء إعلان تلقائياً',ad_delete:'حذف إعلان',ad_channel_fail:'فشل نشر إعلان',ad_approval_needs_review:'إعلان يحتاج مراجعة',ad_publish_warning:'تحذير أثناء نشر إعلان',ad_reject:'رفض إعلان',ad_payment_confirmed:'تأكيد دفع إعلان',ad_payment_rejected:'رفض إثبات دفع إعلان',rate_fluctuation_post:'نشر تنبيه تقلب سعر',sync:'تحديث بيانات الأسعار',database_reset:'تصفير بيانات التشغيل',sham_exchange_complete:'إتمام تصريف شام كاش',sham_exchange_reject:'رفض طلب تصريف',fluct_cfg_update:'تعديل إعدادات التقلب',contact_update:'تحديث بيانات التواصل',bot_dev_update:'تحديث بيانات المطور',support_bot_update:'تحديث نص الدعم',sham_link_update:'تحديث رابط شام كاش',fsub_channel_update:'تحديث قناة الاشتراك',my_bot_add:'إضافة بوت',my_bot_del:'حذف بوت',sham_exchange_config:'تعديل إعدادات التصريف',maintenance_msg:'تعديل رسالة الصيانة',ad_promo_update:'تعديل نص الإعلان',ad_plan_add:'إضافة باقة إعلان',ad_plan_edit:'تعديل باقة إعلان',ad_plan_del:'حذف باقة إعلان',set_rate:'تعديل سعر عملة',set_gold:'تعديل سعر الذهب',unauthorized_admin_cmd:'محاولة أمر إداري غير مصرح',admin_panel_open:'فتح لوحة الإدارة',feature_toggle:'تغيير حالة خدمة',feature_toggle_all:'تغيير حالة جميع الخدمات',fluct_toggle:'تغيير نشر التقلبات',mode:'تغيير وضع الأسعار',force_sub_toggle:'تغيير الاشتراك الإجباري',maintenance_toggle:'تغيير وضع الصيانة',ad_toggle:'تغيير حالة الإعلانات',menu_toggle:'تغيير ظهور القائمة',delete_alert:'حذف تنبيه سعر',fluct_toggle_web:'تغيير نشر التقلبات من اللوحة',fluct_cfg_web:'تعديل التقلبات من اللوحة',fsub_toggle_web:'تغيير الاشتراك الإجباري من اللوحة',fsub_cfg_web:'تعديل قناة الاشتراك من اللوحة',sham_link_web:'تعديل رابط شام كاش من اللوحة',sham_config_web:'تعديل إعدادات شام كاش من اللوحة',bot_dev_web:'تعديل المطور من اللوحة',support_bot_web:'تعديل الدعم من اللوحة',my_bot_add_web:'إضافة بوت من اللوحة',my_bot_del_web:'حذف بوت من اللوحة',ad_toggle_web:'تغيير الإعلانات من اللوحة',ad_promo_web:'تعديل نص الإعلان من اللوحة',ad_plan_add_web:'إضافة باقة من اللوحة',ad_plan_del_web:'حذف باقة من اللوحة',ad_review_retry_authorized:'إعادة طلب إعلان للمراجعة',maintenance_toggle_web:'تغيير الصيانة من اللوحة',menu_toggle_web:'تغيير القائمة من اللوحة',mode_web:'تغيير وضع الأسعار من اللوحة' };
+  return labels[action] || String(action || 'إجراء غير محدد').replace(/_/g,' ');
+}
+function readableLogDetails(details) {
+  const labels={user:'المستخدم',reason:'السبب',id:'رقم الطلب',ad:'الإعلان',job:'مهمة الإذاعة',kind:'النوع',targets:'المستهدفون',channel:'القناة',photo:'صورة',extra:'صور إضافية',currencies:'عدد العملات',gold:'عدد أسعار الذهب',delivered:'المبلغ المحوّل',from:'من',to:'إلى',amount:'المبلغ',tx:'رقم العملية',enabled:'التفعيل',min:'الحد الأدنى',cooldown:'فترة الانتظار',fee100:'الأجور لكل 100',buy_margin:'هامش الشراء',sell_margin:'هامش المبيع',mode:'الوضع',status:'الحالة',step:'المرحلة',err:'الخطأ',count:'العدد'};
+  return String(details||'').split(';').map(part=>{const p=part.indexOf('=');if(p<1)return part;const k=part.slice(0,p),v=part.slice(p+1);return (labels[k]||k.replace(/_/g,' '))+': '+v;}).join(' · ');
 }
 
+async function adminLogs(env) {
+  const [a,u,bj] = await Promise.all([
+    database(env).prepare('SELECT * FROM admin_logs ORDER BY id DESC LIMIT 15').all(),
+    database(env).prepare('SELECT * FROM user_activity ORDER BY id DESC LIMIT 10').all(),
+    database(env).prepare('SELECT * FROM broadcast_jobs ORDER BY id DESC LIMIT 8').all()
+  ]);
+  const statusLabel=s=>({queued:'في الانتظار',running:'قيد التنفيذ',completed:'مكتملة',failed:'فشلت',partial:'مكتملة جزئياً',sending:'جارٍ الإرسال',uncertain:'نتيجتها غير مؤكدة'}[s]||s||'غير محددة');
+  let out='🧾 <b>سجل الإدارة</b>\n<i>جميع الأوقات بتوقيت دمشق</i>\n━━━━━━━━━━━━━━━━━━';
+  const admins=a.results||[];
+  out+='\n\n🛠 <b>آخر إجراءات الإدارة</b>\n';
+  out+=admins.length?admins.map(x=>'\n<b>'+adminActionLabel(x.action)+'</b> · #'+x.id+'\n'+(readableLogDetails(x.details)||'لا توجد تفاصيل إضافية')+'\n🕒 '+fmtSyriaTime(x.created_at)).join('\n'):'\nلا توجد إجراءات إدارية مسجلة.';
+  if((bj.results||[]).length){out+='\n\n📣 <b>مهام الإذاعة</b>\n';out+=(bj.results||[]).map(x=>'\n<b>مهمة #'+x.id+'</b> · '+statusLabel(x.status)+'\n📨 المرسل: <b>'+Number(x.sent_count||0)+' / '+Number(x.total_targets||0)+'</b>\n🚫 تعذّر الإرسال: '+Number(x.blocked_count||0)+' · ⚠️ فشل: '+Number(x.failed_count||0)+(x.last_error?'\nتفاصيل الخطأ: <code>'+esc(String(x.last_error).slice(0,300))+'</code>':'')+'\n🕒 '+fmtSyriaTime(x.updated_at)).join('\n');}
+  out+='\n\n👥 <b>آخر نشاط للمستخدمين</b>\n';
+  const users=u.results||[];
+  out+=users.length?users.map(x=>'\n👤 المستخدم: <code>'+esc(x.telegram_id)+'</code>\nالنشاط: '+esc(x.action||'—')+(x.details?'\nالتفاصيل: '+esc(readableLogDetails(x.details)):'')+'\n🕒 '+fmtSyriaTime(x.created_at)).join('\n'):'\nلا يوجد نشاط حديث مسجل.';
+  return safeHtmlSlice(out,3900);
+}
 async function doBroadcast(env, text) {
   const { ch: channelId } = await getChannelTarget(env);
   const queued = await enqueueBroadcastJob(env, {
@@ -6418,7 +6419,7 @@ async function load() {
   );
 
   renderList(document.getElementById("logs"), d.logs || [], x =>
-    \`<b>\${escHtml(x.action)}</b>: \${escHtml(x.details || "")} <span class="muted">(\${escHtml(x.created_at_syria || x.created_at)})</span>\`
+    \`<b>\${escHtml(adminActionLabel(x.action))}</b>: \${escHtml(readableLogDetails(x.details) || "لا توجد تفاصيل إضافية")} <span class="muted">(\${escHtml(x.created_at_syria || x.created_at)})</span>\`
   );
 }
 
