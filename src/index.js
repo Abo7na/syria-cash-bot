@@ -1545,7 +1545,7 @@ async function menu(env, lang = "ar") {
     fRates, fGold, fCalc, fGoldCalc, fSham, fAlerts, fAds,
     fMakeBot, fMyBots, fAllRates,
     fFaq, fSupport, fContact, fSupportBot,
-    fRefresh, fLang, fShare, fChannel
+    fLang, fShare, fChannel
   ] = await Promise.all([
     isFeatureEnabled(env, "rates"),
     isFeatureEnabled(env, "gold"),
@@ -1561,7 +1561,6 @@ async function menu(env, lang = "ar") {
     isFeatureEnabled(env, "support"),
     isFeatureEnabled(env, "contact"),
     isFeatureEnabled(env, "support_bot"),
-    isFeatureEnabled(env, "refresh"),
     isFeatureEnabled(env, "language"),
     isFeatureEnabled(env, "share"),
     isFeatureEnabled(env, "channel")
@@ -1569,7 +1568,7 @@ async function menu(env, lang = "ar") {
 
   const fBotsHub = fMakeBot || fMyBots || fAllRates;
   const fHelpHub = fFaq || fSupport || fContact || fSupportBot;
-  const fSettingsHub = fRefresh || fLang || fShare || fChannel;
+  const fSettingsHub = fLang || fShare || fChannel;
 
   const items = [];
   if (fRates) items.push({ text: en ? "💱 Main rates" : "💱 أسعار العملات الرئيسية", callback_data: "rates" });
@@ -1654,7 +1653,6 @@ async function settingsHubKeyboard(env, lang = "ar") {
   const { url: chUrl } = await getChannelTarget(env);
   const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
   const items = [];
-  if (await isFeatureEnabled(env, "refresh")) items.push({ text: en ? "🔄 Update prices" : "🔄 تحديث الأسعار", callback_data: "refresh" });
   if (await isFeatureEnabled(env, "language")) items.push({ text: en ? "🌐 Language" : "🌐 اللغة", callback_data: "language" });
   if (await isFeatureEnabled(env, "share")) items.push({ text: en ? "📤 Share bot" : "📤 مشاركة البوت", callback_data: "share" });
   if (await isFeatureEnabled(env, "channel")) items.push({ text: en ? "📢 Channel" : "📢 القناة الرسمية", url: chUrl });
@@ -4676,15 +4674,12 @@ async function handleCallback(env, c, publicOrigin) {
   }
 
   if (data === "refresh") {
-    const r = await syncSafe(env, true);
     await edit(
       env,
       chat,
       messageId,
-      r.ok
-        ? (lang === "en" ? `✅ Updated ${r.currencies} currencies and ${r.gold} gold karats.` : `✅ تم تحديث ${r.currencies} عملة و${r.gold} عيار ذهب بنجاح.`)
-        : (lang === "en" ? "⚠️ Temporarily unable to refresh prices. Please try again shortly." : "⚠️ تعذر تحديث الأسعار مؤقتاً، يرجى المحاولة لاحقاً."),
-      actionBar(lang, { back: "hub_settings", retry: r.ok ? null : "refresh", cancel: false, includeHome: true })
+      lang === "en" ? "ℹ️ Manual price refresh is no longer available. Prices update automatically." : "ℹ️ تم إلغاء التحديث اليدوي. تُحدّث الأسعار تلقائياً.",
+      actionBar(lang, { back: "hub_settings", cancel: false, includeHome: true })
     );
     return;
   }
