@@ -1226,25 +1226,25 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
     const customerTotalLabel=completed
       ? (en?"Total received from customer (including fees)":"إجمالي المبلغ المستلم من العميل (شاملاً الأجور)")
       : (en?"Total due from customer (including fees)":"إجمالي المبلغ المطلوب من العميل (شاملاً الأجور)");
-    body="💱 <b>"+(en?"CURRENCY EXCHANGE":"إيصال صرافة")+" #"+id+"</b>\\n"+
-      "━━━━━━━━━━━━━━━━━━\\n"+
-      "📌 <b>"+(en?"STATUS":"حالة العملية")+"</b>\\n"+esc(statuses[x.status]||x.status||"—")+"\\n"+
-      "🕒 <b>"+(en?"DATE":"التاريخ")+"</b>\\n"+esc(fmtSyriaTime(x.created_at))+"\\n"+
-      "━━━━━━━━━━━━━━━━━━\\n"+
-      "📤 <b>"+(en?"CUSTOMER PAYMENT & FEES":"المبلغ المدفوع والأجور")+"</b>\\n\\n"+
-      "• "+(en?"Sent amount":"المبلغ الأساسي")+": <b>"+money(x.sent_amount,from)+"</b>\\n"+
-      "• "+(en?"Exchange fees":"أجور التصريف")+": <b>"+money(x.fee_amount,x.fee_currency||from)+"</b>\\n"+
-      "• "+(en?"Fee payment method":"طريقة دفع الأجور")+": "+esc(feeMode)+"\\n"+
-      "• "+(en?"Amount used for exchange":"المبلغ الخاضع للتصريف")+": <b>"+money(x.conversion_amount??x.send_amount_num??x.sent_amount,from)+"</b>\\n"+
-      "━━━━━━━━━━━━━━━━━━\\n"+
-      "💰 <b>"+esc(customerTotalLabel)+"</b>\\n<b>"+money(x.total_to_send??x.sent_amount,from)+"</b>\\n"+
-      "━━━━━━━━━━━━━━━━━━\\n"+
-      "💱 <b>"+(en?"TRANSFER DETAILS":"تفاصيل التحويل")+"</b>\\n\\n"+
-      "• "+(en?"Expected amount":"المبلغ المتوقع")+": <b>"+money(x.expected_receive,to)+"</b>\\n"+
-      "• "+(en?"Actually transferred":"المبلغ المحوّل فعلياً")+": <b>"+esc(deliveredLabel)+"</b>\\n"+
-      "• "+(en?"Exchange rate":"سعر التحويل")+": <code>"+(x.applied_rate===null||x.applied_rate===undefined?"—":"1 "+esc(from)+" = "+esc(fmt(x.applied_rate,8))+" "+esc(to))+"</code>\\n"+
-      "━━━━━━━━━━━━━━━━━━\\n"+
-      "🧾 <b>"+(en?"TRANSACTION REFERENCE":"مرجع العملية")+"</b>\\n<code>"+esc(x.tx_id||"—")+"</code>"
+    body="💱 <b>"+(en?"CURRENCY EXCHANGE":"إيصال صرافة")+" #"+id+"</b>\n"+
+      "━━━━━━━━━━━━━━━━━━\n"+
+      "📌 <b>"+(en?"STATUS":"حالة العملية")+"</b>\n"+esc(statuses[x.status]||x.status||"—")+"\n"+
+      "🕒 <b>"+(en?"DATE":"التاريخ")+"</b>\n"+esc(fmtSyriaTime(x.created_at))+"\n"+
+      "━━━━━━━━━━━━━━━━━━\n"+
+      "📤 <b>"+(en?"CUSTOMER PAYMENT & FEES":"المبلغ المدفوع والأجور")+"</b>\n\n"+
+      "• "+(en?"Sent amount":"المبلغ الأساسي")+": <b>"+money(x.sent_amount,from)+"</b>\n"+
+      "• "+(en?"Exchange fees":"أجور التصريف")+": <b>"+money(x.fee_amount,x.fee_currency||from)+"</b>\n"+
+      "• "+(en?"Fee payment method":"طريقة دفع الأجور")+": "+esc(feeMode)+"\n"+
+      "• "+(en?"Amount used for exchange":"المبلغ الخاضع للتصريف")+": <b>"+money(x.conversion_amount??x.send_amount_num??x.sent_amount,from)+"</b>\n"+
+      "━━━━━━━━━━━━━━━━━━\n"+
+      "💰 <b>"+esc(customerTotalLabel)+"</b>\n<b>"+money(x.total_to_send??x.sent_amount,from)+"</b>\n"+
+      "━━━━━━━━━━━━━━━━━━\n"+
+      "💱 <b>"+(en?"TRANSFER DETAILS":"تفاصيل التحويل")+"</b>\n\n"+
+      "• "+(en?"Expected amount":"المبلغ المتوقع")+": <b>"+money(x.expected_receive,to)+"</b>\n"+
+      "• "+(en?"Actually transferred":"المبلغ المحوّل فعلياً")+": <b>"+esc(deliveredLabel)+"</b>\n"+
+      "• "+(en?"Exchange rate":"سعر التحويل")+": <code>"+(x.applied_rate===null||x.applied_rate===undefined?"—":"1 "+esc(from)+" = "+esc(fmt(x.applied_rate,8))+" "+esc(to))+"</code>\n"+
+      "━━━━━━━━━━━━━━━━━━\n"+
+      "🧾 <b>"+(en?"TRANSACTION REFERENCE":"مرجع العملية")+"</b>\n<code>"+esc(x.tx_id||"—")+"</code>"
   }
   if(kind==="ad")body+="\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
   if(kind==="support")body+="\n\n<b>"+(en?"Your message":"رسالتك")+":</b>\n"+esc(x.message)+"\n\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
