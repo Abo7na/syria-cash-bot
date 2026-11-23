@@ -950,6 +950,18 @@ async function sendToAdmins(env, text, keyboard) {
   );
 }
 
+function styledKeyboard(keyboard) {
+  if (!keyboard || !Array.isArray(keyboard.inline_keyboard)) return keyboard;
+  return { ...keyboard, inline_keyboard: keyboard.inline_keyboard.map(row => row.map(button => {
+    if (!button || button.style || !button.callback_data) return button;
+    const data = String(button.callback_data);
+    if (/^(sham_confirm_yes|ad_finish_photos)$/.test(data) || /^adm_ad_payok_/.test(data)) return { ...button, style: "success" };
+    if (/^(cancel|ad_clear_photos)$/.test(data) || /(?:reject|delete|remove|ban|reset|payno)/i.test(data)) return { ...button, style: "danger" };
+    if (/^(rates|gold|calc|goldcalc|sham_exchange|hub_alerts|hub_ads|hub_bots|hub_help|hub_settings)$/.test(data)) return { ...button, style: "primary" };
+    return button;
+  })) };
+}
+
 async function send(env, chat, text, keyboard) {
   const p = {
     chat_id: chat,
@@ -957,7 +969,7 @@ async function send(env, chat, text, keyboard) {
     parse_mode: "HTML",
     disable_web_page_preview: true
   };
-  if (keyboard) p.reply_markup = keyboard;
+  if (keyboard) p.reply_markup = styledKeyboard(keyboard);
   return tg(env, "sendMessage", p);
 }
 
@@ -979,7 +991,7 @@ async function sendPhotoMsg(env, chat, photoFileId, caption, keyboard) {
     caption: safeHtmlSlice(fullText, 1000),
     parse_mode: "HTML"
   };
-  if (keyboard) p.reply_markup = keyboard;
+  if (keyboard) p.reply_markup = styledKeyboard(keyboard);
   return tg(env, "sendPhoto", p);
 }
 
@@ -992,7 +1004,7 @@ async function edit(env, chat, messageId, text, keyboard) {
     parse_mode: "HTML",
     disable_web_page_preview: true
   };
-  if (keyboard) p.reply_markup = keyboard;
+  if (keyboard) p.reply_markup = styledKeyboard(keyboard);
 
   try {
     return await tg(env, "editMessageText", p);
@@ -1686,13 +1698,11 @@ async function helpHubKeyboard(env, lang = "ar") {
 
 async function settingsHubKeyboard(env, lang = "ar") {
   const en = lang === "en";
-  const { url: chUrl } = await getChannelTarget(env);
   const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
-  const flags = await featuresEnabled(env, ["language", "share", "channel"]);
+  const flags = await featuresEnabled(env, ["language", "share"]);
   const items = [];
   if (flags.language) items.push({ text: en ? "🌐 Language" : "🌐 اللغة", callback_data: "language" });
   if (flags.share) items.push({ text: en ? "📤 Share bot" : "📤 مشاركة البوت", callback_data: "share" });
-  if (flags.channel) items.push({ text: en ? "📢 Channel" : "📢 القناة الرسمية", url: chUrl });
   const rows = [];
   for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
   rows.push(...bar.inline_keyboard);
@@ -3874,15 +3884,15 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if (!text) return false;
     const adText = text.trim();
     if (!adText || adText.length > 2000) {
-      await send(env, chat, "أرسل نص إعلان صالح (حتى 2000 حرف).", actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true }));
+      await send(env, chat, lang === "en" ? "Please send valid ad text (up to 2,000 characters)." : "أرسل نص إعلان صالح (حتى 2000 حرف).", actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true }));
       return true;
     }
 
     await setState(env, id, "ad_req_url", { ...st.data, ad_text: adText });
     const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
-    await send(env, chat, "🔗 <b>الخطوة 2: رابط الإعلان (اختياري)</b>\nأرسل رابط الإعلان (يبدأ بـ https:// أو http://) أو اضغط على زر <b>تخطي</b>:", {
+    await send(env, chat, lang === "en" ? "🔗 <b>Step 2: Ad link (optional)</b>\nSend the ad link (starting with https:// or http://), or tap <b>Skip</b>:" : "🔗 <b>الخطوة 2: رابط الإعلان (اختياري)</b>\nأرسل رابط الإعلان (يبدأ بـ https:// أو http://) أو اضغط على زر <b>تخطي</b>:", {
       inline_keyboard: [
-        [{ text: "⏭ تخطي الرابط", callback_data: "ad_skip_url" }],
+        [{ text: lang === "en" ? "⏭ Skip link" : "⏭ تخطي الرابط", callback_data: "ad_skip_url" }],
         ...bar.inline_keyboard
       ]
     });
@@ -3894,7 +3904,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     const validUrl = safeHttpUrl(text);
     if (!validUrl) {
       const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
-      await send(env, chat, "⚠️ الرابط غير صالح. يجب أن يبدأ بـ https:// أو http://، أو اضغط على زر تخطي:", {
+      await send(env, chat, lang === "en" ? "⚠️ Invalid link. It must start with https:// or http://, or tap Skip:" : "⚠️ الرابط غير صالح. يجب أن يبدأ بـ https:// أو http://، أو اضغط على زر تخطي:", {
         inline_keyboard: [
           [{ text: "⏭ تخطي الرابط", callback_data: "ad_skip_url" }],
           ...bar.inline_keyboard
@@ -3904,10 +3914,10 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     }
 
     await setState(env, id, "ad_req_phone", { ...st.data, ad_url: validUrl });
-    await send(env, chat, "📱 <b>الخطوة 3: رقم الهاتف للتواصل (اختياري)</b>\nاضغط على زر <b>مشاركة رقم الهاتف</b> بالأسفل أو اختر <b>تخطي</b>:", {
+    await send(env, chat, lang === "en" ? "📱 <b>Step 3: Contact phone (optional)</b>\nTap <b>Share phone number</b> below or choose <b>Skip</b>:" : "📱 <b>الخطوة 3: رقم الهاتف للتواصل (اختياري)</b>\nاضغط على زر <b>مشاركة رقم الهاتف</b> بالأسفل أو اختر <b>تخطي</b>:", {
       keyboard: [
-        [{ text: "📱 مشاركة رقم الهاتف", request_contact: true }],
-        [{ text: "⏭ تخطي رقم الهاتف" }]
+        [{ text: lang === "en" ? "📱 Share phone number" : "📱 مشاركة رقم الهاتف", request_contact: true }],
+        [{ text: lang === "en" ? "⏭ Skip phone" : "⏭ تخطي رقم الهاتف" }]
       ],
       resize_keyboard: true,
       one_time_keyboard: true
@@ -3924,15 +3934,15 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     } else if (text && /^[+\d\s-]{6,20}$/.test(text.trim())) {
       phone = text.trim();
     } else {
-      await send(env, chat, "يرجى الضغط على زر <b>مشاركة رقم الهاتف</b> أو زر <b>تخطي رقم الهاتف</b> من لوحة الأزرار بالأسفل.");
+      await send(env, chat, lang === "en" ? "Please tap <b>Share phone number</b> or <b>Skip phone</b> below." : "يرجى الضغط على زر <b>مشاركة رقم الهاتف</b> أو زر <b>تخطي رقم الهاتف</b> من لوحة الأزرار بالأسفل.");
       return true;
     }
 
     await setState(env, id, "ad_req_location", { ...st.data, phone });
-    await send(env, chat, "📍 <b>الخطوة 4: مشاركة الموقع الجغرافي (اختياري)</b>\nاضغط على زر <b>مشاركة الموقع</b> بالأسفل أو اختر <b>تخطي</b>:", {
+    await send(env, chat, lang === "en" ? "📍 <b>Step 4: Share location (optional)</b>\nTap <b>Share location</b> below or choose <b>Skip</b>:" : "📍 <b>الخطوة 4: مشاركة الموقع الجغرافي (اختياري)</b>\nاضغط على زر <b>مشاركة الموقع</b> بالأسفل أو اختر <b>تخطي</b>:", {
       keyboard: [
-        [{ text: "📍 مشاركة الموقع", request_location: true }],
-        [{ text: "⏭ تخطي الموقع" }]
+        [{ text: lang === "en" ? "📍 Share location" : "📍 مشاركة الموقع", request_location: true }],
+        [{ text: lang === "en" ? "⏭ Skip location" : "⏭ تخطي الموقع" }]
       ],
       resize_keyboard: true,
       one_time_keyboard: true
@@ -3949,7 +3959,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       lat = null;
       lon = null;
     } else {
-      await send(env, chat, "يرجى الضغط على زر <b>مشاركة الموقع</b> أو زر <b>تخطي الموقع</b> من لوحة الأزرار بالأسفل.");
+      await send(env, chat, lang === "en" ? "Please tap <b>Share location</b> or <b>Skip location</b> below." : "يرجى الضغط على زر <b>مشاركة الموقع</b> أو زر <b>تخطي الموقع</b> من لوحة الأزرار بالأسفل.");
       return true;
     }
 
@@ -3957,7 +3967,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
 
     const rm = await tg(env, "sendMessage", {
       chat_id: chat,
-      text: "🖼 جاري الانتقال لخطوة الصور...",
+      text: lang === "en" ? "🖼 Moving to the photo step..." : "🖼 جاري الانتقال لخطوة الصور...",
       reply_markup: { remove_keyboard: true }
     }).catch(() => null);
     if (rm?.message_id) {
@@ -3965,9 +3975,9 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     }
 
     const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
-    await send(env, chat, "🖼 <b>الخطوة 5: صور الإعلان (اختياري)</b>\nيمكنك إرسال صورة أو أكثر لإرفاقها بالإعلان (حتى 5 صور)، أو اضغط على <b>تخطي / إنهاء وإرسال</b>:", {
+    await send(env, chat, lang === "en" ? "🖼 <b>Step 5: Ad photos (optional)</b>\nSend up to 5 photos to attach to your ad, or tap <b>Skip / Finish and submit</b>:" : "🖼 <b>الخطوة 5: صور الإعلان (اختياري)</b>\nيمكنك إرسال صورة أو أكثر لإرفاقها بالإعلان (حتى 5 صور)، أو اضغط على <b>تخطي / إنهاء وإرسال</b>:", {
       inline_keyboard: [
-        [{ text: "⏭ تخطي الصور وإرسال الطلب", callback_data: "ad_finish_photos" }],
+        [{ text: lang === "en" ? "⏭ Skip photos and submit" : "⏭ تخطي الصور وإرسال الطلب", callback_data: "ad_finish_photos" }],
         ...bar.inline_keyboard
       ]
     });
@@ -3980,10 +3990,10 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       const photos = Array.isArray(st.data.photos) ? [...st.data.photos] : [];
       if (photos.length >= 5) {
         const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
-        await send(env, chat, "⚠️ لقد وصلت للحد الأقصى (5 صور). اضغط على <b>إنهاء وإرسال الطلب الآن</b> أو <b>مسح الصور</b>:", {
+        await send(env, chat, lang === "en" ? "⚠️ Photo limit reached (5). Tap <b>Finish and submit</b> or <b>Clear photos</b>:" : "⚠️ لقد وصلت للحد الأقصى (5 صور). اضغط على <b>إنهاء وإرسال الطلب الآن</b> أو <b>مسح الصور</b>:", {
           inline_keyboard: [
-            [{ text: "✅ إنهاء وإرسال الطلب الآن", callback_data: "ad_finish_photos" }],
-            [{ text: "🗑 مسح الصور وإعادة البدء", callback_data: "ad_clear_photos" }],
+            [{ text: lang === "en" ? "✅ Finish and submit now" : "✅ إنهاء وإرسال الطلب الآن", callback_data: "ad_finish_photos" }],
+            [{ text: lang === "en" ? "🗑 Clear photos and restart" : "🗑 مسح الصور وإعادة البدء", callback_data: "ad_clear_photos" }],
             ...bar.inline_keyboard
           ]
         });
@@ -3996,19 +4006,19 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       await send(env, chat, `✅ تم استلام الصورة (${photos.length}/5).\nأرسل صورة أخرى أو اضغط على <b>إنهاء وإرسال الطلب</b>:`, {
         inline_keyboard: [
           [{ text: "✅ إنهاء وإرسال الطلب الآن", callback_data: "ad_finish_photos" }],
-          [{ text: "🗑 مسح الصور", callback_data: "ad_clear_photos" }],
+          [{ text: lang === "en" ? "🗑 Clear photos" : "🗑 مسح الصور", callback_data: "ad_clear_photos" }],
           ...bar.inline_keyboard
         ]
       });
       return true;
     }
-    if (text === "تخطي" || text === "إنهاء") {
+    if (text === "تخطي" || text === "إنهاء" || (lang === "en" && ["Skip", "Finish"].includes(text))) {
       await setState(env, id, "ad_submitting", st.data);
       await finalizeAdRequest(env, chat, id, st.data, lang);
       return true;
     }
     const bar = actionBar(lang, { back: "sponsored_ad", cancel: true, includeHome: true });
-    await send(env, chat, "أرسل صورة للإعلان أو اضغط على زر <b>تخطي الصور وإرسال الطلب</b>:", {
+    await send(env, chat, lang === "en" ? "Send an ad photo or tap <b>Skip photos and submit</b>:" : "أرسل صورة للإعلان أو اضغط على زر <b>تخطي الصور وإرسال الطلب</b>:", {
       inline_keyboard: [
         [{ text: "⏭ تخطي الصور وإرسال الطلب", callback_data: "ad_finish_photos" }],
         ...bar.inline_keyboard
@@ -4021,11 +4031,11 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if (!text) return false;
     const amount = Number(normalizeDigits(text));
     if (!Number.isFinite(amount) || amount <= 0 || amount > 1e12 || !/^(?:\d+)(?:\.\d{1,2})?$/.test(normalizeDigits(text))) {
-      await send(env, chat, "أدخل مبلغاً صحيحاً، مثال: 100 أو 250.50", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+      await send(env, chat, lang === "en" ? "Enter a valid amount, e.g. 100 or 250.50." : "أدخل مبلغاً صحيحاً، مثال: 100 أو 250.50", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
       return true;
     }
     await setState(env, id, "sham_from", { sent_amount: amount });
-    await send(env, chat, "اختر عملة الإرسال:", shamCurrencyKeyboard("shamfrom", "", lang));
+    await send(env, chat, lang === "en" ? "Choose the sending currency:" : "اختر عملة الإرسال:", shamCurrencyKeyboard("shamfrom", "", lang));
     return true;
   }
 
@@ -4033,16 +4043,16 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if (!text) return false;
     const txId = text.trim();
     if (!txId || txId.length > 120 || !/^[A-Za-z0-9._:/#-]{3,120}$/.test(txId)) {
-      await send(env, chat, "أدخل رقم عملية صحيح (3 إلى 120 رمزاً بدون فراغات أو رموز خاصة).", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+      await send(env, chat, lang === "en" ? "Enter a valid transaction ID (3–120 characters, with no spaces or special symbols)." : "أدخل رقم عملية صحيح (3 إلى 120 رمزاً بدون فراغات أو رموز خاصة).", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
       return true;
     }
     const duplicateTx = await database(env).prepare("SELECT id FROM sham_exchanges WHERE lower(tx_id)=lower(?) LIMIT 1").bind(txId).first();
     if (duplicateTx) {
-      await send(env, chat, "⚠️ رقم العملية هذا مسجل مسبقاً. تحقق من الرقم وأرسل رقم عملية مختلفاً.", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+      await send(env, chat, lang === "en" ? "⚠️ This transaction ID is already registered. Check it and send a different ID." : "⚠️ رقم العملية هذا مسجل مسبقاً. تحقق من الرقم وأرسل رقم عملية مختلفاً.", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
       return true;
     }
     await setState(env, id, "sham_recipient", { ...st.data, tx_id: txId });
-    await send(env, chat, "💳 أرسل بيانات الاستلام (رقم الحساب أو الاسم الثلاثي ورقم الهاتف):", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+    await send(env, chat, lang === "en" ? "💳 Send the receiving details (account number, or full name and phone number):" : "💳 أرسل بيانات الاستلام (رقم الحساب أو الاسم الثلاثي ورقم الهاتف):", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
     return true;
   }
 
@@ -4050,13 +4060,13 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if (!text) return false;
     const recipient = text.trim();
     if (!recipient || recipient.length > 500) {
-      await send(env, chat, "أدخل بيانات استلام واضحة.", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+      await send(env, chat, lang === "en" ? "Please enter clear receiving details." : "أدخل بيانات استلام واضحة.", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
       return true;
     }
     const q = st.data?.quote;
     if (!q || !SHAM_CURRENCIES.includes(q.fromCurrency) || !SHAM_CURRENCIES.includes(q.toCurrency)) {
       await clearState(env, id);
-      await send(env, chat, "⚠️ انتهت بيانات التسعير. ابدأ طلباً جديداً من زر تصريف شام كاش.", actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
+      await send(env, chat, lang === "en" ? "⚠️ The quote has expired. Start a new request from Sham Cash Exchange." : "⚠️ انتهت بيانات التسعير. ابدأ طلباً جديداً من زر تصريف شام كاش.", actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
       return true;
     }
     const breakdown = calculateShamSendBreakdown(q.sentAmount, q.fromCurrency, q.feeMode, q.feePer100Usd, q.usdToSendRate);
