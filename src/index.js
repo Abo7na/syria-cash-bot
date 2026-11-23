@@ -1203,7 +1203,11 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
   else if(kind==="alert"){x=await database(env).prepare("SELECT * FROM price_alerts WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Price alert":"تنبيه سعر";}
   if(!x)return {text:en?"Operation not found or not yours.":"العملية غير موجودة أو لا تخصك.",keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`)};
   const statuses={pending:en?"Under review":"قيد المراجعة",completed:en?"Completed":"مكتملة",rejected:en?"Rejected":"مرفوضة",pending_payment:en?"Awaiting payment":"بانتظار الدفع",payment_review:en?"Payment under review":"التحقق من الدفع",payment_rejected:en?"Payment rejected":"إثبات الدفع مرفوض",approved:en?"Published":"تم النشر",processing:en?"Processing":"قيد المعالجة",needs_review:en?"Needs review":"تحتاج مراجعة",new:en?"Awaiting reply":"بانتظار الرد",replied:en?"Replied":"تم الرد"};
-  let body="🔎 <b>"+title+" #"+id+"</b>\n━━━━━━━━━━━━━━━━━━\n📌 "+(en?"Request status":"حالة الطلب")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\n🕒 "+esc(fmtSyriaTime(x.created_at));
+  const section=(icon,label,value)=>icon+" <b>"+label+"</b>\\n"+value;
+  const divider="━━━━━━━━━━━━━━━━━━";
+  let body="🔎 <b>"+title+" #"+id+"</b>\\n"+divider+"\\n\\n"+
+    section("📌",en?"STATUS":"حالة العملية","<b>"+esc(statuses[x.status]||x.status||"—")+"</b>")+"\\n\\n"+
+    section("🕒",en?"DATE":"التاريخ",esc(fmtSyriaTime(x.created_at)));
   if(kind==="sham"){
     const from=String(x.from_currency||x.currency_code||"").trim()||"—";
     const to=String(x.to_currency||"").trim()||"—";
@@ -1221,34 +1225,51 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
     const deliveredLabel=completed
       ? money(x.delivered_amount,to)
       : rejected
-        ? (en?"Not transferred — request rejected":"لم يتم التحويل — الطلب مرفوض")
+        ? (en?"Not transferred — request rejected":"لم يتم التحويل — العملية مرفوضة")
         : (en?"Not transferred yet — awaiting processing":"لم يتم التحويل بعد — بانتظار التنفيذ");
     const customerTotalLabel=completed
-      ? (en?"Total received from customer (including fees)":"إجمالي المبلغ المستلم من العميل (شاملاً الأجور)")
-      : (en?"Total due from customer (including fees)":"إجمالي المبلغ المطلوب من العميل (شاملاً الأجور)");
-    body="💱 <b>"+(en?"CURRENCY EXCHANGE":"إيصال صرافة")+" #"+id+"</b>\n"+
-      "━━━━━━━━━━━━━━━━━━\n"+
-      "📌 <b>"+(en?"STATUS":"حالة العملية")+"</b>\n"+esc(statuses[x.status]||x.status||"—")+"\n"+
-      "🕒 <b>"+(en?"DATE":"التاريخ")+"</b>\n"+esc(fmtSyriaTime(x.created_at))+"\n"+
-      "━━━━━━━━━━━━━━━━━━\n"+
-      "📤 <b>"+(en?"CUSTOMER PAYMENT & FEES":"المبلغ المدفوع والأجور")+"</b>\n\n"+
-      "• "+(en?"Sent amount":"المبلغ الأساسي")+": <b>"+money(x.sent_amount,from)+"</b>\n"+
-      "• "+(en?"Exchange fees":"أجور التصريف")+": <b>"+money(x.fee_amount,x.fee_currency||from)+"</b>\n"+
-      "• "+(en?"Fee payment method":"طريقة دفع الأجور")+": "+esc(feeMode)+"\n"+
-      "• "+(en?"Amount used for exchange":"المبلغ الخاضع للتصريف")+": <b>"+money(x.conversion_amount??x.send_amount_num??x.sent_amount,from)+"</b>\n"+
-      "━━━━━━━━━━━━━━━━━━\n"+
-      "💰 <b>"+esc(customerTotalLabel)+"</b>\n<b>"+money(x.total_to_send??x.sent_amount,from)+"</b>\n"+
-      "━━━━━━━━━━━━━━━━━━\n"+
-      "💱 <b>"+(en?"TRANSFER DETAILS":"تفاصيل التحويل")+"</b>\n\n"+
-      "• "+(en?"Expected amount":"المبلغ المتوقع")+": <b>"+money(x.expected_receive,to)+"</b>\n"+
-      "• "+(en?"Actually transferred":"المبلغ المحوّل فعلياً")+": <b>"+esc(deliveredLabel)+"</b>\n"+
-      "• "+(en?"Exchange rate":"سعر التحويل")+": <code>"+(x.applied_rate===null||x.applied_rate===undefined?"—":"1 "+esc(from)+" = "+esc(fmt(x.applied_rate,8))+" "+esc(to))+"</code>\n"+
-      "━━━━━━━━━━━━━━━━━━\n"+
-      "🧾 <b>"+(en?"TRANSACTION REFERENCE":"مرجع العملية")+"</b>\n<code>"+esc(x.tx_id||"—")+"</code>"
+      ? (en?"TOTAL RECEIVED FROM CUSTOMER (INCLUDING FEES)":"إجمالي المبلغ المستلم من العميل (شاملاً الأجور)")
+      : (en?"TOTAL DUE FROM CUSTOMER (INCLUDING FEES)":"إجمالي المبلغ المطلوب من العميل (شاملاً الأجور)");
+    const field=(label,value)=>"▪️ <b>"+label+"</b>\\n"+value;
+    body="💱 <b>"+(en?"CURRENCY EXCHANGE":"تفاصيل عملية الصرافة")+" #"+id+"</b>\\n"+divider+"\\n\\n"+
+      section("📌",en?"STATUS":"حالة العملية","<b>"+esc(statuses[x.status]||x.status||"—")+"</b>")+"\\n\\n"+
+      section("🕒",en?"DATE":"تاريخ العملية",esc(fmtSyriaTime(x.created_at)))+"\\n"+
+      divider+"\\n\\n"+
+      "📤 <b>"+(en?"CUSTOMER PAYMENT & FEES":"المبلغ المدفوع والأجور")+"</b>\\n\\n"+
+      field(en?"Base amount":"المبلغ الأساسي","<b>"+money(x.sent_amount,from)+"</b>")+"\\n\\n"+
+      field(en?"Exchange fees":"أجور التصريف","<b>"+money(x.fee_amount,x.fee_currency||from)+"</b>")+"\\n\\n"+
+      field(en?"Fee payment method":"طريقة دفع الأجور",esc(feeMode))+"\\n\\n"+
+      field(en?"Amount used for exchange":"المبلغ الخاضع للتصريف","<b>"+money(x.conversion_amount??x.send_amount_num??x.sent_amount,from)+"</b>")+"\\n\\n"+
+      divider+"\\n\\n"+
+      "💰 <b>"+esc(customerTotalLabel)+"</b>\\n<b>🟡 "+money(x.total_to_send??x.sent_amount,from)+"</b>\\n\\n"+
+      divider+"\\n\\n"+
+      "💱 <b>"+(en?"TRANSFER DETAILS":"تفاصيل التحويل")+"</b>\\n\\n"+
+      field(en?"Expected amount":"المبلغ المتوقع","<b>"+money(x.expected_receive,to)+"</b>")+"\\n\\n"+
+      field(en?"Actually transferred":"المبلغ المحوّل فعلياً","<b>"+esc(deliveredLabel)+"</b>")+"\\n\\n"+
+      field(en?"Exchange rate":"سعر التحويل","<code>"+(x.applied_rate===null||x.applied_rate===undefined?"—":"1 "+esc(from)+" = "+esc(fmt(x.applied_rate,8))+" "+esc(to))+"</code>")+"\\n\\n"+
+      divider+"\\n\\n"+
+      section("🧾",en?"TRANSACTION REFERENCE":"مرجع العملية","<code>"+esc(x.tx_id||"—")+"</code>");
   }
-  if(kind==="ad")body+="\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
-  if(kind==="support")body+="\n\n<b>"+(en?"Your message":"رسالتك")+":</b>\n"+esc(x.message)+"\n\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
-  if(kind==="alert")body+="\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\n🎯 "+(en?"Target price":"السعر المطلوب للتنبيه")+": <b>"+fmt(x.target_price)+" SYP</b>\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
+  if(kind==="ad"){
+    body+="\\n\\n"+divider+"\\n\\n"+
+      section("📦",en?"AD PLAN":"الباقة","<b>"+esc(x.duration_label||"—")+"</b>")+"\\n\\n"+
+      section("💵",en?"AD FEE":"رسوم الإعلان","<b>"+esc(x.price_text||"—")+"</b>")+"\\n\\n"+
+      section("🧾",en?"PAYMENT REFERENCE":"مرجع الدفع","<code>"+esc(x.payment_tx_id||"—")+"</code>")+
+      (x.post_url?"\\n\\n🔗 <a href=\\""+esc(x.post_url)+"\\">"+(en?"Published post":"عرض الإعلان المنشور")+"</a>":"");
+  }
+  if(kind==="support"){
+    body+="\\n\\n"+divider+"\\n\\n"+
+      section("💬",en?"YOUR MESSAGE":"رسالتك",esc(x.message||"—"))+"\\n\\n"+
+      section("📩",en?"ADMIN REPLY":"رد الإدارة",x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
+  }
+  if(kind==="alert"){
+    body+="\\n\\n"+divider+"\\n\\n"+
+      section("💱",en?"CURRENCY":"العملة","<b>"+esc(x.currency_code)+"</b>")+"\\n\\n"+
+      section("🎯",en?"TARGET PRICE":"السعر المطلوب للتنبيه","<b>"+fmt(x.target_price)+" SYP</b>")+"\\n\\n"+
+      section("↕️",en?"DIRECTION":"الاتجاه","<b>"+esc(x.direction)+"</b>")+"\\n\\n"+
+      section("📌",en?"ALERT STATUS":"حالة التنبيه","<b>"+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"</b>")+"\\n\\n"+
+      section("🕒",en?"LAST UPDATE":"آخر تحديث",esc(fmtSyriaTime(x.triggered_at||x.created_at)));
+  }
   // Create a short-lived, owner-bound image receipt only when the user opens an operation.
   const statusCode=String(x.status||"pending").toLowerCase();
   const receiptDetails=[];
