@@ -689,6 +689,9 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0");
     await safeAlter(env, "ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE users ADD COLUMN banned_at TEXT");
+    await safeAlter(env, "ALTER TABLE support_messages ADD COLUMN admin_reply TEXT NOT NULL DEFAULT \"\"");
+    await safeAlter(env, "ALTER TABLE support_messages ADD COLUMN replied_at TEXT");
+    await safeAlter(env, "ALTER TABLE price_alerts ADD COLUMN paused INTEGER NOT NULL DEFAULT 0");
 
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_amount REAL");
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_currency TEXT NOT NULL DEFAULT ''");
@@ -3032,7 +3035,7 @@ Gram price: <b>${fmt(row.price_usd)} USD</b>
 }
 
 async function checkAlerts(env) {
-  const alertsRes = await database(env).prepare("SELECT * FROM price_alerts WHERE active=1").all();
+  const alertsRes = await database(env).prepare("SELECT * FROM price_alerts WHERE active=1 AND paused=0").all();
   const list = alertsRes.results || [];
   if (!list.length) return;
 
