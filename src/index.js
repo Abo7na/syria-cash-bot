@@ -2590,10 +2590,10 @@ function resolveAdFinancials(row) {
   return parsePriceAmount(row?.price_text);
 }
 
-async function getAdRevenueAndStats(env) {
+async function getAdRevenueAndStats(env, period="all") {
   await expireSponsoredAdIfNeeded(env);
 
-  const allRows = await database(env).prepare("SELECT * FROM ad_requests ORDER BY id DESC").all();
+  const allRows = await database(env).prepare("SELECT * FROM ad_requests WHERE 1=1"+adminPeriodSql(period,"created_at")+" ORDER BY id DESC").all();
   const list = allRows.results || [];
 
   let totalCount = list.length;
@@ -3671,13 +3671,13 @@ async function adminStats(env, advanceJobs = false, period="all") {
   const total = await database(env).prepare("SELECT COUNT(*) n FROM users").first();
   const banned = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=1").first();
   const active = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=0"+adminPeriodSql(period,"last_seen")).first();
-  const alerts = await database(env).prepare("SELECT COUNT(*) n FROM price_alerts WHERE active=1").first();
-  const support = await database(env).prepare("SELECT COUNT(*) n FROM support_messages WHERE status='new'").first();
-  const pendingAds = await database(env).prepare("SELECT COUNT(*) n FROM ad_requests WHERE status='pending'").first();
-  const pendingSham = await database(env).prepare("SELECT COUNT(*) n FROM sham_exchanges WHERE status='pending'").first();
-  const activeJobs = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_jobs WHERE status IN ('queued','running')").first();
-  const uncertainDeliveries = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_deliveries WHERE status='uncertain'").first();
-  const adMeta = await getAdRevenueAndStats(env);
+  const alerts = await database(env).prepare("SELECT COUNT(*) n FROM price_alerts WHERE active=1"+adminPeriodSql(period,"created_at")).first();
+  const support = await database(env).prepare("SELECT COUNT(*) n FROM support_messages WHERE status='new'"+adminPeriodSql(period,"created_at")).first();
+  const pendingAds = await database(env).prepare("SELECT COUNT(*) n FROM ad_requests WHERE status='pending'"+adminPeriodSql(period,"created_at")).first();
+  const pendingSham = await database(env).prepare("SELECT COUNT(*) n FROM sham_exchanges WHERE status='pending'"+adminPeriodSql(period,"created_at")).first();
+  const activeJobs = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_jobs WHERE status IN ('queued','running')"+adminPeriodSql(period,"created_at")).first();
+  const uncertainDeliveries = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_deliveries WHERE status='uncertain'"+adminPeriodSql(period,"updated_at")).first();
+  const adMeta = await getAdRevenueAndStats(env, period);
 
   const maint = await setting(env, "maintenance_mode", "0") === "1" ? "مفعل" : "معطل";
   const menuState = await setting(env, "show_menu", "1") === "1" ? "ظاهرة" : "مخفية";
