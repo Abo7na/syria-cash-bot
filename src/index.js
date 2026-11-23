@@ -6422,7 +6422,7 @@ function makeCanvas(){
  const english=en(),details=receipt.details||[],exchange=receipt.kind==="sham"||receipt.sentAmount!==undefined,state=receiptState();
  const width=1000,pad=58,left=pad,right=width-pad,centerLeft=285,centerRight=715;
  const rejected=state==="failed",omit=exchange?[english?"Delivered amount":"المبلغ المستلم فعلياً"]:[],rows=details.filter(x=>!omit.includes(x[0]));
- const height=(exchange?585:430)+rows.length*62;
+ const height=(exchange?500:390)+rows.length*62;
  const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;
  const c=canvas.getContext("2d");if(!c)throw Error("Canvas unavailable");
  c.fillStyle="#102f43";c.fillRect(0,0,width,height);c.strokeStyle="#36596d";c.lineWidth=3;c.strokeRect(16,16,width-32,height-32);
