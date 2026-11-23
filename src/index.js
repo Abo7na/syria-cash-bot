@@ -4031,57 +4031,60 @@ async function adminMyBotsView(env) {
 }
 
 async function adminShamRequestsView(env, status="pending", period="choose") {
-  const st=["pending","completed","rejected"].includes(status)?status:"pending";
+  const allowed=["pending","completed","rejected","refund_pending"];
+  const st=allowed.includes(status)?status:"pending";
   const per=["today","week","month","year","all"].includes(period)?period:"choose";
   let dateSql="";
   if(per==="today") dateSql=" AND date(created_at,'+3 hours')=date('now','+3 hours')";
   if(per==="week") dateSql=" AND date(created_at,'+3 hours')>=date('now','+3 hours','-'||((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7)||' days') AND date(created_at,'+3 hours')<date('now','+3 hours','+'||(7-((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7))||' days')";
   if(per==="month") dateSql=" AND date(created_at,'+3 hours')>=date('now','+3 hours','start of month') AND date(created_at,'+3 hours')<date('now','+3 hours','start of month','+1 month')";
   if(per==="year") dateSql=" AND date(created_at,'+3 hours')>=date('now','+3 hours','start of year') AND date(created_at,'+3 hours')<date('now','+3 hours','start of year','+1 year')";
-  const [pendingCount,completedCount,rejectedCount]=await Promise.all([
+  const [pendingCount,completedCount,rejectedCount,refundPendingCount]=await Promise.all([
     database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE status IN ('pending','processing','payment_review','pending_payment')").first(),
     database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE status IN ('completed','approved')").first(),
-    database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE status IN ('rejected','payment_rejected')").first()
+    database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE status IN ('rejected','payment_rejected') AND refund_status='refunded'").first(),
+    database(env).prepare("SELECT COUNT(*) AS n FROM sham_exchanges WHERE status IN ('rejected','payment_rejected') AND refund_status='pending'").first()
   ]);
-  const countMap={pending:Number(pendingCount?.n||0),completed:Number(completedCount?.n||0),rejected:Number(rejectedCount?.n||0)};
-  const statusSql={pending:"status IN ('pending','processing','payment_review','pending_payment')",completed:"status IN ('completed','approved')",rejected:"status IN ('rejected','payment_rejected')"}[st];
-  const rr=per==="choose"?{results:[]}:await database(env).prepare("SELECT id,sent_amount,currency_code,status,created_at FROM sham_exchanges WHERE "+statusSql+dateSql+" ORDER BY id DESC LIMIT 30").all();
+  const countMap={pending:Number(pendingCount?.n||0),completed:Number(completedCount?.n||0),rejected:Number(rejectedCount?.n||0),refund_pending:Number(refundPendingCount?.n||0)};
+  const statusSql={
+    pending:"status IN ('pending','processing','payment_review','pending_payment')",
+    completed:"status IN ('completed','approved')",
+    rejected:"status IN ('rejected','payment_rejected') AND refund_status='refunded'",
+    refund_pending:"status IN ('rejected','payment_rejected') AND refund_status='pending'"
+  }[st];
+  const rr=per==="choose"?{results:[]}:await database(env).prepare("SELECT id,sent_amount,total_to_send,currency_code,from_currency,status,created_at,refund_status FROM sham_exchanges WHERE "+statusSql+dateSql+" ORDER BY id DESC LIMIT 30").all();
   const list=rr.results||[];
-  const title={pending:"⏳ طلبات قيد المراجعة",completed:"✅ عمليات مكتملة",rejected:"❌ عمليات مرفوضة"}[st];
+  const title={pending:"⏳ طلبات قيد المراجعة",completed:"✅ عمليات مكتملة",rejected:"❌ مرفوضة وتمت إعادة مبالغها",refund_pending:"↩️ بانتظار إعادة المبلغ"}[st];
   const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات",choose:"اختر الفترة"}[per];
   let text="📋 <b>سجل طلبات تصريف شام كاش</b>\n"+title+"\nالفترة: <b>"+periodLabel+"</b>\n\n";
   if(per==="choose") text+="اختر الفترة الزمنية لعرض العمليات.";
   else if(!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
   const rows=[
-    [{text:"⏳ قيد المراجعة ("+countMap.pending+")",callback_data:"adm_sham_status_pending"},{text:"✅ مكتملة ("+countMap.completed+")",callback_data:"adm_sham_status_completed"},{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_status_rejected"}]
+    [{text:"⏳ قيد المراجعة ("+countMap.pending+")",callback_data:"adm_sham_status_pending"},{text:"✅ مكتملة ("+countMap.completed+")",callback_data:"adm_sham_status_completed"}],
+    [{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_status_rejected"},{text:"↩️ بانتظار الإعادة ("+countMap.refund_pending+")",callback_data:"adm_sham_status_refund_pending"}]
   ];
-  if(per==="choose"){
-    rows.push(
-      [{text:"📅 اليوم",callback_data:"adm_sham_period_"+st+"_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_sham_period_"+st+"_week"}],
-      [{text:"📆 هذا الشهر",callback_data:"adm_sham_period_"+st+"_month"},{text:"📊 هذه السنة",callback_data:"adm_sham_period_"+st+"_year"}],
-      [{text:"📚 كل الفترات",callback_data:"adm_sham_period_"+st+"_all"}]
-    );
-  }
+  if(per==="choose") rows.push(
+    [{text:"📅 اليوم",callback_data:"adm_sham_period_"+st+"_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_sham_period_"+st+"_week"}],
+    [{text:"📆 هذا الشهر",callback_data:"adm_sham_period_"+st+"_month"},{text:"📊 هذه السنة",callback_data:"adm_sham_period_"+st+"_year"}],
+    [{text:"📚 كل الفترات",callback_data:"adm_sham_period_"+st+"_all"}]
+  );
   const shortAmount=value=>{
-    const n=Number(value);
-    if(!Number.isFinite(n))return "—";
+    const n=Number(value); if(!Number.isFinite(n))return "—";
     if(Math.abs(n)>=1000000)return (n/1000000).toFixed(n%1000000===0?0:1)+"M";
     if(Math.abs(n)>=1000)return (n/1000).toFixed(n%1000===0?0:1)+"K";
     return String(n);
   };
   let row=[];
   for(const x of list){
-    const currency=String(x.currency_code||"").slice(0,3);
-    const mark=st==="pending"?"🟡":st==="completed"?"🟢":"🔴";
-    const label=[shortAmount(x.sent_amount),currency,mark].filter(Boolean).join(" ");
-    row.push({text:label,callback_data:"adm_sham_view_"+x.id+"_"+st+"_"+per});
+    const currency=String(x.from_currency||x.currency_code||"").slice(0,3);
+    const mark=st==="pending"?"🟡":st==="completed"?"🟢":st==="refund_pending"?"⏳":"🔴";
+    row.push({text:[shortAmount(x.total_to_send??x.sent_amount),currency,mark].filter(Boolean).join(" "),callback_data:"adm_sham_view_"+x.id+"_"+st+"_"+per});
     if(row.length===3){rows.push(row);row=[];}
   }
   if(row.length)rows.push(row);
   rows.push([{text:"⬅️ رجوع للوحة الإدارة",callback_data:"adm_panel"}]);
   return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
 }
-
 async function processShamDecision(env, exId, action, deliveredAmount = "", note = "", processedBy = "") {
   const exRow = await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='pending'").bind(exId).first();
   if (!exRow) return { ok: false, error: "الطلب غير موجود أو تم التعامل معه مسبقاً" };
@@ -4124,6 +4127,9 @@ ${cleanNote ? `📝 ملاحظة الإدارة: ${esc(cleanNote)}\n` : ""}🕒 
   ).bind(now(), String(processedBy || ""), exId).run();
   if (!rejected.meta?.changes) return { ok: false, error: "تم التعامل مع الطلب مسبقاً" };
   await log(env, "sham_exchange_reject", `id=${exId}`);
+  try {
+    await sendToAdmins(env,`↩️ <b>طلب مرفوض بانتظار إعادة المبلغ</b>\n━━━━━━━━━━━━━━━━━━\n🧾 رقم العملية: <b>#${exId}</b>\n👤 الزبون: <code>${esc(exRow.telegram_id)}</code>\n💰 المبلغ المطلوب إرجاعه: <b>${fmt(exRow.total_to_send??exRow.sent_amount,shamCurrencyDecimals(exRow.from_currency||exRow.currency_code))} ${esc(exRow.from_currency||exRow.currency_code)}</b>\n\nيرجى إعادة المبلغ كاملاً ثم تأكيد الإعادة من قائمة «بانتظار إعادة المبلغ».`,{inline_keyboard:[[{text:"👤 فتح محادثة الزبون",url:"tg://user?id="+encodeURIComponent(String(exRow.telegram_id))}],[{text:"↩️ فتح قائمة انتظار الإعادة",callback_data:"adm_sham_status_refund_pending"}]]});
+  } catch(e){console.error("sham refund reminder failed",e);}
   try {
     await send(env, exRow.telegram_id, `❌ <b>تعذّر اعتماد طلب التصريف</b>
 ━━━━━━━━━━━━━━━━━━
@@ -6230,7 +6236,7 @@ async function handleCallback(env, c, publicOrigin) {
   if (data.startsWith("adm_sham_view_")) {
     if (!admin) return;
     const parts=data.slice("adm_sham_view_".length).split("_");
-    const exId=Number(parts[0]), listStatus=["pending","completed","rejected"].includes(parts[1])?parts[1]:"pending", listPeriod=["today","week","month","year","all"].includes(parts[2])?parts[2]:"all";
+    const exId=Number(parts[0]), listStatus=["pending","completed","rejected","refund_pending"].includes(parts[1])?parts[1]:"pending", listPeriod=["today","week","month","year","all"].includes(parts[2])?parts[2]:"all";
     if (!Number.isInteger(exId) || exId <= 0) return;
     const view = await userOperationDetailView(env, id, "sham", exId, "ar", publicOrigin, true);
     const row = await database(env).prepare("SELECT status,refund_status FROM sham_exchanges WHERE id=?").bind(exId).first();
@@ -6260,18 +6266,36 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data.startsWith("adm_sham_refund_confirm_")) {
+    const exId=Number(data.slice("adm_sham_refund_confirm_".length));
+    if(!Number.isInteger(exId)||exId<=0)return;
+    const row=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='rejected' AND refund_status='pending'").bind(exId).first();
+    if(!row){await edit(env,chat,messageId,"⚠️ العملية غير موجودة أو تمت معالجة إعادة مبلغها مسبقاً.",await adminKeyboard(env));return;}
+    const refundedAt=now();
+    const upd=await database(env).prepare("UPDATE sham_exchanges SET refund_status='refunded',refund_completed_at=?,refund_processed_by=? WHERE id=? AND status='rejected' AND refund_status='pending'").bind(refundedAt,String(id),exId).run();
+    if(!upd.meta?.changes){await edit(env,chat,messageId,"⚠️ تم تأكيد الاسترداد مسبقاً أو تغيرت حالة العملية.",await adminKeyboard(env));return;}
+    await log(env,"sham_exchange_refund",`id=${exId};amount=${row.total_to_send??row.sent_amount};currency=${row.from_currency||row.currency_code}`);
+    await send(env,row.telegram_id,`💚 <b>تمت إعادة كامل المبلغ إليك</b>\n━━━━━━━━━━━━━━━━━━\n🧾 رقم العملية: <b>#${exId}</b>\n💰 المبلغ المُعاد بالكامل: <b>${fmt(row.total_to_send??row.sent_amount,shamCurrencyDecimals(row.from_currency||row.currency_code))} ${esc(row.from_currency||row.currency_code)}</b>\n✅ تم إرجاع المبلغ شاملاً أجور التصريف، دون أي اقتطاع.\n🙏 نعتذر عن تعذّر تنفيذ العملية ونشكرك على ثقتك بـ <b>Syria Cash</b>.`).catch(()=>{});
+    const v=await adminShamRequestsView(env,"refund_pending","all");
+    await edit(env,chat,messageId,`✅ تم تسجيل إعادة كامل المبلغ للعميل في العملية #${exId}.\n\n`+v.text,v.keyboard);
+    return;
+  }
+
   if (data.startsWith("adm_sham_refund_")) {
-    const exId = Number(data.slice("adm_sham_refund_".length));
-    if (!Number.isInteger(exId) || exId <= 0) return;
-    const row = await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='rejected' AND refund_status='pending'").bind(exId).first();
-    if (!row) { await edit(env, chat, messageId, "⚠️ العملية غير موجودة أو تم تأكيد الاسترداد مسبقاً.", await adminKeyboard(env)); return; }
-    const refundedAt = now();
-    const upd = await database(env).prepare("UPDATE sham_exchanges SET refund_status='refunded', refund_completed_at=?, refund_processed_by=? WHERE id=? AND status='rejected' AND refund_status='pending'").bind(refundedAt, String(id), exId).run();
-    if (!upd.meta?.changes) { await edit(env, chat, messageId, "⚠️ تم تأكيد الاسترداد مسبقاً أو تغيرت حالة العملية.", await adminKeyboard(env)); return; }
-    await log(env, "sham_exchange_refund", `id=${exId};amount=${row.total_to_send ?? row.sent_amount};currency=${row.from_currency || row.currency_code}`);
-    await send(env, row.telegram_id, `💚 <b>تمت إعادة كامل المبلغ إليك</b>\n━━━━━━━━━━━━━━━━━━\n🧾 رقم العملية: <b>#${exId}</b>\n💰 المبلغ المُعاد بالكامل: <b>${fmt(row.total_to_send ?? row.sent_amount, shamCurrencyDecimals(row.from_currency || row.currency_code))} ${esc(row.from_currency || row.currency_code)}</b>\n✅ تم إرجاع المبلغ شاملاً أجور التصريف، دون أي اقتطاع.\n🙏 نعتذر عن تعذّر تنفيذ العملية ونشكرك على ثقتك بـ <b>Syria Cash</b>.`).catch(() => {});
-    const view = await adminShamRequestsView(env,"rejected","all");
-    await edit(env, chat, messageId, `✅ تم تسجيل إعادة كامل المبلغ للعميل في العملية #${exId}.\n\n` + view.text, view.keyboard);
+    const exId=Number(data.slice("adm_sham_refund_".length));
+    if(!Number.isInteger(exId)||exId<=0)return;
+    const row=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='rejected' AND refund_status='pending'").bind(exId).first();
+    if(!row){await edit(env,chat,messageId,"⚠️ العملية غير موجودة أو تمت معالجة إعادة مبلغها مسبقاً.",await adminKeyboard(env));return;}
+    const amount=row.total_to_send??row.sent_amount, currency=row.from_currency||row.currency_code;
+    const username=String(row.username||"").trim();
+    const customer=username?"@"+esc(username.replace(/^@/,"")):"غير متوفر اسم مستخدم";
+    await edit(env,chat,messageId,
+      `↩️ <b>مراجعة إعادة مبلغ العملية #${exId}</b>\n━━━━━━━━━━━━━━━━━━\n👤 الزبون: <code>${esc(row.telegram_id)}</code>\n🔗 اسم المستخدم: <b>${customer}</b>\n💰 المبلغ المطلوب إرجاعه: <b>${fmt(amount,shamCurrencyDecimals(currency))} ${esc(currency)}</b>\n\n⚠️ أعد المبلغ للزبون فعلياً أولاً، ثم اضغط تأكيد. لن يُرسل إشعار الإعادة قبل التأكيد.`,
+      {inline_keyboard:[
+        [{text:"👤 فتح محادثة الزبون",url:"tg://user?id="+encodeURIComponent(String(row.telegram_id))}],
+        [{text:"✅ نعم، تمت إعادة المبلغ",callback_data:`adm_sham_refund_confirm_${exId}`}],
+        [{text:"⬅️ رجوع إلى طلبات انتظار الإعادة",callback_data:"adm_sham_status_refund_pending"}]
+      ]});
     return;
   }
 
