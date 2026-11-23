@@ -641,6 +641,22 @@ function shamCurrencyKeyboard(prefix, excluded = "", lang = "ar") {
   return { inline_keyboard: rows };
 }
 
+function shamInvoiceText(quote, breakdown, expected) {
+  const typeLabel = quote.direction === "sell_usd" ? "مبيع دولار" : quote.direction === "buy_usd" ? "شراء دولار" : "تصريف متقاطع";
+  const totalLine = quote.feeMode === "separate"
+    ? `المطلوب إرساله إجمالاً: ${fmt(breakdown.transferAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency} (المبلغ + الأجور)`
+    : `سيتم تصريف المبلغ بعد الخصم: ${fmt(breakdown.conversionAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}`;
+  return `🧾 <b>فاتورة مراجعة قبل التأكيد</b>\\n━━━━━━━━━━━━━━━━━━\\nنوع العملية: <b>${typeLabel}</b>\\nمبلغ التصريف الأساسي: <b>${fmt(quote.sentAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\\nعملة الاستلام: <b>${quote.toCurrency}</b>\\nسعر الزبون النهائي بعد هامش الصرافة: <b>${fmt(quote.appliedRate, 8)}</b> ${quote.toCurrency} لكل 1 ${quote.fromCurrency}\\nأجور التصريف: <b>${fmt(breakdown.feeAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\\nطريقة دفع الأجور: <b>${quote.feeMode === "separate" ? "منفصلة" : "خصم من مبلغ الإرسال"}</b>\\n${totalLine}\\nالمبلغ المتوقع استلامه: <b>${fmt(expected, shamCurrencyDecimals(quote.toCurrency))} ${quote.toCurrency}</b>\\n━━━━━━━━━━━━━━━━━━\\nالسعر مثبت لهذا الطلب عند التأكيد.`;
+}
+
+function shamInvoiceKeyboard(lang = "ar") {
+  return { inline_keyboard: [
+    [{ text: "✅ تأكيد الطلب", callback_data: "sham_confirm_yes" }],
+    [{ text: "⬅️ تعديل طريقة الأجور", callback_data: "sham_back_fee_mode" }],
+    ...actionBar(lang, { back: "home", cancel: true, includeHome: false }).inline_keyboard
+  ] };
+}
+
 function shamFeeModeKeyboard(lang = "ar") {
   return {
     inline_keyboard: [
@@ -4942,7 +4958,7 @@ async function handleCallback(env, c, publicOrigin) {
       const quote = await getShamQuote(env, st.data.from_currency, to, st.data.sent_amount);
       await setState(env, id, "sham_fee_mode", { quote });
       await edit(env, chat, messageId,
-        `💱 <b>عرض السعر</b>\nالإرسال: ${fmt(quote.sentAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}\nالاستلام: ${quote.toCurrency}\nالسعر المطبق: ${fmt(quote.appliedRate, 8)} ${quote.toCurrency} لكل 1 ${quote.fromCurrency}\nاختر طريقة دفع أجور التصريف (الأجور ${fmt(quote.feePer100Usd, 4)}$ لكل 100$):`,
+        `💱 <b>عرض السعر النهائي للزبون</b>\\nمبلغ الإرسال: <b>${fmt(quote.sentAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\\nعملة الاستلام: <b>${quote.toCurrency}</b>\\nسعر الصرف بعد هامش الصرافة: <b>${fmt(quote.appliedRate, 8)}</b> ${quote.toCurrency} لكل 1 ${quote.fromCurrency}\\nالمبلغ المتوقع استلامه قبل احتساب الأجور: <b>${fmt(roundCurrency(quote.receiveBeforeFee, quote.toCurrency), shamCurrencyDecimals(quote.toCurrency))} ${quote.toCurrency}</b>\\n\\nاختر طريقة دفع الأجور (الأجور ${fmt(quote.feePer100Usd, 4)}$ لكل 100$):`,
         shamFeeModeKeyboard(lang));
     } catch (e) {
       await edit(env, chat, messageId, `⚠️ ${esc(e.message)}`, actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
@@ -4960,13 +4976,36 @@ async function handleCallback(env, c, publicOrigin) {
     const quote = { ...st.data.quote, feeMode };
     const breakdown = calculateShamSendBreakdown(quote.sentAmount, quote.fromCurrency, feeMode, quote.feePer100Usd, quote.usdToSendRate);
     const expected = roundCurrency(breakdown.conversionAmount * quote.appliedRate, quote.toCurrency);
-    const typeLabel = quote.direction === "sell_usd" ? "مبيع دولار" : quote.direction === "buy_usd" ? "شراء دولار" : "تصريف متقاطع";
-    const totalLine = feeMode === "separate"
-      ? `المطلوب إرساله إجمالاً: ${fmt(breakdown.transferAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency} (المبلغ + الأجور)`
-      : `سيتم تصريف المبلغ بعد الخصم: ${fmt(breakdown.conversionAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}`;
-    const invoice = `🧾 <b>فاتورة مراجعة قبل التأكيد</b>\n━━━━━━━━━━━━━━━━━━\nنوع العملية: <b>${typeLabel}</b>\nمبلغ الإرسال: <b>${fmt(quote.sentAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\nعملة الاستلام: <b>${quote.toCurrency}</b>\nالسعر النهائي: <b>${fmt(quote.appliedRate, 8)}</b> ${quote.toCurrency} لكل 1 ${quote.fromCurrency}\nأجور التصريف: <b>${fmt(breakdown.feeAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\nطريقة دفع الأجور: <b>${feeMode === "separate" ? "منفصلة" : "خصم من مبلغ الإرسال"}</b>\n${totalLine}\nالمبلغ المتوقع استلامه: <b>${fmt(expected, shamCurrencyDecimals(quote.toCurrency))} ${quote.toCurrency}</b>\n━━━━━━━━━━━━━━━━━━\nالسعر مثبت لهذا الطلب عند التأكيد.`;
+    quote.feeMode = feeMode;
+    const invoice = shamInvoiceText(quote, breakdown, expected);
     await setState(env, id, "sham_confirm", { quote, breakdown, expected });
-    await edit(env, chat, messageId, invoice, { inline_keyboard: [[{ text: "✅ تأكيد الطلب", callback_data: "sham_confirm_yes" }, { text: "❌ إلغاء", callback_data: "cancel" }]] });
+    await edit(env, chat, messageId, invoice, shamInvoiceKeyboard(lang));
+    return;
+  }
+
+  if (data === "sham_back_fee_mode") {
+    const st = await getState(env, id);
+    if (!st || st.state !== "sham_confirm" || !st.data?.quote) {
+      await edit(env, chat, messageId, "⚠️ انتهت الفاتورة. ابدأ طلباً جديداً.", actionBar(lang, { back: "home", retry: "sham_exchange", cancel: false, includeHome: true }));
+      return;
+    }
+    const q = st.data.quote;
+    await setState(env, id, "sham_fee_mode", { quote: q });
+    await edit(env, chat, messageId,
+      `💱 <b>عرض السعر النهائي للزبون</b>\\nمبلغ الإرسال: <b>${fmt(q.sentAmount, shamCurrencyDecimals(q.fromCurrency))} ${q.fromCurrency}</b>\\nعملة الاستلام: <b>${q.toCurrency}</b>\\nسعر الصرف بعد هامش الصرافة: <b>${fmt(q.appliedRate, 8)}</b> ${q.toCurrency} لكل 1 ${q.fromCurrency}\\nالمبلغ المتوقع استلامه قبل احتساب الأجور: <b>${fmt(roundCurrency(q.receiveBeforeFee, q.toCurrency), shamCurrencyDecimals(q.toCurrency))} ${q.toCurrency}</b>\\n\\nاختر طريقة دفع الأجور (الأجور ${fmt(q.feePer100Usd, 4)}$ لكل 100$):`,
+      shamFeeModeKeyboard(lang));
+    return;
+  }
+
+  if (data === "sham_back_invoice") {
+    const st = await getState(env, id);
+    if (!st || st.state !== "sham_tx_id" || !st.data?.quote || !st.data?.breakdown) {
+      await edit(env, chat, messageId, "⚠️ انتهت بيانات الفاتورة. ابدأ طلباً جديداً.", actionBar(lang, { back: "home", retry: "sham_exchange", cancel: false, includeHome: true }));
+      return;
+    }
+    const { quote, breakdown, expected } = st.data;
+    await setState(env, id, "sham_confirm", { quote, breakdown, expected });
+    await edit(env, chat, messageId, shamInvoiceText(quote, breakdown, expected), shamInvoiceKeyboard(lang));
     return;
   }
 
@@ -4978,7 +5017,7 @@ async function handleCallback(env, c, publicOrigin) {
     }
     const confirmedData = { ...st.data, quote: { ...st.data.quote, confirmedAt: now() } };
     await setState(env, id, "sham_tx_id", confirmedData);
-    await edit(env, chat, messageId, "🧾 أرسل رقم عملية التحويل عبر شام كاش. ستتحقق الإدارة من التحويل يدوياً بعد إرسال الطلب.", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+    await edit(env, chat, messageId, "🧾 أرسل رقم عملية التحويل عبر شام كاش. ستتحقق الإدارة من التحويل يدوياً بعد إرسال الطلب.", { inline_keyboard: [[{ text: "⬅️ رجوع للفاتورة", callback_data: "sham_back_invoice" }], ...actionBar(lang, { back: "home", cancel: true, includeHome: false }).inline_keyboard] });
     return;
   }
 
