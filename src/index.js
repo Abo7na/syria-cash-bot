@@ -969,6 +969,7 @@ async function userOperationsView(env, userId, lang = "ar") {
     return labels[status] || status || (en ? "Unknown" : "غير معروف");
   };
 
+  const detailRows = [];
   let text = en
     ? "📋 <b>My Operations</b>\\nYour latest 15 recorded requests:"
     : "📋 <b>سجل عملياتي</b>\\nآخر 15 عملية مسجلة لديك:";
@@ -984,18 +985,21 @@ async function userOperationsView(env, userId, lang = "ar") {
 💰 ${en ? "Expected" : "المتوقع"}: <b>${fmt(x.expected_receive || 0, shamCurrencyDecimals(to))} ${esc(to)}</b>
 ${x.delivered_amount ? `✅ ${en ? "Delivered" : "المحوّل فعلياً"}: <b>${esc(x.delivered_amount)}</b>\\n` : ""}📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "sham")}</b>
 🕒 ${esc(date)}`;
+      detailRows.push([{ text: en ? `🔎 Details #${x.id}` : `🔎 تفاصيل العملية #${x.id}`, callback_data: `op_sham_${x.id}` }]);
     } else {
       text += `\\n\\n━━━━━━━━━━━━━━━━━━\\n📣 <b>${en ? "Sponsored ad" : "إعلان ممول"} #${x.id}</b>
 📦 ${en ? "Plan" : "الباقة"}: <b>${esc(x.duration_label || "—")}</b>
 💵 ${en ? "Fee" : "الرسوم"}: <b>${esc(x.price_text || "—")}</b>
 📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "ad")}</b>
 🕒 ${esc(date)}`;
+      detailRows.push([{ text: en ? `🔎 Details #${x.id}` : `🔎 تفاصيل العملية #${x.id}`, callback_data: `op_ad_${x.id}` }]);
     }
   }
 
+  detailRows.push(...actionBar(lang, { back: "home", cancel: false, includeHome: true }).inline_keyboard);
   return {
     text: safeHtmlSlice(text, 3900),
-    keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true })
+    keyboard: { inline_keyboard: detailRows }
   };
 }
 
@@ -4778,6 +4782,19 @@ async function handleCallback(env, c, publicOrigin) {
     await clearState(env, id);
     const view = await userOperationsView(env, id, lang);
     await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+  if (data === "my_support") {
+    await clearState(env,id);
+    const view=await userSupportHistoryView(env,id,lang);
+    await edit(env,chat,messageId,view.text,view.keyboard);
+    return;
+  }
+  const operationMatch=data.match(/^op_(sham|ad|support)_(\\d+)$/);
+  if(operationMatch){
+    await clearState(env,id);
+    const view=await userOperationDetailView(env,id,operationMatch[1],operationMatch[2],lang);
+    await edit(env,chat,messageId,view.text,view.keyboard);
     return;
   }
 
