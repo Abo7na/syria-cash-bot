@@ -6445,7 +6445,7 @@ document.getElementById("send").onclick=async()=>{
   const r=await fetch("/receipt/"+token,{method:"POST",headers:{"content-type":"image/png"},body:blob});
   const d=await r.json().catch(()=>({ok:false,error:"استجابة غير صالحة من الخادم"}));if(!r.ok||!d.ok)throw Error(d.error||"تعذر الإرسال");
   set("msg","✅ أُرسل الإيصال إلى محادثتك. يمكنك تنزيل الصورة أيضاً من الزر الأول.");
-  b.textContent="✅ تم الإرسال إلى Telegram";
+  b.textContent="✅ تم الإرسال إلى Telegram";b.disabled=true;
  }catch(e){set("msg","⚠️ لم يتم إرسال الصورة: "+e.message+" يمكنك المحاولة مجدداً.");b.disabled=false;}
 };
 load().catch(e=>{set("msg",e.message);document.getElementById("send").disabled=true;document.getElementById("download").disabled=true;});
