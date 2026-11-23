@@ -1005,22 +1005,30 @@ async function userSupportHistoryView(env,userId,lang="ar") {
   return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
 }
 
+function operationDetailKeyboard(lang,backData){
+  const en=lang==="en";
+  return {inline_keyboard:[[
+    {text:en?"↩️ Back":"↩️ رجوع",callback_data:backData},
+    {text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}
+  ]]};
+}
+
 async function userOperationDetailView(env,userId,kind,itemId,lang="ar") {
   const en=lang==="en", id=Number(itemId);
-  if(!Number.isInteger(id)||id<=0)return {text:en?"Operation not found.":"العملية غير موجودة.",keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
+  if(!Number.isInteger(id)||id<=0)return {text:en?"Operation not found.":"العملية غير موجودة.",keyboard:operationDetailKeyboard(lang,"my_operations")};
   let x=null, title="";
   if(kind==="sham"){x=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sham Cash exchange":"تصريف شام كاش";}
   else if(kind==="ad"){x=await database(env).prepare("SELECT * FROM ad_requests WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sponsored ad":"إعلان ممول";}
   else if(kind==="support"){x=await database(env).prepare("SELECT * FROM support_messages WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Support request":"طلب دعم";}
   else if(kind==="alert"){x=await database(env).prepare("SELECT * FROM price_alerts WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Price alert":"تنبيه سعر";}
-  if(!x)return {text:en?"Operation not found or not yours.":"العملية غير موجودة أو لا تخصك.",keyboard:actionBar(lang,{back:`ops_section_${kind}`,cancel:false,includeHome:true})};
+  if(!x)return {text:en?"Operation not found or not yours.":"العملية غير موجودة أو لا تخصك.",keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`)};
   const statuses={pending:en?"Under review":"قيد المراجعة",completed:en?"Completed":"مكتملة",rejected:en?"Rejected":"مرفوضة",pending_payment:en?"Awaiting payment":"بانتظار الدفع",payment_review:en?"Payment under review":"التحقق من الدفع",payment_rejected:en?"Payment rejected":"إثبات الدفع مرفوض",approved:en?"Published":"تم النشر",processing:en?"Processing":"قيد المعالجة",needs_review:en?"Needs review":"تحتاج مراجعة",new:en?"Awaiting reply":"بانتظار الرد",replied:en?"Replied":"تم الرد"};
   let body="🔎 <b>"+title+" #"+id+"</b>\n━━━━━━━━━━━━━━━━━━\n📌 "+(en?"Request status":"حالة الطلب")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\n🕒 "+esc(fmtSyriaTime(x.created_at));
   if(kind==="sham")body+="\n💱 "+(en?"Exchange route":"مسار التصريف")+": <b>"+esc(x.from_currency||"—")+" → "+esc(x.to_currency||"—")+"</b>\n📤 "+(en?"Amount sent":"المبلغ المُرسل")+": <b>"+esc(x.sent_amount||"—")+"</b>\n💰 "+(en?"Expected amount":"المبلغ المتوقع")+": <b>"+esc(x.expected_receive||"—")+"</b>\n✅ "+(en?"Amount delivered":"المبلغ الذي تم تحويله")+": <b>"+esc(x.delivered_amount||"—")+"</b>\n🧾 "+(en?"Transaction":"رقم العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
   if(kind==="ad")body+="\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
   if(kind==="support")body+="\n\n<b>"+(en?"Your message":"رسالتك")+":</b>\n"+esc(x.message)+"\n\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
   if(kind==="alert")body+="\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\n🎯 "+(en?"Target price":"السعر المطلوب للتنبيه")+": <b>"+fmt(x.target_price)+" SYP</b>\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
-  return {text:safeHtmlSlice(body,3900),keyboard:actionBar(lang,{back:`ops_section_${kind}`,cancel:false,includeHome:true})};
+  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`)};
 }
 
 async function tg(env, method, payload) {
