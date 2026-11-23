@@ -1044,7 +1044,6 @@ function styledKeyboard(keyboard) {
     const data = String(button.callback_data);
     if (/^(sham_confirm_yes|ad_finish_photos)$/.test(data) || /^adm_ad_payok_/.test(data)) return { ...button, style: "success" };
     if (/^(cancel|ad_clear_photos)$/.test(data) || /(?:reject|delete|remove|ban|reset|payno)/i.test(data)) return { ...button, style: "danger" };
-    if (/^(rates|gold|calc|goldcalc|sham_exchange|hub_alerts|hub_ads|hub_bots|hub_help|hub_settings)$/.test(data)) return { ...button, style: "primary" };
     return button;
   })) };
 }
