@@ -1244,8 +1244,52 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="
   if(kind==="ad")body+="\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
   if(kind==="support")body+="\n\n<b>"+(en?"Your message":"رسالتك")+":</b>\n"+esc(x.message)+"\n\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
   if(kind==="alert")body+="\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\n🎯 "+(en?"Target price":"السعر المطلوب للتنبيه")+": <b>"+fmt(x.target_price)+" SYP</b>\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
-  // Text operation details are kept independent from image receipt generation.
-  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`,body)};
+  // Create a short-lived, owner-bound image receipt only when the user opens an operation.
+  const statusCode=String(x.status||"pending").toLowerCase();
+  const receiptDetails=[];
+  let receipt={
+    kind,number:id,date:fmtSyriaTime(x.created_at),statusCode,
+    status:statuses[x.status]||x.status|| (en?"Pending":"قيد المراجعة"),
+    language:lang,title:kind==="sham"?(en?"Currency exchange receipt":"إيصال صرافة"):title,
+    details:receiptDetails
+  };
+  if(kind==="sham"){
+    receipt.sentAmount=x.sent_amount;
+    receipt.fromCurrency=x.from_currency||x.currency_code||"";
+    receipt.toCurrency=x.to_currency||"";
+    receipt.expectedAmount=x.expected_receive;
+    receipt.deliveredAmount=statusCode==="completed"?x.delivered_amount:null;
+    receiptDetails.push(
+      [en?"Exchange fees":"أجور التصريف",money(x.fee_amount,x.fee_currency||receipt.fromCurrency)],
+      [en?"Fee method":"طريقة احتساب الأجور",feeMode],
+      [en?"Amount used for exchange":"المبلغ الخاضع للتصريف",money(x.conversion_amount??x.send_amount_num??x.sent_amount,receipt.fromCurrency)],
+      [en?"Total to pay":"إجمالي المطلوب دفعه",money(x.total_to_send??x.sent_amount,receipt.fromCurrency)],
+      [en?"Expected amount":"المبلغ المتوقع",money(x.expected_receive,receipt.toCurrency)],
+      [en?"Delivered amount":"المبلغ المستلم فعلياً",statusCode==="completed"?money(x.delivered_amount,receipt.toCurrency):(en?"Not transferred":"لم يتم التحويل")],
+      [en?"Exchange rate":"سعر التحويل",x.applied_rate===null||x.applied_rate===undefined?"—":"1 "+receipt.fromCurrency+" = "+fmt(x.applied_rate,8)+" "+receipt.toCurrency],
+      [en?"Transaction reference":"مرجع العملية",x.tx_id||"—"]
+    );
+  }else if(kind==="ad"){
+    receiptDetails.push(
+      [en?"Plan":"الباقة",x.duration_label||"—"],
+      [en?"Fee":"الرسوم",x.price_text||"—"],
+      [en?"Payment reference":"رقم الدفع",x.payment_tx_id||"—"]
+    );
+  }else if(kind==="support"){
+    receiptDetails.push(
+      [en?"Your message":"رسالتك",String(x.message||"—").slice(0,500)],
+      [en?"Admin reply":"رد الإدارة",String(x.admin_reply|| (en?"No reply yet":"لم يصل رد بعد")).slice(0,500)]
+    );
+  }else if(kind==="alert"){
+    receiptDetails.push(
+      [en?"Currency":"العملة",x.currency_code||"—"],
+      [en?"Target price":"السعر المطلوب للتنبيه",fmt(x.target_price)+" SYP"],
+      [en?"Direction":"الاتجاه",x.direction||"—"],
+      [en?"Alert status":"حالة التنبيه",Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله")]
+    );
+  }
+  const receiptUrl=await createReceiptToken(env,userId,receipt,origin);
+  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,\`ops_section_\${kind}\`,body,receiptUrl)};
 }
 
 async function tg(env, method, payload) {
