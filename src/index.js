@@ -5028,9 +5028,23 @@ async function handleCallback(env, c, publicOrigin) {
       await edit(env, chat, messageId, "⚠️ انتهت الفاتورة. ابدأ طلباً جديداً.", actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
       return;
     }
-    const confirmedData = { ...st.data, quote: { ...st.data.quote, confirmedAt: now() } };
+    const { quote, breakdown, expected } = st.data;
+    if (!quote || !breakdown) {
+      await edit(env, chat, messageId, "⚠️ بيانات الفاتورة غير مكتملة. ابدأ طلباً جديداً.", actionBar(lang, { back: "home", retry: "sham_exchange", cancel: false, includeHome: true }));
+      return;
+    }
+    const shamLink = String(await setting(env, "sham_cash_link", "") || "").trim();
+    if (!shamLink) {
+      await edit(env, chat, messageId, "⚠️ لم تضبط الإدارة حساب شام كاش بعد. لم يتم تأكيد الطلب. تواصل مع الإدارة أو حاول لاحقاً.", actionBar(lang, { back: "home", cancel: true, includeHome: false }));
+      return;
+    }
+    const confirmedQuote = { ...quote, confirmedAt: now() };
+    const confirmedData = { ...st.data, quote: confirmedQuote };
     await setState(env, id, "sham_tx_id", confirmedData);
-    await edit(env, chat, messageId, "🧾 أرسل رقم عملية التحويل عبر شام كاش. ستتحقق الإدارة من التحويل يدوياً بعد إرسال الطلب.", { inline_keyboard: [[{ text: "⬅️ رجوع للفاتورة", callback_data: "sham_back_invoice" }], ...actionBar(lang, { back: "home", cancel: true, includeHome: false }).inline_keyboard] });
+    const payAmount = breakdown.transferAmount;
+    const payCurrency = quote.fromCurrency;
+    const paymentText = `💳 <b>خطوة الدفع عبر شام كاش</b>\\n━━━━━━━━━━━━━━━━━━\\nحساب شام كاش للإدارة:\\n<code>${esc(shamLink)}</code>\\n\\nالمبلغ المطلوب تحويله: <b>${fmt(payAmount, shamCurrencyDecimals(payCurrency))} ${payCurrency}</b>\\nطريقة الأجور: <b>${quote.feeMode === "separate" ? "دفع الأجور منفصلة" : "خصم الأجور من مبلغ الإرسال"}</b>\\n\\nحوّل المبلغ الموضح أعلاه إلى حساب الإدارة، ثم أرسل رقم عملية التحويل هنا. لا ترسل رقم العملية قبل إتمام التحويل. ستراجع الإدارة العملية يدوياً قبل اعتماد الطلب.`;
+    await edit(env, chat, messageId, paymentText, { inline_keyboard: [[{ text: "⬅️ رجوع إلى الفاتورة", callback_data: "sham_back_invoice" }], ...actionBar(lang, { back: "home", cancel: true, includeHome: false }).inline_keyboard] });
     return;
   }
 
