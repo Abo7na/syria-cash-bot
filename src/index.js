@@ -3997,69 +3997,37 @@ async function adminMyBotsView(env) {
   return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
 }
 
-async function adminShamRequestsView(env) {
-  const pending = await database(env).prepare("SELECT * FROM sham_exchanges WHERE status='pending' ORDER BY id DESC LIMIT 5").all();
-  const recent = await database(env).prepare("SELECT * FROM sham_exchanges WHERE status!='pending' ORDER BY id DESC LIMIT 5").all();
-
-  const pList = pending.results || [];
-  const rList = recent.results || [];
-
-  let text = "💼 <b>إدارة طلبات تصريف شام كاش</b>\n━━━━━━━━━━━━━━━━━━\n";
-  if (!pList.length) {
-    text += "🟢 <b>لا توجد طلبات بانتظار المراجعة</b>\n";
-  } else {
-    text += "⏳ <b>طلبات تحتاج إلى إجراء</b>\n\n";
-    for (const x of pList) {
-      const from = x.from_currency || x.currency_code;
-      const to = x.to_currency || "—";
-      const feeMode = x.fee_mode === "separate" ? "منفصلة" : x.fee_mode === "deduct" ? "مخصومة" : (x.fee_mode || "—");
-      text += `╭━━ 🧾 <b>طلب #${x.id}</b>
-👤 العميل: <code>${esc(x.telegram_id)}</code>
-💱 اتجاه التصريف: <b>${esc(from)} → ${esc(to)}</b>
-📤 المبلغ المدفوع: <b>${fmt(x.sent_amount, shamCurrencyDecimals(from))} ${esc(from)}</b>
-💸 أجور التصريف: <b>${fmt(x.fee_amount || 0, shamCurrencyDecimals(from))} ${esc(x.fee_currency || from)}</b> (${esc(feeMode)})
-📊 المبلغ المحتسب: <b>${fmt(x.conversion_amount ?? x.sent_amount_num ?? x.sent_amount, shamCurrencyDecimals(from))} ${esc(from)}</b>
-💰 المستحق للعميل: <b>${fmt(x.expected_receive || 0, shamCurrencyDecimals(to))} ${esc(to)}</b>
-💹 سعر التحويل: <code>${fmt(x.applied_rate || 0, 8)}</code>
-🧾 رقم العملية: <code>${esc(x.tx_id)}</code>
-📥 بيانات الاستلام: ${esc(x.recipient_info || "—")}
-🕒 ${esc(fmtSyriaTime(x.created_at))}
-╰━━━━━━━━━━━━━━━━━━\n\n`;
-    }
+async function adminShamRequestsView(env, status="pending", period="all") {
+  const st=["pending","completed","rejected"].includes(status)?status:"pending";
+  const per=["today","week","month","year","all"].includes(period)?period:"all";
+  let dateSql="";
+  if(per==="today") dateSql=" AND date(created_at,'+3 hours')=date('now','+3 hours')";
+  if(per==="week") dateSql=" AND date(created_at,'+3 hours')>=date('now','+3 hours','weekday 1','-7 days') AND date(created_at,'+3 hours')<date('now','+3 hours','weekday 1')";
+  if(per==="month") dateSql=" AND strftime('%Y-%m',created_at,'+3 hours')=strftime('%Y-%m','now','+3 hours')";
+  if(per==="year") dateSql=" AND strftime('%Y',created_at,'+3 hours')=strftime('%Y','now','+3 hours')";
+  const cr=await database(env).prepare("SELECT status,COUNT(*) AS n FROM sham_exchanges GROUP BY status").all();
+  const counts=Object.fromEntries((cr.results||[]).map(x=>[x.status,Number(x.n||0)]));
+  const rr=await database(env).prepare("SELECT * FROM sham_exchanges WHERE status=?"+dateSql+" ORDER BY id DESC LIMIT 60").bind(st).all();
+  const list=rr.results||[];
+  const title={pending:"⏳ طلبات قيد المراجعة",completed:"✅ عمليات مكتملة",rejected:"❌ عمليات مرفوضة"}[st];
+  const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات"}[per];
+  let text="📋 <b>سجل طلبات تصريف شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nاختر الحالة والفترة، ثم افتح أي طلب لعرض تفاصيله.\n\n"+title+" <b>("+(counts[st]||0)+")</b>\nالفترة: <b>"+periodLabel+"</b>\n\n";
+  if(!list.length) text+="لا توجد طلبات في هذا القسم خلال الفترة المحددة.";
+  const rows=[
+    [{text:"⏳ قيد المراجعة ("+(counts.pending||0)+")",callback_data:"adm_sham_list_pending_"+per},{text:"✅ مكتملة ("+(counts.completed||0)+")",callback_data:"adm_sham_list_completed_"+per},{text:"❌ مرفوضة ("+(counts.rejected||0)+")",callback_data:"adm_sham_list_rejected_"+per}],
+    [{text:"اليوم",callback_data:"adm_sham_list_"+st+"_today"},{text:"هذا الأسبوع",callback_data:"adm_sham_list_"+st+"_week"},{text:"هذا الشهر",callback_data:"adm_sham_list_"+st+"_month"}],
+    [{text:"هذه السنة",callback_data:"adm_sham_list_"+st+"_year"},{text:"كل الفترات",callback_data:"adm_sham_list_"+st+"_all"}]
+  ];
+  let row=[];
+  for(const x of list){
+    const c=x.from_currency||x.currency_code||"";
+    const mark=st==="pending"?"⏳":st==="completed"?"✅":"❌";
+    row.push({text:mark+" #"+x.id+" · "+fmt(x.total_to_send??x.sent_amount??0,shamCurrencyDecimals(c))+" "+c,callback_data:"adm_sham_view_"+x.id+"_"+st+"_"+per});
+    if(row.length===3){rows.push(row);row=[];}
   }
-
-  if (rList.length) {
-    text += "📚 <b>آخر العمليات المعالجة</b>\n━━━━━━━━━━━━━━━━━━\n";
-    for (const x of rList) {
-      const completed = x.status === "completed";
-      const stLabel = completed ? "مكتملة" : "مرفوضة";
-      text += `${completed ? "✅" : "❌"} <b>طلب #${x.id} — ${stLabel}</b>
-العميل: <code>${esc(x.telegram_id)}</code>
-المسار: ${esc(x.from_currency || x.currency_code)} → ${esc(x.to_currency || "—")}
-المدفوع: ${fmt(x.total_to_send ?? x.sent_amount, shamCurrencyDecimals(x.from_currency || x.currency_code))} ${esc(x.from_currency || x.currency_code)}
-${completed ? `المحوّل: ${esc(x.delivered_amount || "—")}` : `الاسترداد: <b>${String(x.refund_status || "").toLowerCase() === "refunded" ? "تم بالكامل" : "بانتظار التأكيد"}</b>`}
-رقم العملية: <code>${esc(x.tx_id)}</code>\n\n`;
-    }
-  }
-
-  const rows = [];
-  for (const x of pList) {
-    rows.push([
-      { text: `🧾 عرض التفاصيل #${x.id}`, callback_data: `adm_sham_view_${x.id}` }
-    ]);
-    rows.push([
-      { text: `✅ اعتماد وإرسال #${x.id}`, callback_data: `adm_sham_ok_${x.id}` },
-      { text: `❌ رفض #${x.id}`, callback_data: `adm_sham_no_${x.id}` }
-    ]);
-  }
-  for (const x of rList) {
-    rows.push([{ text: `🧾 عرض التفاصيل #${x.id}`, callback_data: `adm_sham_view_${x.id}` }]);
-    if (x.status === "rejected" && String(x.refund_status || "").toLowerCase() !== "refunded") {
-      rows.push([{ text: `↩️ تأكيد إعادة كامل المبلغ #${x.id}`, callback_data: `adm_sham_refund_${x.id}` }]);
-    }
-  }
-  rows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
-  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
+  if(row.length) rows.push(row);
+  rows.push([{text:"⬅️ رجوع للوحة الإدارة",callback_data:"adm_panel"}]);
+  return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
 }
 
 async function processShamDecision(env, exId, action, deliveredAmount = "", note = "", processedBy = "") {
@@ -6138,15 +6106,18 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
-  if (data === "adm_sham_reqs") {
-    const view = await adminShamRequestsView(env);
-    await edit(env, chat, messageId, view.text, view.keyboard);
+  if (data === "adm_sham_reqs" || data.startsWith("adm_sham_list_")) {
+    let status="pending", period="all";
+    if(data.startsWith("adm_sham_list_")) { const p=data.slice("adm_sham_list_".length).split("_"); status=p[0]||"pending"; period=p[1]||"all"; }
+    const view=await adminShamRequestsView(env,status,period);
+    await edit(env,chat,messageId,view.text,view.keyboard);
     return;
   }
 
   if (data.startsWith("adm_sham_view_")) {
     if (!admin) return;
-    const exId = Number(data.slice("adm_sham_view_".length));
+    const parts=data.slice("adm_sham_view_".length).split("_");
+    const exId=Number(parts[0]), listStatus=["pending","completed","rejected"].includes(parts[1])?parts[1]:"pending", listPeriod=["today","week","month","year","all"].includes(parts[2])?parts[2]:"all";
     if (!Number.isInteger(exId) || exId <= 0) return;
     const view = await userOperationDetailView(env, id, "sham", exId, "ar", publicOrigin, true);
     const row = await database(env).prepare("SELECT status,refund_status FROM sham_exchanges WHERE id=?").bind(exId).first();
@@ -6157,7 +6128,7 @@ async function handleCallback(env, c, publicOrigin) {
     ]);
     if (row?.status === "rejected" && String(row.refund_status || "").toLowerCase() !== "refunded")
       rows.push([{ text: `↩️ تأكيد إعادة كامل المبلغ #${exId}`, callback_data: `adm_sham_refund_${exId}` }]);
-    rows.push([{ text: "⬅️ العودة إلى سجل طلبات التصريف", callback_data: "adm_sham_reqs" }]);
+    rows.push([{ text: "⬅️ العودة إلى سجل طلبات التصريف", callback_data: `adm_sham_list_${listStatus}_${listPeriod}` }]);
     await edit(env, chat, messageId, view.text, { inline_keyboard: rows });
     return;
   }
