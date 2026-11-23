@@ -2161,6 +2161,7 @@ async function adminKeyboard(env) {
         { text: "🔔 التنبيهات ورسائل الدعم", callback_data: "adm_section_support" },
         { text: "⚙️ إعدادات البوت", callback_data: "adm_section_settings" }
       ],
+      [{ text: "🗑️ تصفير بيانات البوت", callback_data: "adm_section_data" }],
       [
         { text: "🏠 القائمة الرئيسية", callback_data: "home" }
       ]
@@ -2209,7 +2210,14 @@ async function adminSectionKeyboard(env, section) {
       [{ text: fSub ? "🔓 إيقاف الاشتراك الإجباري" : "🔒 تفعيل الاشتراك الإجباري", callback_data: "adm_fsub_toggle" }, { text: "📢 قناة الاشتراك الإجباري", callback_data: "adm_fsub_edit" }],
       [{ text: maint ? "🟢 إيقاف الصيانة" : "🔴 تشغيل الصيانة", callback_data: "adm_maint_toggle" }, { text: "✏️ رسالة الصيانة", callback_data: "adm_maint_msg" }],
       [{ text: showMenu ? "🙈 إخفاء قائمة المستخدم" : "👁 إظهار قائمة المستخدم", callback_data: "adm_menu_toggle" }, { text: "🎛 تفعيل/تعطيل الأزرار", callback_data: "adm_features" }],
-      [{ text: "⚠️ تصفير قواعد البيانات", callback_data: "adm_reset_db_confirm" }]
+    ],
+    data: [
+      [{ text: "🔴 تصفير شامل", callback_data: "adm_reset_db_confirm" }],
+      [{ text: "🧾 تصفير سجلات العمليات", callback_data: "adm_data_confirm_logs" }, { text: "💱 تصفير عمليات التصريف", callback_data: "adm_data_confirm_sham" }],
+      [{ text: "📢 تصفير الإعلانات", callback_data: "adm_data_confirm_ads" }, { text: "👥 تصفير المستخدمين", callback_data: "adm_data_confirm_users" }],
+      [{ text: "🔔 تصفير التنبيهات", callback_data: "adm_data_confirm_alerts" }, { text: "💬 تصفير الدعم", callback_data: "adm_data_confirm_support" }],
+      [{ text: "📣 تصفير مهام الإذاعة", callback_data: "adm_data_confirm_broadcast" }, { text: "📈 تصفير أسعار السوق", callback_data: "adm_data_confirm_market" }],
+      [{ text: "🧹 تصفير بيانات الإيصالات المؤقتة", callback_data: "adm_data_confirm_receipts" }]
     ]
   };
   const rows = sections[section];
@@ -3811,10 +3819,17 @@ async function resetOperationalDatabase(env) {
     "support_messages",
     "ad_requests",
     "broadcast_jobs",
-    "sham_exchanges"
+    "broadcast_deliveries",
+    "sham_exchanges",
+    "user_favorite_services",
+    "receipt_tokens",
+    "receipt_downloads",
+    "whatsapp_share_links"
   ];
 
   const { ch } = await getChannelTarget(env);
+  const adRows = await database(env).prepare("SELECT * FROM ad_requests").all();
+  for (const ad of adRows.results || []) await deleteAdChannelMessages(env, ch, ad);
   const digestMsgId = String(await setting(env, "ad_digest_msg_id", "") || "").trim();
   if (ch && digestMsgId) {
     await tg(env, "deleteMessage", { chat_id: ch, message_id: Number(digestMsgId) }).catch(() => {});
@@ -5807,7 +5822,8 @@ async function handleCallback(env, c, publicOrigin) {
     adm_section_ads: ["ads", "📢 الإعلانات الممولة"],
     adm_section_bots: ["bots", "🤖 إدارة البوتات"],
     adm_section_support: ["support", "🔔 التنبيهات ورسائل الدعم"],
-    adm_section_settings: ["settings", "⚙️ إعدادات البوت"]
+    adm_section_settings: ["settings", "⚙️ إعدادات البوت"],
+    adm_section_data: ["data", "🗑️ تصفير بيانات البوت"]
   };
   if (adminSections[data]) {
     await clearState(env, id);
@@ -5961,6 +5977,44 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  const resetCategories = {
+    logs: { title: "سجلات الإدارة ونشاط المستخدمين", tables: ["admin_logs", "user_activity"] },
+    sham: { title: "طلبات وعمليات تصريف شام كاش", tables: ["sham_exchanges"] },
+    users: { title: "بيانات المستخدمين وحالاتهم ومفضلاتهم", tables: ["users", "user_states", "user_favorite_services"], keepAdmins: true },
+    alerts: { title: "تنبيهات الأسعار", tables: ["price_alerts"] },
+    support: { title: "رسائل الدعم", tables: ["support_messages"] },
+    broadcast: { title: "مهام الإذاعة وسجلات الإرسال", tables: ["broadcast_jobs", "broadcast_deliveries"] },
+    market: { title: "أسعار العملات والذهب المخزنة", tables: ["exchange_rates", "gold_prices", "gold_ounce"] },
+    receipts: { title: "رموز الإيصالات وملفاتها المؤقتة وروابط المشاركة", tables: ["receipt_tokens", "receipt_downloads", "whatsapp_share_links"] }
+  };
+  if (data.startsWith("adm_data_confirm_")) {
+    const key = data.slice("adm_data_confirm_".length);
+    const item = resetCategories[key];
+    if (!item) return;
+    await edit(env, chat, messageId, "⚠️ <b>تأكيد تصفير البيانات</b>\\n━━━━━━━━━━━━━━━━━━\\nسيتم حذف: <b>" + esc(item.title) + "</b>.\\nهذا الإجراء نهائي ولا يمكن التراجع عنه.\\n\\nهل تريد المتابعة؟",
+      { inline_keyboard: [[{ text: "🗑️ نعم، صفّر هذا القسم", callback_data: "adm_data_execute_" + key }], [{ text: "⬅️ إلغاء", callback_data: "adm_section_data" }]] });
+    return;
+  }
+  if (data.startsWith("adm_data_execute_")) {
+    const key = data.slice("adm_data_execute_".length);
+    const item = resetCategories[key];
+    if (!item) return;
+    if (key === "ads") {
+      const ads = await database(env).prepare("SELECT id FROM ad_requests ORDER BY id DESC").all();
+      for (const ad of ads.results || []) await deleteAdRequestCompletely(env, Number(ad.id));
+    } else if (item.keepAdmins) {
+      const ids = getAdminIds(env).map(String);
+      if (ids.length) {
+        await database(env).prepare("DELETE FROM users WHERE telegram_id NOT IN (" + ids.map(() => "?").join(",") + ")").bind(...ids).run();
+      } else { await database(env).prepare("DELETE FROM users").run(); }
+      for (const t of item.tables.filter(t => t !== "users")) await database(env).prepare("DELETE FROM " + t).run();
+    } else {
+      await database(env).batch(item.tables.map(t => database(env).prepare("DELETE FROM " + t)));
+    }
+    await log(env, "data_reset", "section=" + key);
+    await edit(env, chat, messageId, "✅ <b>تم تصفير " + esc(item.title) + " بنجاح.</b>\\nبقية بيانات البوت وإعداداته لم تتأثر.", await adminSectionKeyboard(env, "data"));
+    return;
+  }
   if (data === "adm_reset_db_confirm") {
     await edit(
       env,
