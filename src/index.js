@@ -2852,11 +2852,11 @@ async function userAlertsView(env, userId, lang = "ar") {
     const dirLabel = a.direction === "above"
       ? (en ? "Above or equal" : "أعلى أو يساوي")
       : (en ? "Below or equal" : "أقل أو يساوي");
-    text += `#${a.id} | <b>${esc(a.currency_code)}</b> | ${dirLabel}: <b>${fmt(a.target_price)}</b> ${en ? "SYP" : "ل.س"}\n`;
-    kbRows.push([{
-      text: en ? `🗑 Delete alert #${a.id} (${a.currency_code})` : `🗑 حذف التنبيه #${a.id} (${a.currency_code})`,
-      callback_data: `del_alert_${a.id}`
-    }]);
+    text += `#${a.id} | <b>${esc(a.currency_code)}</b> | ${dirLabel}: <b>${fmt(a.target_price)}</b> ${en ? "SYP" : "ل.س"} | ${Number(a.paused)===1 ? (en ? "Paused" : "متوقف مؤقتاً") : (en ? "Active" : "نشط")}\n`;
+    kbRows.push([
+      { text: Number(a.paused)===1 ? (en ? `▶️ Resume #${a.id}` : `▶️ استئناف #${a.id}`) : (en ? `⏸ Pause #${a.id}` : `⏸ إيقاف مؤقت #${a.id}`), callback_data: `${Number(a.paused)===1 ? "resume_alert" : "pause_alert"}_${a.id}` },
+      { text: en ? `🗑 Delete #${a.id}` : `🗑 حذف #${a.id}`, callback_data: `del_alert_${a.id}` }
+    ]);
   }
 
   kbRows.push([{ text: en ? "🎯 New alert" : "🎯 إنشاء تنبيه جديد", callback_data: "alert" }]);
