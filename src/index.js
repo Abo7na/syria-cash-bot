@@ -4117,9 +4117,9 @@ async function adminShamRequestsView(env, status="pending", period="choose") {
   const list=rr.results||[];
   const title={pending:"⏳ طلبات قيد المراجعة",completed:"✅ عمليات مكتملة",rejected:"❌ مرفوضة وتمت إعادة مبالغها",refund_pending:"↩️ بانتظار إعادة المبلغ"}[st];
   const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات",choose:"اختر الفترة",status:""}[per];
-  let text="📋 <b>سجل طلبات تصريف شام كاش</b>\\n";
+  let text="📋 <b>سجل طلبات تصريف شام كاش</b>\n";
   if(per==="status") text+="اختر تصنيف العمليات التي تريد عرضها.";
-  else text+=title+"\\nالفترة: <b>"+periodLabel+"</b>\\n\\n";
+  else text+=title+"\nالفترة: <b>"+periodLabel+"</b>\n\n";
   if(per==="choose") text+="اختر الفترة الزمنية لعرض العمليات.";
   else if(per!=="status"&&!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
   const rows=[
