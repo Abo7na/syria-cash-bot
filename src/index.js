@@ -6022,9 +6022,10 @@ async function handleCallback(env, c, publicOrigin) {
   }
 
   if (data.startsWith("adm_reply_")) {
-    const target = data.slice("adm_reply_".length);
+    const parts=data.slice("adm_reply_".length).split("_");
+    const target=parts[0], supportId=Number(parts[1]||0);
     if (!/^\d+$/.test(target)) return;
-    await setState(env, id, "admin_reply", { target });
+    await setState(env, id, "admin_reply", { target, support_id:supportId });
     await edit(env, chat, messageId, "اكتب الرد الذي تريد إرساله إلى المستخدم.", {
       inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
     });
