@@ -4704,7 +4704,8 @@ ${invoice}
       await send(env, chat, `⚠️ ${esc(res.error)}`, await adminKeyboard(env));
       return true;
     }
-    await send(env, chat, `✅ تم اعتماد الطلب <b>#${exId}</b> وإرسال إشعار التحويل ورسالة الشكر للعميل، وتم حفظه في السجل.`, await adminKeyboard(env));
+    const view = await adminShamRequestsView(env,"completed","all");
+    await send(env, chat, `✅ تم اعتماد الطلب <b>#${exId}</b> ونُقل تلقائياً إلى قسم العمليات المكتملة.\n\n` + view.text, view.keyboard);
     return true;
   }
 
@@ -6157,7 +6158,7 @@ async function handleCallback(env, c, publicOrigin) {
     if (!upd.meta?.changes) { await edit(env, chat, messageId, "⚠️ تم تأكيد الاسترداد مسبقاً أو تغيرت حالة العملية.", await adminKeyboard(env)); return; }
     await log(env, "sham_exchange_refund", `id=${exId};amount=${row.total_to_send ?? row.sent_amount};currency=${row.from_currency || row.currency_code}`);
     await send(env, row.telegram_id, `💚 <b>تمت إعادة كامل المبلغ إليك</b>\n━━━━━━━━━━━━━━━━━━\n🧾 رقم العملية: <b>#${exId}</b>\n💰 المبلغ المُعاد بالكامل: <b>${fmt(row.total_to_send ?? row.sent_amount, shamCurrencyDecimals(row.from_currency || row.currency_code))} ${esc(row.from_currency || row.currency_code)}</b>\n✅ تم إرجاع المبلغ شاملاً أجور التصريف، دون أي اقتطاع.\n🙏 نعتذر عن تعذّر تنفيذ العملية ونشكرك على ثقتك بـ <b>Syria Cash</b>.`).catch(() => {});
-    const view = await adminShamRequestsView(env);
+    const view = await adminShamRequestsView(env,"rejected","all");
     await edit(env, chat, messageId, `✅ تم تسجيل إعادة كامل المبلغ للعميل في العملية #${exId}.\n\n` + view.text, view.keyboard);
     return;
   }
