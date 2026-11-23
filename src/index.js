@@ -1000,6 +1000,38 @@ ${x.delivered_amount ? `✅ ${en ? "Delivered" : "المحوّل فعلياً"}:
 }
 
 
+async function userSupportHistoryView(env,userId,lang="ar") {
+  const en=lang==="en";
+  const r=await database(env).prepare("SELECT id,message,status,created_at FROM support_messages WHERE telegram_id=? ORDER BY id DESC LIMIT 15").bind(String(userId)).all();
+  const list=r.results||[];
+  if(!list.length)return {text:en?"💬 You have no support requests yet.":"💬 ليس لديك طلبات دعم سابقة.",keyboard:actionBar(lang,{back:"hub_help",cancel:false,includeHome:true})};
+  let text=en?"💬 <b>My Support Requests</b>":"💬 <b>طلبات الدعم الخاصة بي</b>";
+  const rows=[];
+  for(const x of list){
+    const status=x.status==="replied"?(en?"Replied":"تم الرد"):(en?"Awaiting reply":"بانتظار الرد");
+    text+="\\n\\n#"+x.id+" · <b>"+esc(status)+"</b>\\n"+esc(String(x.message||"").slice(0,120))+"\\n🕒 "+esc(fmtSyriaTime(x.created_at));
+    rows.push([{text:en?"🔎 View request #"+x.id:"🔎 عرض الطلب #"+x.id,callback_data:"op_support_"+x.id}]);
+  }
+  rows.push(...actionBar(lang,{back:"hub_help",cancel:false,includeHome:true}).inline_keyboard);
+  return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
+}
+
+async function userOperationDetailView(env,userId,kind,itemId,lang="ar") {
+  const en=lang==="en", id=Number(itemId);
+  if(!Number.isInteger(id)||id<=0)return {text:en?"Operation not found.":"العملية غير موجودة.",keyboard:actionBar(lang,{back:"my_operations",cancel:false,includeHome:true})};
+  let x=null, title="";
+  if(kind==="sham"){x=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sham Cash exchange":"تصريف شام كاش";}
+  else if(kind==="ad"){x=await database(env).prepare("SELECT * FROM ad_requests WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sponsored ad":"إعلان ممول";}
+  else if(kind==="support"){x=await database(env).prepare("SELECT * FROM support_messages WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Support request":"طلب دعم";}
+  if(!x)return {text:en?"Operation not found or not yours.":"العملية غير موجودة أو لا تخصك.",keyboard:actionBar(lang,{back:kind==="support"?"my_support":"my_operations",cancel:false,includeHome:true})};
+  const statuses={pending:en?"Under review":"قيد المراجعة",completed:en?"Completed":"مكتملة",rejected:en?"Rejected":"مرفوضة",pending_payment:en?"Awaiting payment":"بانتظار الدفع",payment_review:en?"Payment under review":"التحقق من الدفع",payment_rejected:en?"Payment rejected":"إثبات الدفع مرفوض",approved:en?"Published":"تم النشر",processing:en?"Processing":"قيد المعالجة",needs_review:en?"Needs review":"تحتاج مراجعة",new:en?"Awaiting reply":"بانتظار الرد",replied:en?"Replied":"تم الرد"};
+  let body="🔎 <b>"+title+" #"+id+"</b>\\n━━━━━━━━━━━━━━━━━━\\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\\n🕒 "+esc(fmtSyriaTime(x.created_at));
+  if(kind==="sham")body+="\\n💱 "+(en?"Route":"المسار")+": <b>"+esc(x.from_currency||"—")+" → "+esc(x.to_currency||"—")+"</b>\\n📤 "+(en?"Sent":"المبلغ المرسل")+": <b>"+esc(x.sent_amount||"—")+"</b>\\n💰 "+(en?"Expected":"المتوقع")+": <b>"+esc(x.expected_receive||"—")+"</b>\\n✅ "+(en?"Delivered":"المحوّل فعلياً")+": <b>"+esc(x.delivered_amount||"—")+"</b>\\n🧾 "+(en?"Transaction":"رقم العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
+  if(kind==="ad")body+="\\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
+  if(kind==="support")body+="\\n\\n<b>"+(en?"Your message":"رسالتك")+":</b>\\n"+esc(x.message)+"\\n\\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
+  return {text:safeHtmlSlice(body,3900),keyboard:actionBar(lang,{back:kind==="support"?"my_support":"my_operations",cancel:false,includeHome:true})};
+}
+
 async function tg(env, method, payload) {
   if (!env.BOT_TOKEN) throw Error("BOT_TOKEN secret is missing");
 
