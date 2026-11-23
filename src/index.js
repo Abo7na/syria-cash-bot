@@ -952,15 +952,10 @@ async function userOperationsView(env, userId, lang = "ar") {
 
   if (!items.length) {
     return {
-  const counts = items.reduce((acc,item)=>{acc[item.kind]=(acc[item.kind]||0)+1;return acc;},{});
-  let text = en
-    ? "📋 <b>My Operations</b>\\nYour latest activity and request history"
-    : "📋 <b>سجل عملياتي</b>\\nملخص أحدث عملياتك وطلباتك";
-  text += en
-    ? `\\n\\n💸 Exchanges: ${counts.sham||0} · 📣 Ads: ${counts.ad||0} · 💬 Support: ${counts.support||0} · 🎯 Alerts: ${counts.alert||0}`
-    : `\\n\\n💸 التصريف: ${counts.sham||0} · 📣 الإعلانات: ${counts.ad||0} · 💬 الدعم: ${counts.support||0} · 🎯 التنبيهات: ${counts.alert||0}`;
+      text: en ? "📋 <b>My Operations</b>\\n\\nYou have no recorded operations yet." : "📋 <b>سجل عملياتي</b>\\n\\nلا توجد لديك عمليات مسجلة حتى الآن.",
+      keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true })
+    };
   }
-
   const statusLabel = (status, kind) => {
     const labels = {
       pending: en ? "Under review" : "قيد المراجعة",
@@ -980,9 +975,13 @@ async function userOperationsView(env, userId, lang = "ar") {
   };
 
   const detailRows = [];
+  const counts = items.reduce((acc,item)=>{acc[item.kind]=(acc[item.kind]||0)+1;return acc;},{});
   let text = en
-    ? "📋 <b>My Operations</b>\\nYour latest 15 recorded requests:"
-    : "📋 <b>سجل عملياتي</b>\\nآخر 15 عملية مسجلة لديك:";
+    ? "📋 <b>My Operations</b>\\nYour latest activity and request history"
+    : "📋 <b>سجل عملياتي</b>\\nملخص أحدث عملياتك وطلباتك";
+  text += en
+    ? `\\n\\n💸 Exchanges: ${counts.sham||0} · 📣 Ads: ${counts.ad||0} · 💬 Support: ${counts.support||0} · 🎯 Alerts: ${counts.alert||0}`
+    : `\\n\\n💸 التصريف: ${counts.sham||0} · 📣 الإعلانات: ${counts.ad||0} · 💬 الدعم: ${counts.support||0} · 🎯 التنبيهات: ${counts.alert||0}`;
   for (const item of items) {
     const x = item.row;
     const date = fmtSyriaTime(item.date);
