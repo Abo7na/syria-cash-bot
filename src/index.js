@@ -3523,24 +3523,40 @@ async function adminShamRequestsView(env) {
   const pList = pending.results || [];
   const rList = recent.results || [];
 
-  let text = "💸 <b>تصريف العملات عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\n";
+  let text = "💼 <b>إدارة طلبات تصريف شام كاش</b>\n━━━━━━━━━━━━━━━━━━\n";
   if (!pList.length) {
-    text += "✅ لا توجد طلبات تصريف معلقة حالياً.\n";
+    text += "🟢 <b>لا توجد طلبات بانتظار المراجعة</b>\n";
   } else {
-    text += "⏳ <b>الطلبات المعلقة:</b>\n\n";
+    text += "⏳ <b>طلبات تحتاج إلى إجراء</b>\n\n";
     for (const x of pList) {
-      const pairLine = x.from_currency && x.to_currency
-        ? `\nالزوج: <b>${esc(x.from_currency)} → ${esc(x.to_currency)}</b> | المتوقع: <b>${fmt(x.expected_receive || 0)} ${esc(x.to_currency)}</b>\nالسعر المطبق: <b>${fmt(x.applied_rate || 0, 8)}</b> | النوع: <b>${esc(x.direction || "—")}</b>\nالسعر المرجعي: ${fmt(x.reference_rate || 0, 8)} | الهامش: ${fmt(x.margin_percent || 0, 4)}%\nالمطلوب إرساله: ${fmt(x.total_to_send ?? x.sent_amount)} ${esc(x.from_currency || x.currency_code)}\nالأجور: <b>${fmt(x.fee_amount || 0)} ${esc(x.fee_currency || x.from_currency)}</b> (${esc(x.fee_mode || "—")})`
-        : "";
-      text += `#${x.id} | العميل: <code>${esc(x.telegram_id)}</code>\nالعملة: <b>${esc(x.currency_code)}</b> | المرسل: <b>${esc(x.sent_amount)}</b>${pairLine}\nرقم العملية: <code>${esc(x.tx_id)}</code>\nبيانات الاستلام: ${esc(x.recipient_info)}\n🕒 ${esc(fmtSyriaTime(x.created_at))}\n\n`;
+      const from = x.from_currency || x.currency_code;
+      const to = x.to_currency || "—";
+      const feeMode = x.fee_mode === "separate" ? "منفصلة" : x.fee_mode === "deducted" ? "مخصومة" : (x.fee_mode || "—");
+      text += `╭━━ 🧾 <b>طلب #${x.id}</b>
+👤 العميل: <code>${esc(x.telegram_id)}</code>
+💱 اتجاه التصريف: <b>${esc(from)} ← ${esc(to)}</b>
+📤 المبلغ المدفوع: <b>${fmt(x.sent_amount, shamCurrencyDecimals(from))} ${esc(from)}</b>
+💸 أجور التصريف: <b>${fmt(x.fee_amount || 0, shamCurrencyDecimals(from))} ${esc(x.fee_currency || from)}</b> (${esc(feeMode)})
+📊 المبلغ المحتسب: <b>${fmt(x.conversion_amount ?? x.sent_amount_num ?? x.sent_amount, shamCurrencyDecimals(from))} ${esc(from)}</b>
+💰 المستحق للعميل: <b>${fmt(x.expected_receive || 0, shamCurrencyDecimals(to))} ${esc(to)}</b>
+💹 سعر التحويل: <code>${fmt(x.applied_rate || 0, 8)}</code>
+🧾 رقم العملية: <code>${esc(x.tx_id)}</code>
+📥 بيانات الاستلام: ${esc(x.recipient_info || "—")}
+🕒 ${esc(fmtSyriaTime(x.created_at))}
+╰━━━━━━━━━━━━━━━━━━\n\n`;
     }
   }
 
   if (rList.length) {
-    text += "━━━━━━━━━━━━━━━━━━\n📜 <b>آخر السجلات المكتملة/المرفوضة:</b>\n";
+    text += "📚 <b>آخر العمليات المعالجة</b>\n━━━━━━━━━━━━━━━━━━\n";
     for (const x of rList) {
-      const stIcon = x.status === "completed" ? "✅" : "❌";
-      text += `${stIcon} #${x.id} | <code>${esc(x.telegram_id)}</code> | أرسل: ${esc(x.sent_amount)} (${esc(x.from_currency || x.currency_code)} → ${esc(x.to_currency || "—")}) | استلم: ${esc(x.delivered_amount || "—")} | عملية: <code>${esc(x.tx_id)}</code>\n`;
+      const completed = x.status === "completed";
+      const stLabel = completed ? "مكتملة" : "مرفوضة";
+      text += `${completed ? "✅" : "❌"} <b>طلب #${x.id} — ${stLabel}</b>
+العميل: <code>${esc(x.telegram_id)}</code>
+المسار: ${esc(x.from_currency || x.currency_code)} → ${esc(x.to_currency || "—")}
+المدفوع: ${fmt(x.sent_amount, 2)} | المستلم: ${esc(x.delivered_amount || "—")}
+رقم العملية: <code>${esc(x.tx_id)}</code>\n\n`;
     }
   }
 
@@ -3571,17 +3587,23 @@ async function processShamDecision(env, exId, action, deliveredAmount = "", note
     if (!updated.meta?.changes) return { ok: false, error: "تم التعامل مع الطلب مسبقاً" };
     await log(env, "sham_exchange_complete", `id=${exId};delivered=${delivered}`);
     try {
-      await send(env, exRow.telegram_id, `✅ <b>تم إتمام عملية التصريف بنجاح!</b>
+      await send(env, exRow.telegram_id, `🎉 <b>تم تنفيذ عملية التصريف بنجاح</b>
 ━━━━━━━━━━━━━━━━━━
-🧾 رقم الطلب: <b>#${exId}</b>
-💱 <b>الزوج: ${esc(exRow.from_currency || exRow.currency_code)} → ${esc(exRow.to_currency || "—")}</b>
-📤 المبلغ المرسل: <b>${esc(exRow.sent_amount)} ${esc(exRow.from_currency || exRow.currency_code)}</b>
-📥 المتوقع عند الطلب: <b>${exRow.expected_receive ? `${fmt(exRow.expected_receive)} ${esc(exRow.to_currency)}` : "—"}</b>
-🔢 رقم عمليتك: <code>${esc(exRow.tx_id)}</code>
-📥 <b>المبلغ المرسل إليك: ${esc(delivered)}</b>
-${cleanNote ? `📝 ملاحظة الإدارة: ${esc(cleanNote)}\n` : ""}🕒 وقت الإتمام: ${esc(fmtSyriaTime(doneAt))}
+🧾 <b>إيصال العملية #${exId}</b>
+💱 مسار التصريف: <b>${esc(exRow.from_currency || exRow.currency_code)} → ${esc(exRow.to_currency || "—")}</b>
+
+📤 المبلغ المدفوع: <b>${fmt(exRow.sent_amount, shamCurrencyDecimals(exRow.from_currency || exRow.currency_code))} ${esc(exRow.from_currency || exRow.currency_code)}</b>
+💸 أجور التصريف: <b>${fmt(exRow.fee_amount || 0, shamCurrencyDecimals(exRow.fee_currency || exRow.from_currency))} ${esc(exRow.fee_currency || exRow.from_currency || exRow.currency_code)}</b>
+📊 المبلغ المحتسب: <b>${fmt(exRow.conversion_amount ?? exRow.send_amount_num ?? exRow.sent_amount, shamCurrencyDecimals(exRow.from_currency || exRow.currency_code))} ${esc(exRow.from_currency || exRow.currency_code)}</b>
+💹 سعر التحويل: <code>1 ${esc(exRow.from_currency || exRow.currency_code)} = ${fmt(exRow.applied_rate || 0, 8)} ${esc(exRow.to_currency || "—")}</code>
+
+💰 <b>المبلغ الذي تم تحويله إليك</b>
+<tg-emoji emoji-id="5368324170671202286">💵</tg-emoji> <b>${esc(delivered)}</b>
+
+🧾 رقم العملية: <code>${esc(exRow.tx_id)}</code>
+${cleanNote ? `📝 ملاحظة الإدارة: ${esc(cleanNote)}\n` : ""}🕒 وقت التنفيذ: ${esc(fmtSyriaTime(doneAt))}
 ━━━━━━━━━━━━━━━━━━
-🙏 <b>شكراً لاستخدامك بوت Syria Cash، يسعدنا خدمتك دائماً!</b>`);
+🙏 شكراً لاستخدامك <b>Syria Cash</b>.`);
     } catch {}
     return { ok: true, status: "completed" };
   }
@@ -3592,7 +3614,14 @@ ${cleanNote ? `📝 ملاحظة الإدارة: ${esc(cleanNote)}\n` : ""}🕒 
   if (!rejected.meta?.changes) return { ok: false, error: "تم التعامل مع الطلب مسبقاً" };
   await log(env, "sham_exchange_reject", `id=${exId}`);
   try {
-    await send(env, exRow.telegram_id, `❌ نعتذر، تم رفض طلب تصريف شام كاش رقم <b>#${exId}</b> لعدم تطابق بيانات العملية. يرجى التواصل مع الإدارة للمراجعة.`);
+    await send(env, exRow.telegram_id, `❌ <b>تعذّر اعتماد طلب التصريف</b>
+━━━━━━━━━━━━━━━━━━
+🧾 رقم الطلب: <b>#${exId}</b>
+💱 مسار التصريف: <b>${esc(exRow.from_currency || exRow.currency_code)} → ${esc(exRow.to_currency || "—")}</b>
+📤 المبلغ المسجل: <b>${fmt(exRow.sent_amount, 2)} ${esc(exRow.from_currency || exRow.currency_code)}</b>
+🧾 رقم العملية: <code>${esc(exRow.tx_id)}</code>
+
+يرجى مراجعة بيانات التحويل والتواصل مع الإدارة إذا كنت تعتقد أن الرفض حدث بالخطأ.`);
   } catch {}
   return { ok: true, status: "rejected" };
 }
@@ -4006,27 +4035,47 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     await clearState(env, id);
     await activity(env, id, "sham_exchange", `id=${exId};from=${q.fromCurrency};to=${q.toCurrency};amount=${q.sentAmount}`);
     const typeLabel = q.direction === "sell_usd" ? "مبيع دولار" : q.direction === "buy_usd" ? "شراء دولار" : "تصريف متقاطع";
-    const invoice = `طلب تصريف شام كاش #${exId}
-النوع: ${typeLabel}
-الإرسال: ${fmt(q.sentAmount, shamCurrencyDecimals(q.fromCurrency))} ${q.fromCurrency}
-الاستلام: ${fmt(expectedReceive, shamCurrencyDecimals(q.toCurrency))} ${q.toCurrency}
-السعر النهائي: ${fmt(q.appliedRate, 8)} ${q.toCurrency} لكل 1 ${q.fromCurrency}
-الأجور: ${fmt(breakdown.feeAmount, shamCurrencyDecimals(q.fromCurrency))} ${q.fromCurrency} (${q.feeMode === "separate" ? "منفصلة" : "مخصومة"})
-المبلغ الخاضع للتصريف: ${fmt(breakdown.conversionAmount, shamCurrencyDecimals(q.fromCurrency))} ${q.fromCurrency}`;
+    const feeLabel = breakdown.feeMode === "separate" ? "تُدفع بشكل منفصل" : "مخصومة من المبلغ";
+    const invoice = `🧾 <b>إيصال طلب تصريف شام كاش</b>
+━━━━━━━━━━━━━━━━━━
+🔖 رقم الطلب: <b>#${exId}</b>
+🔄 نوع العملية: <b>${esc(typeLabel)}</b>
+
+📤 <b>المبلغ المرسل</b>
+${fmt(q.sentAmount, shamCurrencyDecimals(q.fromCurrency))} ${esc(q.fromCurrency)}
+
+💸 أجور التصريف: <b>${fmt(breakdown.feeAmount, shamCurrencyDecimals(q.fromCurrency))} ${esc(q.fromCurrency)}</b>
+<em>${feeLabel}</em>
+📊 المبلغ الخاضع للتصريف: <b>${fmt(breakdown.conversionAmount, shamCurrencyDecimals(q.fromCurrency))} ${esc(q.fromCurrency)}</b>
+
+💱 سعر التحويل:
+<code>1 ${esc(q.fromCurrency)} = ${fmt(q.appliedRate, 8)} ${esc(q.toCurrency)}</code>
+
+💰 <b>المبلغ المتوقع استلامه</b>
+<tg-emoji emoji-id="5368324170671202286">💵</tg-emoji> <b>${fmt(expectedReceive, shamCurrencyDecimals(q.toCurrency))} ${esc(q.toCurrency)}</b>
+
+━━━━━━━━━━━━━━━━━━
+🧾 رقم العملية: <code>${esc(st.data.tx_id)}</code>
+📥 بيانات الاستلام: ${esc(recipient)}
+⏳ الحالة: <b>بانتظار مراجعة الإدارة</b>
+🕒 ${esc(fmtSyriaTime())}`;
     try {
-      await sendToAdmins(env, `💸 <b>طلب تصريف جديد #${exId}</b>
+      await sendToAdmins(env, `💸 <b>طلب تصريف جديد</b>  <code>#${exId}</code>
 ━━━━━━━━━━━━━━━━━━
-👤 العميل: <code>${id}</code> ${m.from?.username ? `(@${esc(m.from.username)})` : ""}
-${esc(invoice)}
-🧾 رقم العملية: <code>${esc(st.data.tx_id)}</code>
-💳 بيانات الاستلام: ${esc(recipient)}
-🕒 ${esc(fmtSyriaTime())}`, { inline_keyboard: [[{ text: `✅ اعتماد #${exId}`, callback_data: `adm_sham_ok_${exId}` }, { text: `❌ رفض #${exId}`, callback_data: `adm_sham_no_${exId}` }]] });
+👤 <b>بيانات العميل</b>
+المعرف: <code>${id}</code>
+اسم المستخدم: ${m.from?.username ? `@${esc(m.from.username)}` : "غير محدد"}
+
+${invoice}
+━━━━━━━━━━━━━━━━━━
+⚙️ <b>إجراءات الإدارة:</b>`, { inline_keyboard: [[{ text: `✅ اعتماد #${exId}`, callback_data: `adm_sham_ok_${exId}` }, { text: `❌ رفض #${exId}`, callback_data: `adm_sham_no_${exId}` }]] });
     } catch (e) { console.error("sham admin notify failed", e); }
-    await send(env, chat, `✅ <b>تم تسجيل طلبك #${exId}</b>
-━━━━━━━━━━━━━━━━━━
-${esc(invoice)}
-🧾 رقم العملية: <code>${esc(st.data.tx_id)}</code>
-⏳ ستتحقق الإدارة من التحويل وتنفذه يدوياً.`, actionBar(lang, { back: "home", cancel: false, includeHome: true }));
+    await send(env, chat, `✅ <b>تم تسجيل طلبك بنجاح</b>
+
+${invoice}
+
+<em>ستراجع الإدارة بيانات التحويل، وسيصلك إشعار فور تنفيذ العملية.</em>
+🙏 شكراً لثقتك بـ <b>Syria Cash</b>.`, actionBar(lang, { back: "home", cancel: false, includeHome: true }));
     return true;
   }
 
