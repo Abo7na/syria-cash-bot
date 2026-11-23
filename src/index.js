@@ -920,7 +920,7 @@ async function activity(env, id, action, details = "") {
 
 async function userOperationsView(env, userId, lang = "ar") {
   const en = lang === "en";
-  const [shamRes, adRes] = await Promise.all([
+  const [shamRes, adRes, supportRes, alertRes] = await Promise.all([
     database(env).prepare(`
       SELECT id, from_currency, to_currency, sent_amount, expected_receive,
              delivered_amount, status, created_at, completed_at
@@ -935,12 +935,16 @@ async function userOperationsView(env, userId, lang = "ar") {
       WHERE telegram_id=?
       ORDER BY id DESC
       LIMIT 15
-    `).bind(String(userId)).all()
+    `).bind(String(userId)).all(),
+    database(env).prepare("SELECT id,message,status,created_at,replied_at FROM support_messages WHERE telegram_id=? ORDER BY id DESC LIMIT 15").bind(String(userId)).all(),
+    database(env).prepare("SELECT id,currency_code,target_price,direction,active,paused,created_at,triggered_at FROM price_alerts WHERE telegram_id=? ORDER BY id DESC LIMIT 15").bind(String(userId)).all()
   ]);
 
   const items = [
     ...(shamRes.results || []).map(x => ({ kind: "sham", id: x.id, date: x.created_at, row: x })),
-    ...(adRes.results || []).map(x => ({ kind: "ad", id: x.id, date: x.created_at, row: x }))
+    ...(adRes.results || []).map(x => ({ kind: "ad", id: x.id, date: x.created_at, row: x })),
+    ...(supportRes.results || []).map(x => ({ kind: "support", id: x.id, date: x.created_at, row: x })),
+    ...(alertRes.results || []).map(x => ({ kind: "alert", id: x.id, date: x.created_at, row: x }))
   ].sort((a, b) => {
     const diff = new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime();
     return diff || Number(b.id) - Number(a.id);
@@ -964,7 +968,9 @@ async function userOperationsView(env, userId, lang = "ar") {
       approved: en ? "Published" : "تم النشر",
       processing: en ? "Processing" : "قيد المعالجة",
       needs_review: en ? "Needs review" : "تحتاج مراجعة",
-      expired: en ? "Expired" : "منتهية"
+      expired: en ? "Expired" : "منتهية",
+      new: en ? "Awaiting reply" : "بانتظار الرد",
+      replied: en ? "Replied" : "تم الرد"
     };
     return labels[status] || status || (en ? "Unknown" : "غير معروف");
   };
@@ -986,13 +992,21 @@ async function userOperationsView(env, userId, lang = "ar") {
 ${x.delivered_amount ? `✅ ${en ? "Delivered" : "المحوّل فعلياً"}: <b>${esc(x.delivered_amount)}</b>\\n` : ""}📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "sham")}</b>
 🕒 ${esc(date)}`;
       detailRows.push([{ text: en ? `🔎 Details #${x.id}` : `🔎 تفاصيل العملية #${x.id}`, callback_data: `op_sham_${x.id}` }]);
-    } else {
+    } else if (item.kind === "ad") {
       text += `\\n\\n━━━━━━━━━━━━━━━━━━\\n📣 <b>${en ? "Sponsored ad" : "إعلان ممول"} #${x.id}</b>
 📦 ${en ? "Plan" : "الباقة"}: <b>${esc(x.duration_label || "—")}</b>
 💵 ${en ? "Fee" : "الرسوم"}: <b>${esc(x.price_text || "—")}</b>
 📌 ${en ? "Status" : "الحالة"}: <b>${statusLabel(x.status, "ad")}</b>
 🕒 ${esc(date)}`;
       detailRows.push([{ text: en ? `🔎 Details #${x.id}` : `🔎 تفاصيل العملية #${x.id}`, callback_data: `op_ad_${x.id}` }]);
+    } else if (item.kind === "support") {
+      text += `\\n\\n━━━━━━━━━━━━━━━━━━\\n💬 <b>${en ? "Support request" : "طلب دعم"} #${x.id}</b>\\n📌 ${statusLabel(x.status)}\\n🕒 ${esc(date)}\\n${esc(String(x.message||"").slice(0,100))}`;
+      detailRows.push([{ text: en ? `🔎 Support #${x.id}` : `🔎 تفاصيل الدعم #${x.id}`, callback_data: `op_support_${x.id}` }]);
+    } else {
+      const paused = Number(x.paused) === 1;
+      const active = Number(x.active) === 1;
+      text += `\\n\\n━━━━━━━━━━━━━━━━━━\\n🎯 <b>${en ? "Price alert" : "تنبيه سعر"} #${x.id}</b>\\n💱 ${esc(x.currency_code)} · ${x.direction === "above" ? (en ? "Above" : "أعلى من") : (en ? "Below" : "أقل من")} ${fmt(x.target_price)}\\n📌 ${paused ? (en ? "Paused" : "متوقف مؤقتاً") : active ? (en ? "Active" : "نشط") : (en ? "Triggered" : "تم تفعيله") }\\n🕒 ${esc(date)}`;
+      detailRows.push([{ text: en ? `🔎 Alert #${x.id}` : `🔎 تفاصيل التنبيه #${x.id}`, callback_data: `op_alert_${x.id}` }]);
     }
   }
 
@@ -1027,12 +1041,14 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar") {
   if(kind==="sham"){x=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sham Cash exchange":"تصريف شام كاش";}
   else if(kind==="ad"){x=await database(env).prepare("SELECT * FROM ad_requests WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Sponsored ad":"إعلان ممول";}
   else if(kind==="support"){x=await database(env).prepare("SELECT * FROM support_messages WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Support request":"طلب دعم";}
+  else if(kind==="alert"){x=await database(env).prepare("SELECT * FROM price_alerts WHERE id=? AND telegram_id=?").bind(id,String(userId)).first();title=en?"Price alert":"تنبيه سعر";}
   if(!x)return {text:en?"Operation not found or not yours.":"العملية غير موجودة أو لا تخصك.",keyboard:actionBar(lang,{back:kind==="support"?"my_support":"my_operations",cancel:false,includeHome:true})};
   const statuses={pending:en?"Under review":"قيد المراجعة",completed:en?"Completed":"مكتملة",rejected:en?"Rejected":"مرفوضة",pending_payment:en?"Awaiting payment":"بانتظار الدفع",payment_review:en?"Payment under review":"التحقق من الدفع",payment_rejected:en?"Payment rejected":"إثبات الدفع مرفوض",approved:en?"Published":"تم النشر",processing:en?"Processing":"قيد المعالجة",needs_review:en?"Needs review":"تحتاج مراجعة",new:en?"Awaiting reply":"بانتظار الرد",replied:en?"Replied":"تم الرد"};
   let body="🔎 <b>"+title+" #"+id+"</b>\\n━━━━━━━━━━━━━━━━━━\\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(statuses[x.status]||x.status||"—")+"</b>\\n🕒 "+esc(fmtSyriaTime(x.created_at));
   if(kind==="sham")body+="\\n💱 "+(en?"Route":"المسار")+": <b>"+esc(x.from_currency||"—")+" → "+esc(x.to_currency||"—")+"</b>\\n📤 "+(en?"Sent":"المبلغ المرسل")+": <b>"+esc(x.sent_amount||"—")+"</b>\\n💰 "+(en?"Expected":"المتوقع")+": <b>"+esc(x.expected_receive||"—")+"</b>\\n✅ "+(en?"Delivered":"المحوّل فعلياً")+": <b>"+esc(x.delivered_amount||"—")+"</b>\\n🧾 "+(en?"Transaction":"رقم العملية")+": <code>"+esc(x.tx_id||"—")+"</code>";
   if(kind==="ad")body+="\\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
   if(kind==="support")body+="\\n\\n<b>"+(en?"Your message":"رسالتك")+":</b>\\n"+esc(x.message)+"\\n\\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
+  if(kind==="alert")body+="\\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\\n🎯 "+(en?"Target":"السعر المستهدف")+": <b>"+fmt(x.target_price)+" SYP</b>\\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
   return {text:safeHtmlSlice(body,3900),keyboard:actionBar(lang,{back:kind==="support"?"my_support":"my_operations",cancel:false,includeHome:true})};
 }
 
