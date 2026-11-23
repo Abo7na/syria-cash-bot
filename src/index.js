@@ -5043,7 +5043,7 @@ async function handleCallback(env, c, publicOrigin) {
     await setState(env, id, "sham_tx_id", confirmedData);
     const payAmount = breakdown.transferAmount;
     const payCurrency = quote.fromCurrency;
-    const paymentText = `💳 <b>خطوة الدفع عبر شام كاش</b>\\n━━━━━━━━━━━━━━━━━━\\nحساب شام كاش للإدارة:\\n<code>${esc(shamLink)}</code>\\n\\nالمبلغ المطلوب تحويله: <b>${fmt(payAmount, shamCurrencyDecimals(payCurrency))} ${payCurrency}</b>\\nطريقة الأجور: <b>${quote.feeMode === "separate" ? "دفع الأجور منفصلة" : "خصم الأجور من مبلغ الإرسال"}</b>\\n\\nحوّل المبلغ الموضح أعلاه إلى حساب الإدارة، ثم أرسل رقم عملية التحويل هنا. لا ترسل رقم العملية قبل إتمام التحويل. ستراجع الإدارة العملية يدوياً قبل اعتماد الطلب.`;
+    const paymentText = `💳 <b>خطوة الدفع عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nحساب شام كاش للإدارة:\n<code>${esc(shamLink)}</code>\n\nالمبلغ المطلوب تحويله: <b>${fmt(payAmount, shamCurrencyDecimals(payCurrency))} ${payCurrency}</b>\nطريقة الأجور: <b>${quote.feeMode === "separate" ? "دفع الأجور منفصلة" : "خصم الأجور من مبلغ الإرسال"}</b>\n\nحوّل المبلغ الموضح أعلاه إلى حساب الإدارة، ثم أرسل رقم عملية التحويل هنا. لا ترسل رقم العملية قبل إتمام التحويل. ستراجع الإدارة العملية يدوياً قبل اعتماد الطلب.`;
     await edit(env, chat, messageId, paymentText, { inline_keyboard: [[{ text: "⬅️ رجوع إلى الفاتورة", callback_data: "sham_back_invoice" }], ...actionBar(lang, { back: "home", cancel: true, includeHome: false }).inline_keyboard] });
     return;
   }
