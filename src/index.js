@@ -6253,16 +6253,64 @@ async function handleCallback(env, c, publicOrigin) {
   }
 
   if (data.startsWith("adm_sham_ok_")) {
-    const exId = Number(data.slice("adm_sham_ok_".length));
-    if (!Number.isInteger(exId) || exId <= 0) return;
-    await setState(env, id, "admin_sham_complete", { ex_id: exId });
-    await edit(
-      env,
-      chat,
-      messageId,
-      `✅ <b>اعتماد طلب تصريف شام كاش #${exId}</b>\n\nأرسل الآن المبلغ الذي قمت بتحويله للعميل (ويمكنك إضافة ملاحظة بعد علامة | ):\nمثال:\n<code>1,250,000 ل.س | تم التحويل عبر شام كاش</code>`,
-      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_sham_reqs" }]] }
-    );
+    const exId=Number(data.slice("adm_sham_ok_".length));
+    if(!Number.isInteger(exId)||exId<=0)return;
+    await clearState(env,id);
+    const row=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='pending'").bind(exId).first();
+    if(!row){await edit(env,chat,messageId,"⚠️ الطلب غير موجود أو تمت معالجته مسبقاً.",await adminKeyboard(env));return;}
+    const amount=Number(row.expected_receive);
+    const amountText=Number.isFinite(amount)&&amount>0?fmt(amount,shamCurrencyDecimals(row.to_currency))+" "+esc(row.to_currency):"غير محدد";
+    await edit(env,chat,messageId,
+      `💸 <b>الخطوة الأولى: بيانات التحويل</b>\n━━━━━━━━━━━━━━━━━━\n👤 <b>حساب صاحب العملية</b>\n<code>${esc(row.recipient_info||"—")}</code>\n\n💰 <b>المبلغ المطلوب إرساله للزبون</b>\n<b>${amountText}</b>\n\nراجع الحساب والمبلغ جيداً قبل المتابعة.`,
+      {inline_keyboard:[
+        [{text:"إكمال",callback_data:`adm_sham_step2_${exId}`,style:"success"}],
+        [{text:"إلغاء",callback_data:`adm_sham_cancel_${exId}`,style:"danger"}],
+        [{text:"رجوع",callback_data:`adm_sham_list_pending_all`}]
+      ]});
+    return;
+  }
+
+  if (data.startsWith("adm_sham_step2_")) {
+    const exId=Number(data.slice("adm_sham_step2_".length));
+    if(!Number.isInteger(exId)||exId<=0)return;
+    const row=await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='pending'").bind(exId).first();
+    if(!row){await edit(env,chat,messageId,"⚠️ الطلب غير موجود أو تمت معالجته مسبقاً.",await adminKeyboard(env));return;}
+    const amount=Number(row.expected_receive);
+    if(!Number.isFinite(amount)||amount<=0){await edit(env,chat,messageId,"⚠️ لا يمكن إكمال الطلب لأن مبلغ التحويل المتوقع غير صالح. راجع بيانات العملية.",{inline_keyboard:[[{text:"رجوع",callback_data:`adm_sham_ok_${exId}`}]]});return;}
+    await edit(env,chat,messageId,
+      `💸 <b>الخطوة الثانية: تأكيد التحويل</b>\n━━━━━━━━━━━━━━━━━━\n👤 الحساب: <code>${esc(row.recipient_info||"—")}</code>\n💰 المبلغ: <b>${fmt(amount,shamCurrencyDecimals(row.to_currency))} ${esc(row.to_currency)}</b>\n\nهل أتممت تحويل هذا المبلغ إلى حساب الزبون فعلياً؟`,
+      {inline_keyboard:[
+        [{text:"تم التحويل",callback_data:`adm_sham_done_${exId}`,style:"success"}],
+        [{text:"إلغاء",callback_data:`adm_sham_cancel_${exId}`,style:"danger"}],
+        [{text:"رجوع",callback_data:`adm_sham_ok_${exId}`}]
+      ]});
+    return;
+  }
+
+  if (data.startsWith("adm_sham_cancel_")) {
+    const exId=Number(data.slice("adm_sham_cancel_".length));
+    if(!Number.isInteger(exId)||exId<=0)return;
+    const row=await database(env).prepare("SELECT status FROM sham_exchanges WHERE id=?").bind(exId).first();
+    if(!row||row.status!=="pending"){await edit(env,chat,messageId,"⚠️ لم يعد الطلب قيد المراجعة.",await adminKeyboard(env));return;}
+    const view=await userOperationDetailView(env,id,"sham",exId,"ar",publicOrigin,true);
+    await edit(env,chat,messageId,view.text,{inline_keyboard:[
+      [{text:"اعتماد",callback_data:`adm_sham_ok_${exId}`,style:"success"},{text:"رفض",callback_data:`adm_sham_no_${exId}`,style:"danger"}],
+      [{text:"العودة إلى سجل طلبات التصريف",callback_data:"adm_sham_list_pending_all"}]
+    ]});
+    return;
+  }
+
+  if (data.startsWith("adm_sham_done_")) {
+    const exId=Number(data.slice("adm_sham_done_".length));
+    if(!Number.isInteger(exId)||exId<=0)return;
+    const row=await database(env).prepare("SELECT expected_receive,to_currency FROM sham_exchanges WHERE id=? AND status='pending'").bind(exId).first();
+    if(!row){await edit(env,chat,messageId,"⚠️ الطلب غير موجود أو تمت معالجته مسبقاً.",await adminKeyboard(env));return;}
+    const amount=Number(row.expected_receive);
+    if(!Number.isFinite(amount)||amount<=0){await edit(env,chat,messageId,"⚠️ مبلغ التحويل غير صالح. لم يتم اعتماد الطلب.",await adminKeyboard(env));return;}
+    const res=await processShamDecision(env,exId,"complete",fmt(amount,shamCurrencyDecimals(row.to_currency))+" "+row.to_currency,"",String(id));
+    if(!res.ok){await edit(env,chat,messageId,"⚠️ "+esc(res.error),await adminKeyboard(env));return;}
+    const view=await adminShamRequestsView(env,"completed","all");
+    await edit(env,chat,messageId,"✅ تم تسجيل التحويل واعتماد العملية بنجاح.\n\n"+view.text,view.keyboard);
     return;
   }
 
