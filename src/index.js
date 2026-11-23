@@ -6426,18 +6426,14 @@ document.getElementById("download").onclick=async()=>{
   const response=await fetch("/receipt-download/"+token,{method:"POST",headers:{"content-type":"image/png"},body:blob});
   const data=await response.json().catch(()=>({ok:false,error:"استجابة غير صالحة"}));if(!response.ok||!data.ok)throw Error(data.error||"تعذر تجهيز التنزيل");
   if(tgApp&&typeof tgApp.downloadFile==="function"){
-   const result=await new Promise((resolve,reject)=>{
-    let settled=false;const finish=value=>{if(settled)return;settled=true;resolve(value);};
-    try{tgApp.downloadFile({url:data.url,file_name:"syria-cash-receipt.png"},status=>finish(status));}
-    catch(error){reject(error);}
-    setTimeout(()=>finish("timeout"),45000);
-   });
-   if(result==="downloaded")set("msg","✅ تم تنزيل صورة الإيصال.");
-   else if(result==="cancelled")set("msg","تم إلغاء تنزيل الإيصال.");
-   else if(result==="timeout")set("msg","لم يؤكد Telegram اكتمال التنزيل. تحقق من مجلد التنزيلات.");
-   else set("msg","حالة التنزيل: "+String(result||"غير معروفة"));
+   const accepted=await new Promise(resolve=>tgApp.downloadFile({url:data.url,file_name:"syria-cash-receipt.png"},resolve));
+   set("msg",accepted?"✅ وافقت على تنزيل الإيصال من Telegram. تحقق من اكتمال حفظه.":"تم إلغاء تنزيل الإيصال.");
   }else{
-   window.location.assign(data.url);set("msg","بدأ فتح ملف الإيصال. إذا ظهر خيار حفظ، اختر تنزيل.");
+   const objectUrl=URL.createObjectURL(blob),a=document.createElement("a");
+   a.href=objectUrl;a.download="syria-cash-receipt.png";a.rel="noopener";
+   document.body.appendChild(a);a.click();a.remove();
+   set("msg","تم طلب تنزيل الصورة. إذا لم يبدأ، افتحها من نافذة المتصفح واحفظها.");
+   setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);
   }
  }catch(e){if(e.name==="AbortError")set("msg","تم إلغاء التنزيل.");else set("msg","تعذر تنزيل الإيصال: "+e.message);}
  finally{b.disabled=false;}
