@@ -4272,7 +4272,7 @@ ${invoice}
       try {
         await sendToAdmins(env, `📨 <b>رسالة دعم جديدة</b>\nرقم الرسالة: <b>${supportId}</b>\nالمستخدم: <code>${id}</code>\n\n${esc(text)}`, {
           inline_keyboard: [[
-            { text: "✉️ الرد على المستخدم", callback_data: `adm_reply_${id}` }
+            { text: "✉️ الرد على المستخدم", callback_data: `adm_reply_${id}_${supportId}` }
           ]]
         });
       } catch {}
