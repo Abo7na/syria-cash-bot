@@ -148,6 +148,14 @@ const SETTINGS_CACHE = new Map();
 const SETTINGS_TTL_MS = 3000;
 
 const SCHEMA = [
+`CREATE TABLE IF NOT EXISTS receipt_tokens (
+ token TEXT PRIMARY KEY,
+ telegram_id TEXT NOT NULL,
+ receipt_json TEXT NOT NULL,
+ expires_at TEXT NOT NULL,
+ sent_at TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
 `CREATE TABLE IF NOT EXISTS users (
  telegram_id TEXT PRIMARY KEY,
  username TEXT,
@@ -1151,7 +1159,7 @@ async function userSupportHistoryView(env,userId,lang="ar") {
   return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
 }
 
-function operationDetailKeyboard(lang,backData,receiptText=""){
+function operationDetailKeyboard(lang,backData,receiptText="",receiptUrl=""){
   const en=lang==="en";
   const rows=[];
   if(receiptText){
@@ -1162,13 +1170,23 @@ function operationDetailKeyboard(lang,backData,receiptText=""){
       {text:en?"📤 Share receipt":"📤 مشاركة الإيصال",url:"https://t.me/share/url?text="+encodeURIComponent(plain)}
     ]);
   }
+  if(receiptUrl) rows.push([{text:en?"🧾 Receipt image":"🧾 إيصال كصورة",url:receiptUrl}]);
   rows.push([
     {text:en?"↩️ Back":"↩️ رجوع",callback_data:backData},
     {text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}
   ]);
   return {inline_keyboard:rows};
 }
-async function userOperationDetailView(env,userId,kind,itemId,lang="ar") {
+async function createReceiptToken(env,userId,receipt,origin){
+  const bytes=new Uint8Array(24); crypto.getRandomValues(bytes);
+  const token=[...bytes].map(v=>v.toString(16).padStart(2,"0")).join("");
+  const expiresAt=new Date(Date.now()+10*60*1000).toISOString();
+  await database(env).prepare("INSERT INTO receipt_tokens(token,telegram_id,receipt_json,expires_at) VALUES(?,?,?,?)")
+    .bind(token,String(userId),JSON.stringify(receipt),expiresAt).run();
+  await database(env).prepare("DELETE FROM receipt_tokens WHERE expires_at<?").bind(new Date(Date.now()-24*60*60*1000).toISOString()).run();
+  return String(origin||"").replace(/\/$/,"")+"/receipt/"+token;
+}
+async function userOperationDetailView(env,userId,kind,itemId,lang="ar",origin="") {
   const en=lang==="en", id=Number(itemId);
   if(!Number.isInteger(id)||id<=0)return {text:en?"Operation not found.":"العملية غير موجودة.",keyboard:operationDetailKeyboard(lang,"my_operations")};
   let x=null, title="";
@@ -1183,7 +1201,13 @@ async function userOperationDetailView(env,userId,kind,itemId,lang="ar") {
   if(kind==="ad")body+="\n📦 "+(en?"Plan":"الباقة")+": <b>"+esc(x.duration_label||"—")+"</b>\n💵 "+(en?"Fee":"الرسوم")+": <b>"+esc(x.price_text||"—")+"</b>\n🧾 "+(en?"Payment reference":"رقم الدفع")+": <code>"+esc(x.payment_tx_id||"—")+"</code>"+(x.post_url?"\n🔗 <a href=\""+esc(x.post_url)+"\">"+(en?"Published post":"المنشور")+"</a>":"");
   if(kind==="support")body+="\n\n<b>"+(en?"Your message":"رسالتك")+":</b>\n"+esc(x.message)+"\n\n<b>"+(en?"Admin reply":"رد الإدارة")+":</b>\n"+(x.admin_reply?esc(x.admin_reply):(en?"No reply yet.":"لم يصل رد بعد."));
   if(kind==="alert")body+="\n💱 "+(en?"Currency":"العملة")+": <b>"+esc(x.currency_code)+"</b>\n🎯 "+(en?"Target price":"السعر المطلوب للتنبيه")+": <b>"+fmt(x.target_price)+" SYP</b>\n↕️ "+(en?"Direction":"الاتجاه")+": <b>"+esc(x.direction)+"</b>\n📌 "+(Number(x.paused)===1?(en?"Paused":"متوقف مؤقتاً"):Number(x.active)===1?(en?"Active":"نشط"):(en?"Triggered":"تم تفعيله"))+"\n🕒 "+esc(fmtSyriaTime(x.triggered_at||x.created_at));
-  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`,body)};
+  const receipt={language:en?"en":"ar",title,number:id,status:statuses[x.status]||x.status||"—",date:fmtSyriaTime(x.created_at),details:[]};
+  if(kind==="sham") receipt.details=[[en?"Route":"المسار",(x.from_currency||"—")+" → "+(x.to_currency||"—")],[en?"Sent amount":"المبلغ المُرسل",String(x.sent_amount||"—")],[en?"Expected":"المبلغ المتوقع",String(x.expected_receive||"—")],[en?"Delivered":"المبلغ المحوّل",String(x.delivered_amount||"—")]];
+  if(kind==="ad") receipt.details=[[en?"Plan":"الباقة",String(x.duration_label||"—")],[en?"Fee":"الرسوم",String(x.price_text||"—")],[en?"Payment reference":"مرجع الدفع",String(x.payment_tx_id||"—")]];
+  if(kind==="support") receipt.details=[[en?"Request":"الطلب",en?"Support request":"طلب دعم"]];
+  if(kind==="alert") receipt.details=[[en?"Currency":"العملة",String(x.currency_code||"—")],[en?"Target price":"السعر المستهدف",String(fmt(x.target_price)+" SYP")],[en?"Direction":"الاتجاه",String(x.direction||"—")]];
+  const receiptUrl=await createReceiptToken(env,userId,receipt,origin);
+  return {text:safeHtmlSlice(body,3900),keyboard:operationDetailKeyboard(lang,`ops_section_${kind}`,body,receiptUrl)};
 }
 
 async function tg(env, method, payload) {
@@ -5007,7 +5031,7 @@ async function handleCallback(env, c, publicOrigin) {
   const operationMatch=data.match(/^op_(sham|ad|support|alert)_(\d+)$/);
   if(operationMatch){
     await clearState(env,id);
-    const view=await userOperationDetailView(env,id,operationMatch[1],operationMatch[2],lang);
+    const view=await userOperationDetailView(env,id,operationMatch[1],operationMatch[2],lang,publicOrigin);
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
   }
@@ -6282,6 +6306,21 @@ async function handleUpdate(env, request, ctx) {
   return json({ ok: true });
 }
 
+function receiptPage(token){
+  const safeToken=JSON.stringify(token);
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Syria Cash | Receipt</title>
+  <style>*{box-sizing:border-box}body{margin:0;padding:20px;background:#0b1220;color:#eef3fb;font:16px Arial,sans-serif}.wrap{max-width:520px;margin:20px auto}.card{background:#fff;color:#152238;border-radius:20px;padding:24px;box-shadow:0 12px 36px #0005}.brand{font-size:22px;font-weight:800;color:#0d7656}.sub{color:#64748b;margin:5px 0 20px}.line{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #e5eaf0}.line span:first-child{color:#64748b}.line b{text-align:left;overflow-wrap:anywhere}.num{font-size:13px;color:#64748b;margin-top:16px}.actions{display:grid;gap:10px;margin-top:16px}button{border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:700;background:#16845f;color:white}button.alt{background:#263750}button:disabled{opacity:.55}#msg{color:#cbd5e1;text-align:center;margin-top:12px}</style></head><body><main class="wrap"><section class="card" id="receipt"><div class="brand">Syria Cash</div><div class="sub" id="heading">إيصال عملية</div><div id="rows"></div><div class="num" id="number"></div></section><div class="actions"><button id="download">⬇️ تنزيل الإيصال كصورة</button><button id="send" class="alt">📨 إرسال الصورة إلى Telegram</button></div><div id="msg"></div></main>
+  <script>
+  const token=${safeToken};let receipt=null,canvas=null;
+  const esc=s=>String(s??"—").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  async function load(){const r=await fetch("/receipt-data/"+token,{cache:"no-store"});if(!r.ok)throw Error("انتهت صلاحية الرابط");receipt=await r.json();document.documentElement.lang=receipt.language;document.documentElement.dir=receipt.language==="ar"?"rtl":"ltr";document.getElementById("heading").textContent=receipt.title;document.getElementById("number").textContent=(receipt.language==="en"?"Operation #":"رقم العملية #")+receipt.number;const rows=[["الحالة",receipt.status],["التاريخ",receipt.date],...receipt.details];document.getElementById("rows").innerHTML=rows.map(x=>'<div class="line"><span>'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>').join("");}
+  function makeCanvas(){const w=900,p=54,lineH=76,h=300+receipt.details.length*lineH;canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;const c=canvas.getContext("2d");c.fillStyle="#f4f7fb";c.fillRect(0,0,w,h);c.fillStyle="#ffffff";c.beginPath();c.roundRect(24,24,w-48,h-48,28);c.fill();c.textAlign=receipt.language==="ar"?"right":"left";c.direction=receipt.language==="ar"?"rtl":"ltr";const right=w-p,left=p;c.fillStyle="#0d7656";c.font="bold 42px Arial";c.fillText("Syria Cash",right,100);c.fillStyle="#64748b";c.font="26px Arial";c.fillText(receipt.title,left,155);c.fillStyle="#17243a";c.font="bold 27px Arial";c.fillText((receipt.language==="en"?"Operation #":"رقم العملية #")+receipt.number,right,220);const rows=[["الحالة",receipt.status],["التاريخ",receipt.date],...receipt.details];let y=290;for(const [k,v] of rows){c.strokeStyle="#e5eaf0";c.beginPath();c.moveTo(left,y+22);c.lineTo(right,y+22);c.stroke();c.fillStyle="#64748b";c.font="24px Arial";c.textAlign="left";c.fillText(k,left,y);c.fillStyle="#17243a";c.font="bold 25px Arial";c.textAlign="right";c.fillText(String(v).slice(0,42),right,y);y+=lineH;}c.fillStyle="#94a3b8";c.font="19px Arial";c.textAlign="center";c.fillText("Syria Cash • "+new Date().toLocaleString(),w/2,h-48);return canvas;}
+  document.getElementById("download").onclick=()=>{try{const c=makeCanvas(),a=document.createElement("a");a.download="syria-cash-receipt.png";a.href=c.toDataURL("image/png");a.click();}catch(e){document.getElementById("msg").textContent="تعذر إنشاء الصورة على هذا الجهاز.";}}
+  document.getElementById("send").onclick=async()=>{const b=document.getElementById("send"),m=document.getElementById("msg");b.disabled=true;m.textContent="جارٍ إرسال الصورة...";try{const c=makeCanvas(),blob=await new Promise(ok=>c.toBlob(ok,"image/png"));const r=await fetch("/receipt/"+token,{method:"POST",headers:{"content-type":"image/png"},body:blob});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"تعذر الإرسال");m.textContent="✅ تم إرسال صورة الإيصال إلى Telegram. انتهت صلاحية الرابط.";document.getElementById("download").disabled=true;}catch(e){m.textContent="⚠️ "+e.message;b.disabled=false;}};
+  load().catch(e=>{document.getElementById("msg").textContent=e.message;document.getElementById("send").disabled=true;document.getElementById("download").disabled=true;});
+  </script></body></html>`;
+}
+
 function adminPage(adminPath) {
   const safeBase = JSON.stringify(adminPath);
   return `<!doctype html>
@@ -7213,6 +7252,43 @@ export default {
     const url = new URL(request.url);
     const adminPath = getAdminPath(env);
     const path = url.pathname.replace(/\/+$/, "") || "/";
+
+    const receiptMatch=path.match(/^\/receipt\/([a-f0-9]{48})$/);
+    const receiptDataMatch=path.match(/^\/receipt-data\/([a-f0-9]{48})$/);
+    if(receiptMatch && request.method==="GET"){
+      const token=receiptMatch[1];
+      const row=await database(env).prepare("SELECT token FROM receipt_tokens WHERE token=? AND expires_at>? AND sent_at IS NULL").bind(token,new Date().toISOString()).first();
+      if(!row) return new Response("انتهت صلاحية رابط الإيصال أو تم إرسال الصورة بالفعل.",{status:410,headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"}});
+      return html(receiptPage(token));
+    }
+    if(receiptDataMatch && request.method==="GET"){
+      const row=await database(env).prepare("SELECT receipt_json FROM receipt_tokens WHERE token=? AND expires_at>? AND sent_at IS NULL").bind(receiptDataMatch[1],new Date().toISOString()).first();
+      if(!row) return json({ok:false,error:"Receipt link expired"},410);
+      return new Response(row.receipt_json,{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+    }
+    if(receiptMatch && request.method==="POST"){
+      const token=receiptMatch[1];
+      const type=request.headers.get("content-type")||"";
+      const length=Number(request.headers.get("content-length")||0);
+      if(!type.toLowerCase().startsWith("image/png") || (length && length>1500000)) return json({ok:false,error:"Invalid image"},400);
+      const bytes=await request.arrayBuffer();
+      if(!bytes.byteLength || bytes.byteLength>1500000) return json({ok:false,error:"Image too large"},413);
+      const row=await database(env).prepare("SELECT telegram_id FROM receipt_tokens WHERE token=? AND expires_at>? AND sent_at IS NULL").bind(token,new Date().toISOString()).first();
+      if(!row) return json({ok:false,error:"Receipt link expired or already used"},410);
+      const claimed=await database(env).prepare("UPDATE receipt_tokens SET sent_at=? WHERE token=? AND sent_at IS NULL AND expires_at>?").bind(new Date().toISOString(),token,new Date().toISOString()).run();
+      if(!claimed.meta?.changes) return json({ok:false,error:"Receipt already sent"},409);
+      const form=new FormData();
+      form.append("chat_id",String(row.telegram_id));
+      form.append("photo",new Blob([bytes],{type:"image/png"}),"syria-cash-receipt.png");
+      form.append("caption","🧾 Syria Cash — إيصال العملية");
+      const tgResponse=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`,{method:"POST",body:form,signal:AbortSignal.timeout(25000)});
+      const tgResult=await tgResponse.json().catch(()=>null);
+      if(!tgResult?.ok){
+        console.error("receipt sendPhoto failed",tgResult?.description||tgResponse.status);
+        return json({ok:false,error:"Telegram could not send the receipt"},502);
+      }
+      return json({ok:true});
+    }
 
     const waMatch = path.match(/^\/w\/([a-f0-9]{32})$/i);
     if (request.method === "GET" && waMatch) {
