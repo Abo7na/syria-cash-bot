@@ -6338,7 +6338,7 @@ function receiptPage(token){
 .wrap{width:100%;max-width:500px;margin:2px auto}.receipt{background:#102f43;border:1px solid #294b60;border-radius:18px;padding:15px 15px 13px;box-shadow:0 10px 28px #0004}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:9px;padding-bottom:10px;border-bottom:1px solid #496477}
 .brand{font-size:25px;font-weight:800;color:#fff}.subtitle{font-size:14px;color:#c0d0dc;margin-top:3px;line-height:1.45}
-.tag{white-space:nowrap;background:#075b4c;color:#7be0ae;padding:6px 9px;border-radius:24px;font-size:12px;font-weight:700}
+.tag{white-space:nowrap;background:#075b4c;color:#7be0ae;padding:6px 9px;border-radius:24px;font-size:12px;font-weight:700}.tag.success{background:#075b3e;color:#80edb5}.tag.failed{background:#632b35;color:#ff9ba5}.tag.pending{background:#59451d;color:#f5d38a}
 .status{display:inline-block;margin-top:6px;padding:4px 9px;border-radius:18px;font-size:12px;font-weight:800}
 .status.success{background:#075b3e;color:#80edb5}.status.failed{background:#632b35;color:#ff9ba5}.status.pending{background:#59451d;color:#f5d38a}
 .meta{padding:10px 0 9px;border-bottom:1px solid #496477}.label{font-size:13px;color:#b8cbd8;margin-bottom:4px}
@@ -6372,10 +6372,14 @@ function currencyName(code){
  const names={SYP:"ليرة سورية (SYP)",USD:"دولار أمريكي (USD)",TRY:"ليرة تركية (TRY)",EUR:"يورو (EUR)",SAR:"ريال سعودي (SAR)",AED:"درهم إماراتي (AED)",KWD:"دينار كويتي (KWD)",JOD:"دينار أردني (JOD)",LBP:"ليرة لبنانية (LBP)",EGP:"جنيه مصري (EGP)"};
  return names[c]||c||"عملة غير محددة";
 }
+function formatNumber(value){
+ if(value===null||value===undefined||value==="")return "—";
+ const n=Number(value);
+ return Number.isFinite(n)?new Intl.NumberFormat("en-US",{maximumFractionDigits:2}).format(n):String(value);
+}
 function formatMoney(value,code){
  if(value===null||value===undefined||value==="")return "—";
- const n=Number(value),shown=Number.isFinite(n)?new Intl.NumberFormat("en-US",{maximumFractionDigits:2}).format(n):String(value);
- return shown+" "+currencyName(code);
+ return formatNumber(value)+" "+currencyName(code);
 }
 function receiptState(){
  const code=String(receipt.statusCode||"").toLowerCase();
@@ -6389,19 +6393,19 @@ async function load(){
  set("heading",receipt.title||(english?"Currency exchange receipt":"إيصال صرافة"));
  set("tag",receipt.kind==="sham"?(english?"EXCHANGE RECEIPT":"إيصال صرافة"):(english?"E-RECEIPT":"إيصال إلكتروني"));
  const pill=document.getElementById("statusPill");pill.className="status "+state;
+ const tag=document.getElementById("tag");tag.className="tag "+state;
  set("statusPill",receipt.status||(english?"Pending":"قيد المراجعة"));
- if(state==="success")pill.className="status success";else if(state==="failed")pill.className="status failed";
  set("opLabel",english?"Transaction number":"رقم العملية");set("number","EX-"+String(receipt.number).padStart(6,"0"));set("date",receipt.date||"—");
  set("detailsTitle",english?"DETAILS":"التفاصيل");set("valueTitle",english?"VALUE":"القيمة");
  set("payLabel",english?"PAID BY CUSTOMER":"المبلغ المدفوع");set("receiveLabel",english?"RECEIVED BY CUSTOMER":"المبلغ المستلم");
  const exchange=receipt.kind==="sham"||receipt.sentAmount!==undefined;
  if(exchange){
   const rejected=state==="failed";
-  set("payValue",formatMoney(receipt.sentAmount,receipt.fromCurrency));
+  set("payValue",formatNumber(receipt.sentAmount));
   set("payCurrency",currencyName(receipt.fromCurrency));
   const received=rejected?null:(receipt.deliveredAmount!==null&&receipt.deliveredAmount!==undefined&&receipt.deliveredAmount!==""?receipt.deliveredAmount:receipt.expectedAmount);
-  set("receiveValue",rejected?(english?"NOT TRANSFERRED":"لم يتم التحويل"):formatMoney(received,receipt.toCurrency));
-  set("receiveCurrency",rejected?currencyName(receipt.toCurrency):"");
+  set("receiveValue",rejected?(english?"NOT TRANSFERRED":"لم يتم التحويل"):formatNumber(received));
+  set("receiveCurrency",currencyName(receipt.toCurrency));
   document.querySelector(".amount.receive").classList.toggle("failed",rejected);
   const omit=[english?"Delivered amount":"المبلغ المستلم فعلياً"];
   document.getElementById("rows").innerHTML=(receipt.details||[]).filter(x=>!omit.includes(x[0])).map(x=>{
