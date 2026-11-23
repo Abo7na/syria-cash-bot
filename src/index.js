@@ -4011,6 +4011,15 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
   const st = await getState(env, id);
   if (!st) return false;
 
+
+  if(st.state==="operation_search"){
+    if(!text)return false;
+    await clearState(env,id);
+    const view=await searchOperationView(env,id,text,lang);
+    await send(env,chat,view.text,view.keyboard);
+    return true;
+  }
+
   if (st.state === "admin_ban_user" && admin && text) {
     const parts = text.split("|").map(s => s.trim());
     const targetId = parts[0] || "";
