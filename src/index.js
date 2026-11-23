@@ -4020,7 +4020,8 @@ async function adminShamRequestsView(env, status="pending", period="choose") {
   const title={pending:"⏳ طلبات قيد المراجعة",completed:"✅ عمليات مكتملة",rejected:"❌ عمليات مرفوضة"}[st];
   const periodLabel={today:"اليوم",week:"هذا الأسبوع",month:"هذا الشهر",year:"هذه السنة",all:"كل الفترات",choose:"اختر الفترة"}[per];
   let text="📋 <b>سجل طلبات تصريف شام كاش</b>\n"+title+"\nالفترة: <b>"+periodLabel+"</b>\n\n";
-  if(per==="choose") text+="اختر الفترة الزمنية لعرض العمليات.";\n  else if(!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
+  if(per==="choose") text+="اختر الفترة الزمنية لعرض العمليات.";
+  else if(!list.length) text+="لا توجد طلبات ضمن هذه الفترة.";
   const rows=[
     [{text:"⏳ قيد المراجعة ("+countMap.pending+")",callback_data:"adm_sham_status_pending"},{text:"✅ مكتملة ("+countMap.completed+")",callback_data:"adm_sham_status_completed"},{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_status_rejected"}],
     [{text:"📅 اليوم",callback_data:"adm_sham_period_"+st+"_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_sham_period_"+st+"_week"}],
@@ -6127,7 +6128,8 @@ async function handleCallback(env, c, publicOrigin) {
   if (data === "adm_sham_reqs" || data.startsWith("adm_sham_list_") || data.startsWith("adm_sham_period_") || data.startsWith("adm_sham_status_")) {
     let status="pending", period="choose";
     if(data.startsWith("adm_sham_list_")) { const p=data.slice("adm_sham_list_".length).split("_"); status=p[0]||"pending"; period=p[1]||"all"; }
-    else if(data.startsWith("adm_sham_period_")) { const p=data.slice("adm_sham_period_".length).split("_"); status=p[0]||"pending"; period=p[1]||"choose"; }\n    else if(data.startsWith("adm_sham_status_")) status=data.slice("adm_sham_status_".length);
+    else if(data.startsWith("adm_sham_period_")) { const p=data.slice("adm_sham_period_".length).split("_"); status=p[0]||"pending"; period=p[1]||"choose"; }
+    else if(data.startsWith("adm_sham_status_")) status=data.slice("adm_sham_status_".length);
     const view=await adminShamRequestsView(env,status,period);
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
