@@ -1,9 +1,11 @@
 const APP = "Syria Cash";
-const VERSION = "8.6.3";
+const VERSION = "8.6.3-sham-exchange-dev";
 const DEFAULT_ADMIN_PATH = "/admin-panel";
 const DEFAULT_ADMIN_CMD = "/adminpanel";
 const API = "https://lirascope.syria-cloud.sy/api/v1";
 const SYNC_MINUTES = 10;
+const SHAM_CURRENCIES = Object.freeze(["USD", "TRY", "SYP"]);
+const SHAM_FEE_PER_100_USD = 1;
 const CHANNEL_DEFAULT = "https://t.me/DCo_Sy";
 const SYRIA_TZ = "Asia/Damascus";
 const STATE_TTL_MS = 30 * 60 * 1000;
@@ -491,6 +493,164 @@ async function safeAlter(env, sql) {
   }
 }
 
+function shamCurrencyDecimals(code) {
+  return code === "SYP" ? 0 : 2;
+}
+
+function roundCurrency(value, code) {
+  const decimals = shamCurrencyDecimals(code);
+  const factor = 10 ** decimals;
+  return Math.round((Number(value) + Number.EPSILON) * factor) / factor;
+}
+
+function parseShamAmount(value, code) {
+  if (!SHAM_CURRENCIES.includes(code)) return null;
+  const normalized = normalizeDigits(value);
+  if (!/^(?:\d+)(?:\.\d{1,2})?$/.test(normalized)) return null;
+  const amount = Number(normalized);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1e12) return null;
+  if (code === "SYP" && !Number.isInteger(amount)) return null;
+  return amount;
+}
+
+// The administrator configures a USD-denominated fee per USD 100.
+// Convert the sent amount to USD, calculate the proportional USD fee, then
+// convert that fee back to the sending currency using the quote's USD rate.
+function calculateShamFee(sentAmount, sendCurrency, feePer100Usd = SHAM_FEE_PER_100_USD, usdToSendRate = 1) {
+  if (!SHAM_CURRENCIES.includes(sendCurrency)) throw Error("عملة إرسال غير مدعومة");
+  const amount = Number(sentAmount);
+  if (!Number.isFinite(amount) || amount <= 0) throw Error("مبلغ الإرسال غير صالح");
+  const feeRate = Number(feePer100Usd);
+  const conversionRate = Number(usdToSendRate);
+  if (!Number.isFinite(feeRate) || feeRate < 0 || feeRate > 100) throw Error("قيمة أجور التصريف غير صالحة");
+  if (!Number.isFinite(conversionRate) || conversionRate <= 0) throw Error("سعر تحويل أجور الدولار غير صالح");
+  const amountUsd = amount / conversionRate;
+  const feeUsd = (amountUsd / 100) * feeRate;
+  return roundCurrency(feeUsd * conversionRate, sendCurrency);
+}
+
+function calculateShamSendBreakdown(sentAmount, sendCurrency, feeMode, feePer100Usd = SHAM_FEE_PER_100_USD, usdToSendRate = 1) {
+  const amount = parseShamAmount(sentAmount, sendCurrency);
+  if (amount === null) throw Error("مبلغ الإرسال غير صالح");
+  if (feeMode !== "separate" && feeMode !== "deduct") throw Error("طريقة دفع الرسوم غير صالحة");
+  const fee = calculateShamFee(amount, sendCurrency, feePer100Usd, usdToSendRate);
+  const net = feeMode === "deduct" ? roundCurrency(amount - fee, sendCurrency) : amount;
+  if (net <= 0) throw Error("المبلغ بعد خصم الرسوم يجب أن يكون أكبر من صفر");
+  return {
+    sentAmount: amount,
+    feeAmount: fee,
+    feeCurrency: sendCurrency,
+    feeMode,
+    transferAmount: feeMode === "separate" ? roundCurrency(amount + fee, sendCurrency) : amount,
+    conversionAmount: net
+  };
+}
+
+function validateShamCurrencyPair(fromCurrency, toCurrency) {
+  const from = String(fromCurrency || "").toUpperCase();
+  const to = String(toCurrency || "").toUpperCase();
+  if (!SHAM_CURRENCIES.includes(from) || !SHAM_CURRENCIES.includes(to)) {
+    throw Error("التصريف عبر شام كاش يدعم USD وTRY وSYP فقط");
+  }
+  if (from === to) throw Error("يجب اختيار عملتين مختلفتين");
+  return { from, to };
+}
+
+function classifyShamDirection(fromCurrency, toCurrency) {
+  const pair = validateShamCurrencyPair(fromCurrency, toCurrency);
+  // Display convention requested by the project owner: sending USD is shown
+  // as a USD sale; receiving USD is shown as a USD purchase.
+  if (pair.from === "USD") return "sell_usd";
+  if (pair.to === "USD") return "buy_usd";
+  return "cross_exchange";
+}
+
+async function getShamQuote(env, fromCurrency, toCurrency, sendAmount) {
+  const pair = validateShamCurrencyPair(fromCurrency, toCurrency);
+  const amount = parseShamAmount(sendAmount, pair.from);
+  if (amount === null) throw Error("مبلغ الإرسال غير صالح أو لا يناسب العملة المختارة");
+
+  const priceMode = await setting(env, "price_mode", "auto");
+  if (priceMode === "auto") {
+    const refreshed = await syncSafe(env, true);
+    if (!refreshed.ok) throw Error("تعذر تحديث السعر المرجعي الآن؛ لم يتم إنشاء عرض سعر. حاول لاحقاً.");
+  }
+
+  const [fromRow, toRow] = await Promise.all([
+    pair.from === "SYP" ? null : getRate(env, pair.from),
+    pair.to === "SYP" ? null : getRate(env, pair.to)
+  ]);
+  if (pair.from !== "SYP" && (!fromRow || Number(fromRow.buy) <= 0 || Number(fromRow.sell) <= 0)) {
+    throw Error(`لا يوجد سعر صالح للعملة ${pair.from}`);
+  }
+  if (pair.to !== "SYP" && (!toRow || Number(toRow.buy) <= 0 || Number(toRow.sell) <= 0)) {
+    throw Error(`لا يوجد سعر صالح للعملة ${pair.to}`);
+  }
+
+  // SYP is the quote base in exchange_rates. USD direction follows the
+  // explicitly approved display convention; other currencies use cross rates.
+  const fromSide = pair.from === "USD" ? "sell" : "buy";
+  const toSide = pair.to === "USD" ? "buy" : "sell";
+  const fromSyp = pair.from === "SYP" ? 1 : Number(fromRow[fromSide]);
+  const toSyp = pair.to === "SYP" ? 1 : Number(toRow[toSide]);
+  const usdRow = pair.from === "USD" ? fromRow : pair.to === "USD" ? toRow : await getRate(env, "USD");
+  if (!usdRow || Number(usdRow.sell) <= 0) throw Error("لا يوجد سعر دولار صالح لحساب أجور السحب");
+  const usdToSyp = Number(usdRow.sell);
+  const usdToSendRate = pair.from === "USD" ? 1 : usdToSyp / fromSyp;
+  const referenceRate = fromSyp / toSyp;
+  if (!Number.isFinite(referenceRate) || referenceRate <= 0) throw Error("تعذر حساب السعر المرجعي لهذا الزوج");
+
+  const direction = classifyShamDirection(pair.from, pair.to);
+  const marginKey = direction === "sell_usd" ? "sham_sell_margin_pct" : "sham_buy_margin_pct";
+  const marginPct = Number(await setting(env, marginKey, "0"));
+  if (!Number.isFinite(marginPct) || marginPct < 0 || marginPct > 50) throw Error("هامش الإدارة غير مضبوط بشكل صحيح");
+  const appliedRate = direction === "sell_usd"
+    ? referenceRate * (1 + marginPct / 100)
+    : referenceRate * (1 - marginPct / 100);
+  if (!Number.isFinite(appliedRate) || appliedRate <= 0) throw Error("السعر النهائي غير صالح");
+
+  const feePer100Usd = Number(await setting(env, "sham_fee_per_100_usd", String(SHAM_FEE_PER_100_USD)));
+  if (!Number.isFinite(feePer100Usd) || feePer100Usd < 0 || feePer100Usd > 100) throw Error("أجور التصريف غير مضبوطة بشكل صحيح");
+  const rateUpdatedAt = [fromRow?.updated_at, toRow?.updated_at].filter(Boolean).sort().at(-1) || "SYP base";
+  return {
+    fromCurrency: pair.from,
+    toCurrency: pair.to,
+    direction,
+    sentAmount: amount,
+    referenceRate,
+    appliedRate,
+    marginPct,
+    feePer100Usd,
+    usdToSendRate,
+    rateUpdatedAt,
+    quoteCreatedAt: now(),
+    receiveBeforeFee: amount * appliedRate
+  };
+}
+
+function shamCurrencyKeyboard(prefix, excluded = "", lang = "ar") {
+  const codes = SHAM_CURRENCIES.filter(code => code !== excluded);
+  const rows = [];
+  for (let i = 0; i < codes.length; i += 2) {
+    rows.push(codes.slice(i, i + 2).map(code => ({
+      text: `${CURRENCIES[code]?.[2] || (code === "SYP" ? "🇸🇾" : "💱")} ${code}`,
+      callback_data: `${prefix}_${code}`
+    })));
+  }
+  rows.push(...actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }).inline_keyboard);
+  return { inline_keyboard: rows };
+}
+
+function shamFeeModeKeyboard(lang = "ar") {
+  return {
+    inline_keyboard: [
+      [{ text: lang === "en" ? "Pay fee separately" : "💵 دفع الأجور منفصلة", callback_data: "shamfee_separate" }],
+      [{ text: lang === "en" ? "Deduct fee from sent amount" : "➖ خصم الأجور من مبلغ الإرسال", callback_data: "shamfee_deduct" }],
+      ...actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }).inline_keyboard
+    ]
+  };
+}
+
 async function initOnce(env) {
   if (!database(env)) throw Error("D1 binding DB is missing");
   if (DB_INITIALIZED) return;
@@ -515,6 +675,22 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN payment_submitted_at TEXT");
     await database(env).prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_ad_payment_tx_unique ON ad_requests(payment_tx_id) WHERE payment_tx_id <> ''").run();
 
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN from_currency TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN to_currency TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN direction TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN send_amount_num REAL");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN conversion_amount REAL");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN fee_amount REAL");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN fee_currency TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN fee_mode TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN reference_rate REAL");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN applied_rate REAL");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN margin_percent REAL");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN expected_receive REAL");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN rate_updated_at TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN customer_confirmed_at TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN total_to_send REAL");
+    await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN processed_by TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE broadcast_jobs ADD COLUMN photo_file_id TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE broadcast_jobs ADD COLUMN extra_photos_json TEXT NOT NULL DEFAULT '[]'");
 
@@ -524,6 +700,9 @@ async function initOnce(env) {
       ["bot_dev_contact", "لطلب صناعة بوت احترافي مخصص تواصل مع الإدارة: @DCo_Sy"],
       ["support_bot_text", "💝 لدعم استمرار وتطوير البوت يمكنك المساهمة عبر التواصل مع الإدارة أو مشاركة البوت مع أصدقائك:\n@DCo_Sy"],
       ["sham_cash_link", "لم تحدد الإدارة رابط شام كاش بعد — يرجى مراجعة الإدارة."],
+      ["sham_fee_per_100_usd", "1"],
+      ["sham_buy_margin_pct", "0"],
+      ["sham_sell_margin_pct", "0"],
       ["force_sub_enabled", "0"],
       ["force_sub_channel", "@DCo_Sy"],
       ["force_sub_url", "https://t.me/DCo_Sy"],
@@ -997,7 +1176,8 @@ async function processBroadcastJobs(env, maxRuntimeMs = BROADCAST_MAX_MS) {
     const job = await database(env).prepare(`
       SELECT * FROM broadcast_jobs
       WHERE status IN ('queued', 'running')
-      ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, id ASC      LIMIT 1
+      ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, id ASC
+      LIMIT 1
     `).first();
 
     if (!job) break;
@@ -1495,11 +1675,14 @@ async function adminKeyboard(env) {
         { text: "💸 طلبات تصريف شام كاش", callback_data: "adm_sham_reqs" }
       ],
       [
-        { text: "🔗 رابط شام كاش", callback_data: "adm_sham_link" },
-        { text: fSub ? "🔓 إيقاف الاشتراك الإجباري" : "🔒 تفعيل الاشتراك الإجباري", callback_data: "adm_fsub_toggle" }
+        { text: "⚙️ إعدادات الصرافة", callback_data: "adm_sham_config" },
+        { text: "🔗 رابط شام كاش", callback_data: "adm_sham_link" }
       ],
       [
-        { text: "📢 قناة الاشتراك الإجباري", callback_data: "adm_fsub_edit" },
+        { text: fSub ? "🔓 إيقاف الاشتراك الإجباري" : "🔒 تفعيل الاشتراك الإجباري", callback_data: "adm_fsub_toggle" },
+        { text: "📢 قناة الاشتراك الإجباري", callback_data: "adm_fsub_edit" }
+      ],
+      [
         { text: "📂 إدارة بوتاتي", callback_data: "adm_my_bots" }
       ],
       [
@@ -1996,7 +2179,8 @@ ${esc(reqRow.ad_text)}`;
   let channelError = "";
 
   const safeAdUrl = safeHttpUrl(reqRow.ad_url);
-  const adButtons = [];  if (safeAdUrl) {
+  const adButtons = [];
+  if (safeAdUrl) {
     adButtons.push([{ text: "🔗 زيارة رابط الإعلان", url: safeAdUrl }]);
   }
   const bot = await botLink(env);
@@ -2995,7 +3179,8 @@ async function adminStats(env, advanceJobs = false) {
 🎯 التنبيهات النشطة: <b>${alerts?.n || 0}</b>
 📨 رسائل الدعم الجديدة: <b>${support?.n || 0}</b>
 💸 طلبات شام كاش المعلقة: <b>${pendingSham?.n || 0}</b>
-📣 مهام الإذاعة قيد التنفيذ: <b>${activeJobs?.n || 0}</b>⚠️ إرسالات تحتاج مراجعة: <b>${uncertainDeliveries?.n || 0}</b>
+📣 مهام الإذاعة قيد التنفيذ: <b>${activeJobs?.n || 0}</b>
+⚠️ إرسالات تحتاج مراجعة: <b>${uncertainDeliveries?.n || 0}</b>
 ━━━━━━━━━━━━━━━━━━
 📣 <b>إحصائيات الإعلانات:</b>
 • إجمالي الإعلانات: <b>${adMeta.totalCount}</b> | نشط: <b>${adMeta.activeCount}</b> | معلق: <b>${pendingAds?.n || 0}</b> | منتهي: <b>${adMeta.expiredCount}</b> | مرفوض: <b>${adMeta.rejectedCount}</b>
@@ -3321,7 +3506,10 @@ async function adminShamRequestsView(env) {
   } else {
     text += "⏳ <b>الطلبات المعلقة:</b>\n\n";
     for (const x of pList) {
-      text += `#${x.id} | العميل: <code>${esc(x.telegram_id)}</code>\nالعملة: <b>${esc(x.currency_code)}</b> | المرسل: <b>${esc(x.sent_amount)}</b>\nرقم العملية: <code>${esc(x.tx_id)}</code>\nبيانات الاستلام: ${esc(x.recipient_info)}\n🕒 ${esc(fmtSyriaTime(x.created_at))}\n\n`;
+      const pairLine = x.from_currency && x.to_currency
+        ? `\nالزوج: <b>${esc(x.from_currency)} → ${esc(x.to_currency)}</b> | المتوقع: <b>${fmt(x.expected_receive || 0)} ${esc(x.to_currency)}</b>\nالسعر المطبق: <b>${fmt(x.applied_rate || 0, 8)}</b> | النوع: <b>${esc(x.direction || "—")}</b>\nالسعر المرجعي: ${fmt(x.reference_rate || 0, 8)} | الهامش: ${fmt(x.margin_percent || 0, 4)}%\nالمطلوب إرساله: ${fmt(x.total_to_send ?? x.sent_amount)} ${esc(x.from_currency || x.currency_code)}\nالأجور: <b>${fmt(x.fee_amount || 0)} ${esc(x.fee_currency || x.from_currency)}</b> (${esc(x.fee_mode || "—")})`
+        : "";
+      text += `#${x.id} | العميل: <code>${esc(x.telegram_id)}</code>\nالعملة: <b>${esc(x.currency_code)}</b> | المرسل: <b>${esc(x.sent_amount)}</b>${pairLine}\nرقم العملية: <code>${esc(x.tx_id)}</code>\nبيانات الاستلام: ${esc(x.recipient_info)}\n🕒 ${esc(fmtSyriaTime(x.created_at))}\n\n`;
     }
   }
 
@@ -3329,7 +3517,7 @@ async function adminShamRequestsView(env) {
     text += "━━━━━━━━━━━━━━━━━━\n📜 <b>آخر السجلات المكتملة/المرفوضة:</b>\n";
     for (const x of rList) {
       const stIcon = x.status === "completed" ? "✅" : "❌";
-      text += `${stIcon} #${x.id} | <code>${esc(x.telegram_id)}</code> | أرسل: ${esc(x.sent_amount)} (${esc(x.currency_code)}) | استلم: ${esc(x.delivered_amount || "—")} | عملية: <code>${esc(x.tx_id)}</code>\n`;
+      text += `${stIcon} #${x.id} | <code>${esc(x.telegram_id)}</code> | أرسل: ${esc(x.sent_amount)} (${esc(x.from_currency || x.currency_code)} → ${esc(x.to_currency || "—")}) | استلم: ${esc(x.delivered_amount || "—")} | عملية: <code>${esc(x.tx_id)}</code>\n`;
     }
   }
 
@@ -3344,7 +3532,7 @@ async function adminShamRequestsView(env) {
   return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
 }
 
-async function processShamDecision(env, exId, action, deliveredAmount = "", note = "") {
+async function processShamDecision(env, exId, action, deliveredAmount = "", note = "", processedBy = "") {
   const exRow = await database(env).prepare("SELECT * FROM sham_exchanges WHERE id=? AND status='pending'").bind(exId).first();
   if (!exRow) return { ok: false, error: "الطلب غير موجود أو تم التعامل معه مسبقاً" };
 
@@ -3354,17 +3542,18 @@ async function processShamDecision(env, exId, action, deliveredAmount = "", note
     if (!delivered) return { ok: false, error: "أدخل المبلغ المرسل" };
     const doneAt = now();
     const updated = await database(env).prepare(`
-      UPDATE sham_exchanges SET status='completed', delivered_amount=?, admin_note=?, completed_at=?
+      UPDATE sham_exchanges SET status='completed', delivered_amount=?, admin_note=?, completed_at=?, processed_by=?
       WHERE id=? AND status='pending'
-    `).bind(delivered, cleanNote, doneAt, exId).run();
+    `).bind(delivered, cleanNote, doneAt, String(processedBy || ""), exId).run();
     if (!updated.meta?.changes) return { ok: false, error: "تم التعامل مع الطلب مسبقاً" };
     await log(env, "sham_exchange_complete", `id=${exId};delivered=${delivered}`);
     try {
       await send(env, exRow.telegram_id, `✅ <b>تم إتمام عملية التصريف بنجاح!</b>
 ━━━━━━━━━━━━━━━━━━
 🧾 رقم الطلب: <b>#${exId}</b>
-💱 العملة: <b>${esc(exRow.currency_code)}</b>
-📤 المبلغ المستلم منك: <b>${esc(exRow.sent_amount)}</b>
+💱 <b>الزوج: ${esc(exRow.from_currency || exRow.currency_code)} → ${esc(exRow.to_currency || "—")}</b>
+📤 المبلغ المرسل: <b>${esc(exRow.sent_amount)} ${esc(exRow.from_currency || exRow.currency_code)}</b>
+📥 المتوقع عند الطلب: <b>${exRow.expected_receive ? `${fmt(exRow.expected_receive)} ${esc(exRow.to_currency)}` : "—"}</b>
 🔢 رقم عمليتك: <code>${esc(exRow.tx_id)}</code>
 📥 <b>المبلغ المرسل إليك: ${esc(delivered)}</b>
 ${cleanNote ? `📝 ملاحظة الإدارة: ${esc(cleanNote)}\n` : ""}🕒 وقت الإتمام: ${esc(fmtSyriaTime(doneAt))}
@@ -3375,8 +3564,8 @@ ${cleanNote ? `📝 ملاحظة الإدارة: ${esc(cleanNote)}\n` : ""}🕒 
   }
 
   const rejected = await database(env).prepare(
-    "UPDATE sham_exchanges SET status='rejected', completed_at=? WHERE id=? AND status='pending'"
-  ).bind(now(), exId).run();
+    "UPDATE sham_exchanges SET status='rejected', completed_at=?, processed_by=? WHERE id=? AND status='pending'"
+  ).bind(now(), String(processedBy || ""), exId).run();
   if (!rejected.meta?.changes) return { ok: false, error: "تم التعامل مع الطلب مسبقاً" };
   await log(env, "sham_exchange_reject", `id=${exId}`);
   try {
@@ -3735,15 +3924,15 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     return true;
   }
 
-  if (st.state === "sham_sent_amount") {
+  if (st.state === "sham_amount") {
     if (!text) return false;
-    const amt = text.trim();
-    if (!amt || amt.length > 100) {
-      await send(env, chat, "أدخل المبلغ الذي قمت بإرساله بشكل صحيح (مثال: 100$ أو 1500000 ل.س).", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+    const amount = Number(normalizeDigits(text));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1e12 || !/^(?:\d+)(?:\.\d{1,2})?$/.test(normalizeDigits(text))) {
+      await send(env, chat, "أدخل مبلغاً صحيحاً، مثال: 100 أو 250.50", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
       return true;
     }
-    await setState(env, id, "sham_tx_id", { ...st.data, sent_amount: amt });
-    await send(env, chat, "🧾 <b>الخطوة 3: رقم العملية (Transaction ID)</b>\nأرسل رقم عملية التحويل التي تمت عبر شام كاش:", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+    await setState(env, id, "sham_from", { sent_amount: amount });
+    await send(env, chat, "اختر عملة الإرسال:", shamCurrencyKeyboard("shamfrom", "", lang));
     return true;
   }
 
@@ -3754,73 +3943,67 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       await send(env, chat, "أدخل رقم عملية صحيح (3 إلى 120 رمزاً بدون فراغات أو رموز خاصة).", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
       return true;
     }
-    const duplicateTx = await database(env).prepare(
-      "SELECT id FROM sham_exchanges WHERE lower(tx_id)=lower(?) LIMIT 1"
-    ).bind(txId).first();
+    const duplicateTx = await database(env).prepare("SELECT id FROM sham_exchanges WHERE lower(tx_id)=lower(?) LIMIT 1").bind(txId).first();
     if (duplicateTx) {
       await send(env, chat, "⚠️ رقم العملية هذا مسجل مسبقاً. تحقق من الرقم وأرسل رقم عملية مختلفاً.", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
       return true;
     }
     await setState(env, id, "sham_recipient", { ...st.data, tx_id: txId });
-    await send(env, chat, "💳 <b>الخطوة 4: بيانات الاستلام</b>\nأرسل بياناتك لاستلام المبلغ المحوّل (مثلاً: رقم حساب شام كاش الخاص بك، أو الاسم الثلاثي ورقم الهاتف للتحويل):", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
+    await send(env, chat, "💳 أرسل بيانات الاستلام (رقم الحساب أو الاسم الثلاثي ورقم الهاتف):", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
     return true;
   }
 
   if (st.state === "sham_recipient") {
     if (!text) return false;
-    const rec = text.trim();
-    if (!rec || rec.length > 500) {
+    const recipient = text.trim();
+    if (!recipient || recipient.length > 500) {
       await send(env, chat, "أدخل بيانات استلام واضحة.", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
       return true;
     }
-
+    const q = st.data?.quote;
+    if (!q || !SHAM_CURRENCIES.includes(q.fromCurrency) || !SHAM_CURRENCIES.includes(q.toCurrency)) {
+      await clearState(env, id);
+      await send(env, chat, "⚠️ انتهت بيانات التسعير. ابدأ طلباً جديداً من زر تصريف شام كاش.", actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
+      return true;
+    }
+    const breakdown = calculateShamSendBreakdown(q.sentAmount, q.fromCurrency, q.feeMode, q.feePer100Usd, q.usdToSendRate);
+    const expectedReceive = roundCurrency(breakdown.conversionAmount * q.appliedRate, q.toCurrency);
     const ins = await database(env).prepare(`
-      INSERT INTO sham_exchanges(telegram_id,username,currency_code,sent_amount,tx_id,recipient_info,status)
-      VALUES(?,?,?,?,?,?,'pending')
+      INSERT INTO sham_exchanges(telegram_id,username,currency_code,sent_amount,tx_id,recipient_info,status,
+        from_currency,to_currency,direction,send_amount_num,conversion_amount,fee_amount,fee_currency,fee_mode,
+        reference_rate,applied_rate,margin_percent,expected_receive,rate_updated_at,customer_confirmed_at,total_to_send)
+      VALUES(?,?,?,?,?,?,'pending',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `).bind(
-      String(id),
-      m.from?.username || "",
-      String(st.data.currency_code || ""),
-      String(st.data.sent_amount || ""),
-      String(st.data.tx_id || ""),
-      rec
+      String(id), m.from?.username || "", q.fromCurrency, String(q.sentAmount), String(st.data.tx_id), recipient,
+      q.fromCurrency, q.toCurrency, q.direction, q.sentAmount, breakdown.conversionAmount,
+      breakdown.feeAmount, q.fromCurrency, q.feeMode, q.referenceRate, q.appliedRate,
+      q.marginPct, expectedReceive, q.rateUpdatedAt, q.confirmedAt || q.quoteCreatedAt, breakdown.transferAmount
     ).run();
-
     const exId = ins.meta?.last_row_id;
     await clearState(env, id);
-    await activity(env, id, "sham_exchange", `id=${exId};tx=${st.data.tx_id}`);
-
-    if (getAdminIds(env).length) {
-      try {
-        await sendToAdmins(env, `💸 <b>طلب تصريف عملات جديد عبر شام كاش #${exId}</b>
+    await activity(env, id, "sham_exchange", `id=${exId};from=${q.fromCurrency};to=${q.toCurrency};amount=${q.sentAmount}`);
+    const typeLabel = q.direction === "sell_usd" ? "مبيع دولار" : q.direction === "buy_usd" ? "شراء دولار" : "تصريف متقاطع";
+    const invoice = `طلب تصريف شام كاش #${exId}
+النوع: ${typeLabel}
+الإرسال: ${fmt(q.sentAmount, shamCurrencyDecimals(q.fromCurrency))} ${q.fromCurrency}
+الاستلام: ${fmt(expectedReceive, shamCurrencyDecimals(q.toCurrency))} ${q.toCurrency}
+السعر النهائي: ${fmt(q.appliedRate, 8)} ${q.toCurrency} لكل 1 ${q.fromCurrency}
+الأجور: ${fmt(breakdown.feeAmount, shamCurrencyDecimals(q.fromCurrency))} ${q.fromCurrency} (${q.feeMode === "separate" ? "منفصلة" : "مخصومة"})
+المبلغ الخاضع للتصريف: ${fmt(breakdown.conversionAmount, shamCurrencyDecimals(q.fromCurrency))} ${q.fromCurrency}`;
+    try {
+      await sendToAdmins(env, `💸 <b>طلب تصريف جديد #${exId}</b>
 ━━━━━━━━━━━━━━━━━━
 👤 العميل: <code>${id}</code> ${m.from?.username ? `(@${esc(m.from.username)})` : ""}
-💱 العملة: <b>${esc(st.data.currency_code)}</b>
-💰 المبلغ المرسل: <b>${esc(st.data.sent_amount)}</b>
+${esc(invoice)}
 🧾 رقم العملية: <code>${esc(st.data.tx_id)}</code>
-💳 بيانات الاستلام:
-${esc(rec)}
-🕒 التوقيت: ${esc(fmtSyriaTime())}`, {
-          inline_keyboard: [[
-            { text: `✅ تأكيد وإرسال المبلغ #${exId}`, callback_data: `adm_sham_ok_${exId}` },
-            { text: `❌ رفض #${exId}`, callback_data: `adm_sham_no_${exId}` }
-          ]]
-        });
-      } catch {}
-    }
-
-    await send(
-      env,
-      chat,
-      `✅ <b>تم استلام طلب التصريف رقم #${exId} بنجاح!</b>
+💳 بيانات الاستلام: ${esc(recipient)}
+🕒 ${esc(fmtSyriaTime())}`, { inline_keyboard: [[{ text: `✅ اعتماد #${exId}`, callback_data: `adm_sham_ok_${exId}` }, { text: `❌ رفض #${exId}`, callback_data: `adm_sham_no_${exId}` }]] });
+    } catch (e) { console.error("sham admin notify failed", e); }
+    await send(env, chat, `✅ <b>تم تسجيل طلبك #${exId}</b>
 ━━━━━━━━━━━━━━━━━━
-💱 العملة: <b>${esc(st.data.currency_code)}</b>
-💰 المبلغ المرسل: <b>${esc(st.data.sent_amount)}</b>
+${esc(invoice)}
 🧾 رقم العملية: <code>${esc(st.data.tx_id)}</code>
-
-⏳ سيقوم المدير بالتحقق من رقم العملية يدوياً وإرسال المبلغ المستحق إليك في أقرب وقت.`,
-      actionBar(lang, { back: "home", cancel: false, includeHome: true })
-    );
+⏳ ستتحقق الإدارة من التحويل وتنفذه يدوياً.`, actionBar(lang, { back: "home", cancel: false, includeHome: true }));
     return true;
   }
 
@@ -3945,12 +4128,35 @@ ${esc(rec)}
     return true;
   }
 
+  if (st.state === "admin_sham_config" && admin && text) {
+    const parts = text.split("|").map(x => x.trim());
+    const fee = Number(normalizeDigits(parts[0]));
+    const buyMargin = Number(normalizeDigits(parts[1]));
+    const sellMargin = Number(normalizeDigits(parts[2]));
+    if (parts.length !== 3 || ![fee, buyMargin, sellMargin].every(Number.isFinite) || fee < 0 || fee > 100 || buyMargin < 0 || buyMargin > 50 || sellMargin < 0 || sellMargin > 50) {
+      await send(env, chat, `الصيغة غير صحيحة. أرسل القيم بهذا الترتيب:
+<code>الأجور لكل 100$ | هامش الشراء % | هامش المبيع %</code>
+مثال: <code>1 | 0.5 | 0.5</code>`, { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]] });
+      return true;
+    }
+    await putSetting(env, "sham_fee_per_100_usd", String(fee));
+    await putSetting(env, "sham_buy_margin_pct", String(buyMargin));
+    await putSetting(env, "sham_sell_margin_pct", String(sellMargin));
+    await clearState(env, id);
+    await log(env, "sham_exchange_config", `fee100=${fee};buy_margin=${buyMargin};sell_margin=${sellMargin}`);
+    await send(env, chat, `✅ تم حفظ إعدادات الصرافة.
+الأجور: ${fmt(fee, 4)}$ لكل 100$
+هامش الشراء: ${fmt(buyMargin, 4)}%
+هامش المبيع: ${fmt(sellMargin, 4)}%`, await adminKeyboard(env));
+    return true;
+  }
+
   if (st.state === "admin_sham_complete" && admin && text) {
     const exId = Number(st.data.ex_id);
     const parts = text.split("|").map(s => s.trim());
     const deliveredAmt = parts[0] || text.trim();
     const note = parts.slice(1).join("|").trim();
-    const res = await processShamDecision(env, exId, "complete", deliveredAmt, note);
+    const res = await processShamDecision(env, exId, "complete", deliveredAmt, note, String(id));
     await clearState(env, id);
     if (!res.ok) {
       await send(env, chat, `⚠️ ${esc(res.error)}`, await adminKeyboard(env));
@@ -3994,7 +4200,8 @@ ${esc(rec)}
 
     const hasUsd = Number.isFinite(usdSell) && usdSell > 0;
     const priceUsd = hasUsd ? price / usdSell : 0;
-    await saveGold(env, k, price, priceUsd);    await clearState(env, id);
+    await saveGold(env, k, price, priceUsd);
+    await clearState(env, id);
     const note = hasUsd ? "" : "\n⚠️ تنبيه: لم يتوفر سعر مبيع للدولار (USD) فتم ضبط القيمة بالدولار على 0.";
     await send(env, chat, "✅ تم حفظ سعر الذهب." + note, await adminKeyboard(env));
     return true;
@@ -4307,7 +4514,7 @@ async function handleCallback(env, c, publicOrigin) {
   if (!reqFeat) {
     if (data.startsWith("src_") || data.startsWith("dst_")) reqFeat = "calc";
     else if (data.startsWith("goldk_")) reqFeat = "goldcalc";
-    else if (data.startsWith("shamc_")) reqFeat = "sham_exchange";
+    else if (data.startsWith("shamc_") || data.startsWith("shamfrom_") || data.startsWith("shamto_") || data.startsWith("shamfee_") || data === "sham_confirm_yes") reqFeat = "sham_exchange";
     else if (data.startsWith("alrc_") || data.startsWith("alrd_") || data.startsWith("alrp_") || data.startsWith("alrcust_") || data.startsWith("del_alert_")) reqFeat = "alerts";
     else if (data.startsWith("adreq_plan_") || data === "ad_skip_url" || data === "ad_finish_photos" || data === "ad_clear_photos") reqFeat = "ads";
     else if (data === "lang_ar" || data === "lang_en") reqFeat = "language";
@@ -4704,36 +4911,74 @@ async function handleCallback(env, c, publicOrigin) {
   if (data === "sham_exchange") {
     await clearState(env, id);
     const shamLink = String(await setting(env, "sham_cash_link", "") || "").trim();
-    const kb = currencyPicker("shamc", lang, false, "home", null, false);
-    await edit(
-      env,
-      chat,
-      messageId,
-      lang === "en"
-        ? `💸 <b>Sham Cash Exchange</b>\n━━━━━━━━━━━━━━━━━━\n🔗 <b>Official Sham Cash account/link:</b>\n<code>${esc(shamLink)}</code>\n\n1️⃣ Choose currency below.\n2️⃣ Send funds to the Sham Cash account above.\n3️⃣ Send amount, transaction ID, and receiving details.\n\nChoose currency now:`
-        : `💸 <b>تصريف العملات عبر شام كاش (Sham Cash)</b>\n━━━━━━━━━━━━━━━━━━\n🔗 <b>حساب / رابط شام كاش المعتمد للإرسال:</b>\n<code>${esc(shamLink)}</code>\n\n📌 <b>خطوات التحويل:</b>\n1️⃣ اختر العملة التي تريد تصريفها من الأسفل.\n2️⃣ أرسل المبلغ على حساب شام كاش أعلاه.\n3️⃣ أرسل المبلغ ورقم العملية وبيانات استلامك ليقوم المدير بإرسال المبلغ إليك.\n\nاختر العملة الآن:`,
-      kb
-    );
+    await edit(env, chat, messageId,
+      `💸 <b>الصرافة الآلية عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nحساب شام كاش للإرسال: <code>${esc(shamLink)}</code>\n\nالعملات المدعومة: USD وTRY وSYP فقط.\nأدخل مبلغ الإرسال للبدء:`,
+      actionBar(lang, { back: "home", cancel: true, includeHome: true }));
+    await setState(env, id, "sham_amount", {});
     return;
   }
 
-  if (data.startsWith("shamc_")) {
-    const code = data.slice(6).toUpperCase();
-    if (!CURRENCIES[code]) return;
-    const shamLink = String(await setting(env, "sham_cash_link", "") || "").trim();
-    await setState(env, id, "sham_sent_amount", { currency_code: code });
-    await edit(
-      env,
-      chat,
-      messageId,
-      `💸 <b>تصريف عملة ${esc(code)} عبر شام كاش</b>
-━━━━━━━━━━━━━━━━━━
-🔗 أرسل المبلغ إلى حساب شام كاش التالي:
-<code>${esc(shamLink)}</code>
+  if (data.startsWith("shamfrom_")) {
+    const from = data.slice("shamfrom_".length).toUpperCase();
+    if (!SHAM_CURRENCIES.includes(from)) return;
+    const st = await getState(env, id);
+    if (!st || st.state !== "sham_from") {
+      await edit(env, chat, messageId, "⚠️ انتهت الجلسة. ابدأ طلباً جديداً.", actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
+      return;
+    }
+    await setState(env, id, "sham_to", { ...st.data, from_currency: from });
+    await edit(env, chat, messageId, `اختر عملة الاستلام (مختلفة عن ${from}):`, shamCurrencyKeyboard("shamto", from, lang));
+    return;
+  }
 
-✍️ <b>الخطوة 2:</b> أرسل الآن المبلغ الذي قمت بتحويله (مثال: 100 ${esc(code)}):`,
-      actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true })
-    );
+  if (data.startsWith("shamto_")) {
+    const to = data.slice("shamto_".length).toUpperCase();
+    const st = await getState(env, id);
+    if (!st || st.state !== "sham_to") {
+      await edit(env, chat, messageId, "⚠️ انتهت الجلسة. ابدأ طلباً جديداً.", actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
+      return;
+    }
+    try {
+      const quote = await getShamQuote(env, st.data.from_currency, to, st.data.sent_amount);
+      await setState(env, id, "sham_fee_mode", { quote });
+      await edit(env, chat, messageId,
+        `💱 <b>عرض السعر</b>\nالإرسال: ${fmt(quote.sentAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}\nالاستلام: ${quote.toCurrency}\nالسعر المطبق: ${fmt(quote.appliedRate, 8)} ${quote.toCurrency} لكل 1 ${quote.fromCurrency}\nاختر طريقة دفع أجور التصريف (الأجور ${fmt(quote.feePer100Usd, 4)}$ لكل 100$):`,
+        shamFeeModeKeyboard(lang));
+    } catch (e) {
+      await edit(env, chat, messageId, `⚠️ ${esc(e.message)}`, actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
+    }
+    return;
+  }
+
+  if (data === "shamfee_separate" || data === "shamfee_deduct") {
+    const st = await getState(env, id);
+    if (!st || st.state !== "sham_fee_mode" || !st.data?.quote) {
+      await edit(env, chat, messageId, "⚠️ انتهت جلسة التسعير. ابدأ طلباً جديداً.", actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
+      return;
+    }
+    const feeMode = data === "shamfee_separate" ? "separate" : "deduct";
+    const quote = { ...st.data.quote, feeMode };
+    const breakdown = calculateShamSendBreakdown(quote.sentAmount, quote.fromCurrency, feeMode, quote.feePer100Usd, quote.usdToSendRate);
+    const expected = roundCurrency(breakdown.conversionAmount * quote.appliedRate, quote.toCurrency);
+    const typeLabel = quote.direction === "sell_usd" ? "مبيع دولار" : quote.direction === "buy_usd" ? "شراء دولار" : "تصريف متقاطع";
+    const totalLine = feeMode === "separate"
+      ? `المطلوب إرساله إجمالاً: ${fmt(breakdown.transferAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency} (المبلغ + الأجور)`
+      : `سيتم تصريف المبلغ بعد الخصم: ${fmt(breakdown.conversionAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}`;
+    const invoice = `🧾 <b>فاتورة مراجعة قبل التأكيد</b>\n━━━━━━━━━━━━━━━━━━\nنوع العملية: <b>${typeLabel}</b>\nمبلغ الإرسال: <b>${fmt(quote.sentAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\nعملة الاستلام: <b>${quote.toCurrency}</b>\nالسعر النهائي: <b>${fmt(quote.appliedRate, 8)}</b> ${quote.toCurrency} لكل 1 ${quote.fromCurrency}\nأجور التصريف: <b>${fmt(breakdown.feeAmount, shamCurrencyDecimals(quote.fromCurrency))} ${quote.fromCurrency}</b>\nطريقة دفع الأجور: <b>${feeMode === "separate" ? "منفصلة" : "خصم من مبلغ الإرسال"}</b>\n${totalLine}\nالمبلغ المتوقع استلامه: <b>${fmt(expected, shamCurrencyDecimals(quote.toCurrency))} ${quote.toCurrency}</b>\n━━━━━━━━━━━━━━━━━━\nالسعر مثبت لهذا الطلب عند التأكيد.`;
+    await setState(env, id, "sham_confirm", { quote, breakdown, expected });
+    await edit(env, chat, messageId, invoice, { inline_keyboard: [[{ text: "✅ تأكيد الطلب", callback_data: "sham_confirm_yes" }, { text: "❌ إلغاء", callback_data: "cancel" }]] });
+    return;
+  }
+
+  if (data === "sham_confirm_yes") {
+    const st = await getState(env, id);
+    if (!st || st.state !== "sham_confirm" || !st.data?.quote) {
+      await edit(env, chat, messageId, "⚠️ انتهت الفاتورة. ابدأ طلباً جديداً.", actionBar(lang, { back: "sham_exchange", retry: "sham_exchange", cancel: false, includeHome: true }));
+      return;
+    }
+    const confirmedData = { ...st.data, quote: { ...st.data.quote, confirmedAt: now() } };
+    await setState(env, id, "sham_tx_id", confirmedData);
+    await edit(env, chat, messageId, "🧾 أرسل رقم عملية التحويل عبر شام كاش. ستتحقق الإدارة من التحويل يدوياً بعد إرسال الطلب.", actionBar(lang, { back: "sham_exchange", cancel: true, includeHome: true }));
     return;
   }
 
@@ -4993,7 +5238,8 @@ async function handleCallback(env, c, publicOrigin) {
             { text: "⬅️ إلغاء والرجوع", callback_data: "adm_panel" }
           ]
         ]
-      }    );
+      }
+    );
     return;
   }
 
@@ -5152,6 +5398,17 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data === "adm_sham_config") {
+    const fee = await setting(env, "sham_fee_per_100_usd", "1");
+    const buy = await setting(env, "sham_buy_margin_pct", "0");
+    const sell = await setting(env, "sham_sell_margin_pct", "0");
+    await setState(env, id, "admin_sham_config");
+    await edit(env, chat, messageId,
+      `⚙️ <b>إعدادات الصرافة عبر شام كاش</b>\nالأجور الحالية: ${esc(fee)}$ لكل 100$\nهامش الشراء: ${esc(buy)}%\nهامش المبيع: ${esc(sell)}%\n\nأرسل القيم الجديدة بهذا الترتيب:\n<code>الأجور لكل 100$ | هامش الشراء % | هامش المبيع %</code>\nمثال: <code>1 | 0.5 | 0.5</code>`,
+      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]] });
+    return;
+  }
+
   if (data === "adm_sham_reqs") {
     const view = await adminShamRequestsView(env);
     await edit(env, chat, messageId, view.text, view.keyboard);
@@ -5175,7 +5432,7 @@ async function handleCallback(env, c, publicOrigin) {
   if (data.startsWith("adm_sham_no_")) {
     const exId = Number(data.slice("adm_sham_no_".length));
     if (!Number.isInteger(exId) || exId <= 0) return;
-    const res = await processShamDecision(env, exId, "reject");
+    const res = await processShamDecision(env, exId, "reject", "", "", String(id));
     const view = await adminShamRequestsView(env);
     const prefix = res.ok ? `❌ تم رفض الطلب #${exId}.\n\n` : `⚠️ ${esc(res.error)}\n\n`;
     await edit(env, chat, messageId, prefix + view.text, view.keyboard);
@@ -5568,6 +5825,12 @@ input,textarea{background:#0b1729;color:white;width:100%;margin:5px 0}
       <h3>إعدادات شام كاش وصناعة البوتات ودعم البوت</h3>
       <input id="sham_link" placeholder="رابط أو حساب شام كاش المعتمد">
       <button onclick="saveShamLink()">حفظ رابط شام كاش</button>
+      <div class="grid3" style="margin-top:10px">
+        <input id="sham_fee100" type="number" min="0" step="0.01" placeholder="الأجور لكل 100 دولار">
+        <input id="sham_buy_margin" type="number" min="0" max="50" step="0.01" placeholder="هامش الشراء %">
+        <input id="sham_sell_margin" type="number" min="0" max="50" step="0.01" placeholder="هامش المبيع %">
+      </div>
+      <button onclick="saveShamConfig()">حفظ إعدادات الصرافة</button>
       <textarea id="bot_dev" rows="2" placeholder="نص زر اطلب صناعة بوت"></textarea>
       <button onclick="saveBotDev()">حفظ نص صناعة البوتات</button>
       <textarea id="sup_bot" rows="2" placeholder="نص زر دعم البوت"></textarea>
@@ -5706,6 +5969,9 @@ async function load() {
   document.getElementById("bot_dev").value = d.bot_dev_contact || "";
   document.getElementById("sup_bot").value = d.support_bot_text || "";
   document.getElementById("sham_link").value = d.sham_cash_link || "";
+  document.getElementById("sham_fee100").value = d.sham_fee_per_100_usd ?? "1";
+  document.getElementById("sham_buy_margin").value = d.sham_buy_margin_pct ?? "0";
+  document.getElementById("sham_sell_margin").value = d.sham_sell_margin_pct ?? "0";
   document.getElementById("ad_promo").value = d.ad_promo_text || "";
   document.getElementById("fluct_pct").value = d.fluct_min_pct || "1.0";
   document.getElementById("fluct_cd").value = d.fluct_cooldown_min || "30";
@@ -5746,10 +6012,11 @@ async function load() {
   );
 
   renderList(document.getElementById("sham_reqs"), d.sham_exchanges || [], x =>
-    \`<b>طلب #\${escHtml(x.id)}</b> | العميل: <code>\${escHtml(x.telegram_id)}</code> | العملة: <b>\${escHtml(x.currency_code)}</b> | المرسل: <b>\${escHtml(x.sent_amount)}</b><br>\` +
-    \`رقم العملية: <code>\${escHtml(x.tx_id)}</code> | الاستلام: \${escHtml(x.recipient_info)}<br>\` +
-    \`<input id="sham_deliv_\${Number(x.id)}" placeholder="المبلغ المرسل للعميل (مثال: 1,250,000 ل.س)">\` +
-    \`<input id="sham_note_\${Number(x.id)}" placeholder="ملاحظة إدارية (اختياري)">\` +
+    \`<b>طلب #\${escHtml(x.id)}</b> | العميل: <code>\${escHtml(x.telegram_id)}</code><br>\` +
+    \`الزوج: <b>\${escHtml(x.from_currency || x.currency_code)} → \${escHtml(x.to_currency || "—")}</b> | المرسل: <b>\${escHtml(x.sent_amount)} \${escHtml(x.from_currency || x.currency_code)}</b><br>\` +
+    \`المطلوب إرساله: <b>\${escHtml(x.total_to_send ?? x.sent_amount)}</b><br>\` +
+    \`الأجور: <b>\${escHtml(x.fee_amount ?? "—")} \${escHtml(x.fee_currency || "")}</b> (\${escHtml(x.fee_mode || "قديم")}) | المتوقع: <b>\${escHtml(x.expected_receive ?? "—")} \${escHtml(x.to_currency || "")}</b><br>\` +
+    \`السعر المطبق: \${escHtml(x.applied_rate ?? "—")} | رقم العملية: <code>\${escHtml(x.tx_id)}</code> | الاستلام: \${escHtml(x.recipient_info)}<br>\` +
     \`<button onclick="shamComplete(\${Number(x.id)})">تأكيد وإرسال</button>\` +
     \`<button onclick="shamReject(\${Number(x.id)})" class="danger">رفض</button>\`
   );
@@ -5862,6 +6129,15 @@ const broadcast = () => run(async () => {
 });
 
 const saveShamLink = () => run(async () => { await apiCall("/sham/link", { link: document.getElementById("sham_link").value.trim() }); await load(); show("تم حفظ رابط شام كاش"); });
+const saveShamConfig = () => run(async () => {
+  await apiCall("/sham/config", {
+    fee_per_100_usd: Number(document.getElementById("sham_fee100").value),
+    buy_margin_pct: Number(document.getElementById("sham_buy_margin").value),
+    sell_margin_pct: Number(document.getElementById("sham_sell_margin").value)
+  });
+  await load();
+  show("تم حفظ إعدادات الصرافة");
+});
 const saveBotDev = () => run(async () => { await apiCall("/bot-dev", { text: document.getElementById("bot_dev").value.trim() }); await load(); show("تم حفظ نص صناعة البوتات"); });
 const saveSupportBot = () => run(async () => { await apiCall("/support-bot", { text: document.getElementById("sup_bot").value.trim() }); await load(); show("تم حفظ نص دعم البوت"); });
 const addMyBot = () => run(async () => {
@@ -5992,7 +6268,8 @@ async function handleAdmin(env, request) {
   }
   await clearAdminAuthFailures(env, authLimit.fingerprint);
 
-  const sub = path.slice(adminPath.length);  let b = {};
+  const sub = path.slice(adminPath.length);
+  let b = {};
   if (request.method === "POST") {
     const parsedBody = await readJsonBodyLimited(request, MAX_ADMIN_BODY_BYTES);
     if (!parsedBody.ok) {
@@ -6062,6 +6339,9 @@ async function handleAdmin(env, request) {
       bot_dev_contact: await setting(env, "bot_dev_contact", ""),
       support_bot_text: await setting(env, "support_bot_text", ""),
       sham_cash_link: await setting(env, "sham_cash_link", ""),
+      sham_fee_per_100_usd: await setting(env, "sham_fee_per_100_usd", "1"),
+      sham_buy_margin_pct: await setting(env, "sham_buy_margin_pct", "0"),
+      sham_sell_margin_pct: await setting(env, "sham_sell_margin_pct", "0"),
       ad_promo_text: await setting(env, "ad_promo_text", ""),
       fluct_min_pct: await setting(env, "fluct_min_pct", "1.0"),
       fluct_cooldown_min: await setting(env, "fluct_cooldown_min", "30"),
@@ -6145,11 +6425,28 @@ async function handleAdmin(env, request) {
     return json({ ok: true });
   }
 
+  if (request.method === "POST" && sub === "/sham/config") {
+    if ([b.fee_per_100_usd, b.buy_margin_pct, b.sell_margin_pct].some(v => v === undefined || v === null || String(v).trim() === "")) {
+      return json({ ok: false, error: "أدخل جميع قيم أجور وهوامش الصرافة" }, 400);
+    }
+    const fee = Number(b.fee_per_100_usd);
+    const buyMargin = Number(b.buy_margin_pct);
+    const sellMargin = Number(b.sell_margin_pct);
+    if (![fee, buyMargin, sellMargin].every(Number.isFinite) || fee < 0 || fee > 100 || buyMargin < 0 || buyMargin > 50 || sellMargin < 0 || sellMargin > 50) {
+      return json({ ok: false, error: "قيم أجور/هوامش الصرافة غير صالحة" }, 400);
+    }
+    await putSetting(env, "sham_fee_per_100_usd", String(fee));
+    await putSetting(env, "sham_buy_margin_pct", String(buyMargin));
+    await putSetting(env, "sham_sell_margin_pct", String(sellMargin));
+    await log(env, "sham_config_web", `fee100=${fee};buy_margin=${buyMargin};sell_margin=${sellMargin}`);
+    return json({ ok: true });
+  }
+
   if (request.method === "POST" && sub === "/sham/decision") {
     const id = Number(b.id);
     if (!Number.isInteger(id) || id <= 0) return json({ ok: false, error: "معرف الطلب غير صالح" }, 400);
     if (!['complete', 'reject'].includes(b.decision)) return json({ ok: false, error: "قرار غير صالح" }, 400);
-    const res = await processShamDecision(env, id, b.decision, b.delivered_amount || "", b.note || "");
+    const res = await processShamDecision(env, id, b.decision, b.delivered_amount || "", b.note || "", "web_admin");
     if (!res.ok) return json({ ok: false, error: res.error }, 400);
     return json({ ok: true });
   }
