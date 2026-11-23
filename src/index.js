@@ -6395,25 +6395,25 @@ function receiptPage(token){
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#102f43"><title>Syria Cash | Receipt</title>
 <style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;padding:10px 10px 18px;background:#07131d;color:#f4f8fb;font-family:Arial,Tahoma,sans-serif}
-.wrap{width:100%;max-width:500px;margin:2px auto}.receipt{background:#102f43;border:1px solid #294b60;border-radius:18px;padding:15px 15px 13px;box-shadow:0 10px 28px #0004}
+.wrap{width:100%;max-width:440px;margin:2px auto}.receipt{background:#102f43;border:1px solid #294b60;border-radius:16px;padding:11px 12px 10px;box-shadow:0 8px 22px #0004}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:9px;padding-bottom:10px;border-bottom:1px solid #496477}
-.brand{font-size:25px;font-weight:800;color:#fff}.subtitle{font-size:14px;color:#c0d0dc;margin-top:3px;line-height:1.45}
+.brand{font-size:21px;font-weight:800;letter-spacing:.2px;color:#fff}.brand .brand-cash{color:#f0c36f}.subtitle{font-size:12px;color:#c0d0dc;margin-top:2px;line-height:1.35}
 .tag{white-space:nowrap;background:#075b4c;color:#7be0ae;padding:6px 9px;border-radius:24px;font-size:12px;font-weight:700}.tag.success{background:#075b3e;color:#80edb5}.tag.failed{background:#632b35;color:#ff9ba5}.tag.pending{background:#59451d;color:#f5d38a}
 .status{display:inline-block;margin-top:6px;padding:4px 9px;border-radius:18px;font-size:12px;font-weight:800}
 .status.success{background:#075b3e;color:#80edb5}.status.failed{background:#632b35;color:#ff9ba5}.status.pending{background:#59451d;color:#f5d38a}
-.meta{padding:10px 0 9px;border-bottom:1px solid #496477}.label{font-size:13px;color:#b8cbd8;margin-bottom:4px}
-.opno{font-size:25px;font-weight:800;color:#fff;overflow-wrap:anywhere}.date{font-size:13px;color:#c0d0dc;margin-top:5px}
-.amounts{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 0;border-bottom:1px solid #496477}
-.amount{min-width:0;text-align:center;padding:3px 2px}.amount .value{font-size:25px;font-weight:800;line-height:1.25;margin-top:5px;overflow-wrap:anywhere}
-.amount .currency{font-size:12px;color:#c0d0dc;margin-top:4px;line-height:1.4}.amount.pay .value{color:#f2c879}.amount.receive .value{color:#78e0b1}.amount.receive.failed .value{color:#ff8994}
-.section-title{display:flex;justify-content:space-between;gap:10px;padding:9px 2px 5px;font-size:14px;font-weight:800;color:#f5f8fb}
-.detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:6px 2px;border-bottom:1px solid #365569;align-items:start}
-.detail .key{font-size:12px;color:#b8cbd8;line-height:1.45}.detail .val{font-size:13px;color:#fff;font-weight:700;text-align:left;overflow-wrap:anywhere;line-height:1.45}
-.footer{padding-top:9px;text-align:center;color:#9eb4c3;font-size:11px;line-height:1.5}
-.actions{display:grid;gap:8px;margin-top:11px}button{width:100%;border:0;border-radius:11px;padding:13px 10px;font-size:15px;font-weight:800;font-family:inherit;background:#087b59;color:#fff}
+.meta{padding:8px 0 7px;border-bottom:1px solid #496477}.label{font-size:11px;color:#b8cbd8;margin-bottom:3px}
+.opno{font-size:22px;font-weight:800;color:#fff;overflow-wrap:anywhere}.date{font-size:11px;color:#c0d0dc;margin-top:4px}
+.amounts{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:8px 0;border-bottom:1px solid #496477}
+.amount{min-width:0;text-align:center;padding:3px 2px}.amount .value{font-size:21px;font-weight:800;line-height:1.2;margin-top:4px;overflow-wrap:anywhere}
+.amount .currency{font-size:10px;color:#c0d0dc;margin-top:3px;line-height:1.3}.amount.pay .value{color:#f2c879}.amount.receive .value{color:#78e0b1}.amount.receive.failed .value{color:#ff8994}
+.section-title{display:flex;justify-content:space-between;gap:8px;padding:7px 2px 4px;font-size:12px;font-weight:800;color:#f5f8fb}
+.detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px;padding:4px 2px;border-bottom:1px solid #365569;align-items:start}
+.detail .key{font-size:10px;color:#b8cbd8;line-height:1.35}.detail .val{font-size:11px;color:#fff;font-weight:700;text-align:left;overflow-wrap:anywhere;line-height:1.35}
+.footer{padding-top:7px;text-align:center;color:#9eb4c3;font-size:10px;line-height:1.4}
+.actions{display:grid;gap:6px;margin-top:8px}button{width:100%;border:0;border-radius:10px;padding:10px 9px;font-size:13px;font-weight:800;font-family:inherit;background:#087b59;color:#fff}
 button.alt{background:#1d3549;border:1px solid #36536b}button:disabled{opacity:.55}#msg{min-height:20px;text-align:center;color:#c7d5df;font-size:13px;margin:8px 0}
-@media(min-width:430px){.receipt{padding:18px 19px 15px}.brand{font-size:27px}.amount .value{font-size:28px}}</style></head><body><main class="wrap"><section class="receipt" id="receipt">
-<header class="top"><div><div class="brand">SYRIA CASH</div><div class="subtitle" id="heading">إيصال صرافة</div><div class="status pending" id="statusPill">قيد المراجعة</div></div><div class="tag" id="tag">إيصال صرافة</div></header>
+@media(min-width:430px){.receipt{padding:13px 15px 11px}.brand{font-size:23px}.amount .value{font-size:23px}}</style></head><body><main class="wrap"><section class="receipt" id="receipt">
+<header class="top"><div><div class="brand"><span class="brand-syria">SYRIA</span> <span class="brand-cash">CASH</span></div><div class="subtitle" id="heading">إيصال صرافة</div><div class="status pending" id="statusPill">قيد المراجعة</div></div><div class="tag" id="tag">إيصال صرافة</div></header>
 <section class="meta"><div class="label" id="opLabel">رقم العملية</div><div class="opno" id="number">—</div><div class="date" id="date"></div></section>
 <section class="amounts" id="amounts">
 <div class="amount pay"><div class="label" id="payLabel">يدفع العميل</div><div class="value" id="payValue">—</div><div class="currency" id="payCurrency"></div></div>
@@ -6542,11 +6542,11 @@ function makeCanvas(){
  });
  const detailHeight=exchange||rows.length?68+rowLayouts.reduce((sum,row)=>sum+row.height,0):0;
  const height=Math.max(470,detailStart+detailHeight+75);
- canvas.width=width;canvas.height=height;
+ canvas.width=Math.round(width*.9);canvas.height=Math.round(height*.9);c.scale(.9,.9);
  c.fillStyle=colors.bg;c.fillRect(0,0,width,height);
  rounded(18,18,width-36,height-36,26,colors.panel,colors.border);
  // Brand and receipt classification
- drawText("SYRIA CASH",right,91,48,colors.white,true,"right",520);
+ c.save();c.direction="ltr";c.textAlign="right";font(48,true);const cashWidth=c.measureText("CASH").width;c.fillStyle=colors.gold;c.fillText("CASH",right,91);c.fillStyle=colors.white;c.fillText("SYRIA",right-cashWidth-14,91);c.restore();
  drawText(title,right,132,23,colors.muted,false,"right",520);
  rounded(left,55,220,52,26,statusBg);
  drawText(english?"OFFICIAL RECEIPT":"إيصال صرافة",left+110,88,21,statusColor,true,"center",200);
