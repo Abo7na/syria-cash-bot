@@ -6376,47 +6376,60 @@ function makeCanvas(){
  const width=1000,pad=72,left=pad,right=width-pad,centerLeft=300,centerRight=700;
  const omit=[english?"Sent amount":"المبلغ المُرسل",english?"Expected amount":"المبلغ المتوقع",english?"Delivered amount":"المبلغ المحوّل"];
  const rows=exchange?details.filter(x=>!omit.includes(x[0])):details;
- const all=exchange?[[english?"Status":"الحالة",receipt.status],[english?"Date":"التاريخ",receipt.date],...rows]:rows;
- const height=700+all.length*94;
+ const all=exchange?[[english?"Status":"الحالة",receipt.status],...rows]:rows;
+ const height=570+all.length*58+70;
  const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;
  const c=canvas.getContext("2d");if(!c)throw Error("Canvas unavailable");
  c.fillStyle="#102f43";c.fillRect(0,0,width,height);c.strokeStyle="#36596d";c.lineWidth=2;c.strokeRect(18,18,width-36,height-36);
- function text(v,x,y,size,color,bold=false,align="right",maxWidth=width-2*pad){
-  const value=String(v??"—");c.textAlign=align;c.textBaseline="alphabetic";c.direction=english?"ltr":"rtl";
-  let px=size;c.font=(bold?"700 ":"400 ")+px+"px Arial";while(px>16&&c.measureText(value).width>maxWidth){px-=1;c.font=(bold?"700 ":"400 ")+px+"px Arial";}
-  c.fillStyle=color;c.fillText(value,x,y,maxWidth);
- }
+ function text(v,x,y,size,color,bold=false,align="right",maxWidth=width-2*pad){const value=String(v??"—");c.textAlign=align;c.textBaseline="alphabetic";c.direction=english?"ltr":"rtl";let px=size;c.font=(bold?"700 ":"400 ")+px+"px Arial";while(px>16&&c.measureText(value).width>maxWidth){px--;c.font=(bold?"700 ":"400 ")+px+"px Arial";}c.fillStyle=color;c.fillText(value,x,y,maxWidth);}
  function line(y){c.strokeStyle="#668092";c.lineWidth=2;c.beginPath();c.moveTo(left,y);c.lineTo(right,y);c.stroke();}
- c.fillStyle="#075b4c";c.beginPath();c.roundRect(left,48,205,54,27);c.fill();
- text(english?"EXCHANGE RECEIPT":"فاتورة تصريف",left+102,84,23,"#7be0ae",true,"center",190);
- text("SYRIA CASH",right,91,48,"#fff",true);text(receipt.title,right,145,25,"#c0d0dc");line(185);
- text(english?"TRANSACTION NUMBER":"رقم العملية",right,235,22,"#b8cbd8");
- text("EX-"+String(receipt.number).padStart(6,"0"),right,292,43,"#fff",true,"right",420);
- text(receipt.date,left,292,22,"#c0d0dc",false,"left",420);line(330);
- let y=370;
+ c.fillStyle="#075b4c";c.beginPath();c.roundRect(left,42,190,48,24);c.fill();
+ text(english?"EXCHANGE RECEIPT":"فاتورة تصريف",left+95,73,21,"#7be0ae",true,"center",180);
+ text("SYRIA CASH",right,82,44,"#fff",true);text(receipt.title,right,124,22,"#c0d0dc");line(150);
+ text(english?"TRANSACTION NUMBER":"رقم العملية",right,190,20,"#b8cbd8");
+ text("EX-"+String(receipt.number).padStart(6,"0"),right,238,39,"#fff",true,"right",420);
+ text(receipt.date,left,236,20,"#c0d0dc",false,"left",420);line(265);
+ let y=315;
  if(exchange){
-  text(english?"CUSTOMER PAYS":"يدفع العميل",centerLeft,y,25,"#b8cbd8",true,"center",390);
-  text(english?"CUSTOMER RECEIVES":"يستلم العميل",centerRight,y,25,"#b8cbd8",true,"center",390);
+  text(english?"CUSTOMER PAYS":"يدفع العميل",centerLeft,y,23,"#b8cbd8",true,"center",390);
+  text(english?"CUSTOMER RECEIVES":"يستلم العميل",centerRight,y,23,"#b8cbd8",true,"center",390);
   const route=String(field(english?"Route":"المسار")).split("→").map(x=>x.trim());
   const sent=field(english?"Sent amount":"المبلغ المُرسل");
   const delivered=field(english?"Delivered amount":"المبلغ المحوّل"),expected=field(english?"Expected amount":"المبلغ المتوقع");
-  text(sent,centerLeft,y+78,52,"#fff",true,"center",390);
-  text(delivered!=="—"?delivered:expected,centerRight,y+78,52,"#78e0b1",true,"center",390);
-  text(route[0]||"",centerLeft,y+124,25,"#c0d0dc",false,"center",390);
-  text(route[1]||"",centerRight,y+124,25,"#c0d0dc",false,"center",390);
-  line(y+160);y+=210;
+  text(sent,centerLeft,y+58,47,"#fff",true,"center",390);text(delivered!=="—"?delivered:expected,centerRight,y+58,47,"#78e0b1",true,"center",390);
+  text(route[0]||"",centerLeft,y+94,22,"#c0d0dc",false,"center",390);text(route[1]||"",centerRight,y+94,22,"#c0d0dc",false,"center",390);
+  line(y+116);y+=145;
  }
- text(english?"DETAILS":"التفاصيل",right,y+35,25,"#fff",true);
- text(english?"VALUE":"القيمة",left,y+35,25,"#fff",true,"left");y+=92;
- for(const pair of all){
-  line(y+30);text(pair[0],right,y,22,"#b8cbd8",false,"right",390);
-  text(pair[1],left,y,23,"#fff",true,"left",390);y+=94;
- }
- text("Syria Cash • "+(english?"Electronic receipt":"إيصال إلكتروني"),width/2,height-38,19,"#9eb4c3",false,"center");
+ text(english?"DETAILS":"التفاصيل",right,y+25,23,"#fff",true);text(english?"VALUE":"القيمة",left,y+25,23,"#fff",true,"left");y+=48;
+ for(const pair of all){line(y+17);text(pair[0],right,y+8,19,"#b8cbd8",false,"right",390);text(pair[1],left,y+8,20,"#fff",true,"left",390);y+=58;}
+ text("Syria Cash • "+(english?"Electronic receipt":"إيصال إلكتروني"),width/2,height-27,17,"#9eb4c3",false,"center");
  return canvas;
 }
-document.getElementById("download").onclick=async()=>{const b=document.getElementById("download");if(!receipt||b.disabled)return;b.disabled=true;set("msg","جارٍ تجهيز الإيصال للتنزيل...");try{const blob=await new Promise((resolve,reject)=>makeCanvas().toBlob(x=>x?resolve(x):reject(Error("تعذر إنشاء الصورة")),"image/png"));const response=await fetch("/receipt-download/"+token,{method:"POST",headers:{"content-type":"image/png"},body:blob});const data=await response.json().catch(()=>({ok:false,error:"استجابة غير صالحة"}));if(!response.ok||!data.ok)throw Error(data.error||"تعذر تجهيز رابط التنزيل");if(tgApp&&typeof tgApp.downloadFile==="function"){const accepted=await new Promise(resolve=>tgApp.downloadFile({url:data.url,file_name:"syria-cash-receipt.png"},resolve));set("msg",accepted?"✅ تم تأكيد طلب تنزيل الإيصال من Telegram.":"تم إلغاء تنزيل الإيصال.");}else{const file=new File([blob],"syria-cash-receipt.png",{type:"image/png"});if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){await navigator.share({files:[file],title:"Syria Cash — إيصال العملية",text:"إيصال العملية"});set("msg","تم تجهيز الصورة. اختر حفظ الصورة من قائمة المشاركة.");}else{const objectUrl=URL.createObjectURL(blob),a=document.createElement("a");a.href=objectUrl;a.download="syria-cash-receipt.png";a.target="_blank";a.rel="noopener";document.body.appendChild(a);a.click();a.remove();set("msg","إذا لم يبدأ التنزيل، افتح الصورة واضغط مطولاً لحفظها.");setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);}}}catch(e){if(e.name==="AbortError")set("msg","تم إلغاء حفظ الصورة.");else set("msg","تعذر تنزيل الصورة: "+e.message);}finally{b.disabled=false;}};
-document.getElementById("send").onclick=async()=>{ const b=document.getElementById("send");if(!receipt||b.disabled)return;b.disabled=true;set("msg","جارٍ تجهيز وإرسال الإيصال إلى Telegram..."); try{  const blob=await new Promise((resolve,reject)=>makeCanvas().toBlob(x=>x?resolve(x):reject(Error("تعذر إنشاء الصورة")),"image/png"));  const r=await fetch("/receipt/"+token,{method:"POST",headers:{"content-type":"image/png"},body:blob});  const d=await r.json().catch(()=>({ok:false,error:"استجابة غير صالحة من الخادم"}));  if(!r.ok||!d.ok)throw Error(d.error||"تعذر الإرسال إلى Telegram");  set("msg","✅ تم تأكيد إرسال صورة الإيصال إلى محادثتك في Telegram.");  if(tgApp&&typeof tgApp.close==="function")setTimeout(()=>tgApp.close(),1100); }catch(e){set("msg","⚠️ لم يتم إرسال الصورة: "+e.message+" يمكنك المحاولة مجدداً.");b.disabled=false;}};
+document.getElementById("download").onclick=async()=>{
+ const b=document.getElementById("download");if(!receipt||b.disabled)return;b.disabled=true;set("msg","جارٍ تجهيز صورة الإيصال...");
+ try{
+  const blob=await new Promise((resolve,reject)=>makeCanvas().toBlob(x=>x?resolve(x):reject(Error("تعذر إنشاء الصورة")),"image/png"));
+  const response=await fetch("/receipt-download/"+token,{method:"POST",headers:{"content-type":"image/png"},body:blob});
+  const data=await response.json().catch(()=>({ok:false,error:"استجابة غير صالحة"}));if(!response.ok||!data.ok)throw Error(data.error||"تعذر تجهيز التنزيل");
+  if(tgApp&&typeof tgApp.downloadFile==="function"){
+   const accepted=await new Promise(resolve=>tgApp.downloadFile({url:data.url,file_name:"syria-cash-receipt.png"},resolve));
+   set("msg",accepted?"✅ وافق Telegram على تنزيل الإيصال.":"تم إلغاء التنزيل.");
+  }else{
+   window.location.assign(data.url);set("msg","بدأ فتح ملف الإيصال. إذا ظهر خيار حفظ، اختر تنزيل.");
+  }
+ }catch(e){if(e.name==="AbortError")set("msg","تم إلغاء التنزيل.");else set("msg","تعذر تنزيل الإيصال: "+e.message);}
+ finally{b.disabled=false;}
+};
+document.getElementById("send").onclick=async()=>{
+ const b=document.getElementById("send");if(!receipt||b.disabled)return;b.disabled=true;set("msg","جارٍ إرسال صورة الإيصال إلى محادثتك...");
+ try{
+  const blob=await new Promise((resolve,reject)=>makeCanvas().toBlob(x=>x?resolve(x):reject(Error("تعذر إنشاء الصورة")),"image/png"));
+  const r=await fetch("/receipt/"+token,{method:"POST",headers:{"content-type":"image/png"},body:blob});
+  const d=await r.json().catch(()=>({ok:false,error:"استجابة غير صالحة من الخادم"}));if(!r.ok||!d.ok)throw Error(d.error||"تعذر الإرسال");
+  set("msg","✅ أُرسل الإيصال إلى محادثتك. يمكنك تنزيل الصورة أيضاً من الزر الأول.");
+  b.textContent="✅ تم الإرسال إلى Telegram";
+ }catch(e){set("msg","⚠️ لم يتم إرسال الصورة: "+e.message+" يمكنك المحاولة مجدداً.");b.disabled=false;}
+};
 load().catch(e=>{set("msg",e.message);document.getElementById("send").disabled=true;document.getElementById("download").disabled=true;});
 </script></body></html>`;
 }
@@ -7375,12 +7388,12 @@ export default {
     }
     if(receiptMatch && request.method==="GET"){
       const token=receiptMatch[1];
-      const row=await database(env).prepare("SELECT token FROM receipt_tokens WHERE token=? AND expires_at>? AND sent_at IS NULL").bind(token,new Date().toISOString()).first();
+      const row=await database(env).prepare("SELECT token FROM receipt_tokens WHERE token=? AND expires_at>?").bind(token,new Date().toISOString()).first();
       if(!row) return new Response("انتهت صلاحية رابط الإيصال أو تم إرسال الصورة بالفعل.",{status:410,headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"}});
       return html(receiptPage(token));
     }
     if(receiptDataMatch && request.method==="GET"){
-      const row=await database(env).prepare("SELECT receipt_json FROM receipt_tokens WHERE token=? AND expires_at>? AND sent_at IS NULL").bind(receiptDataMatch[1],new Date().toISOString()).first();
+      const row=await database(env).prepare("SELECT receipt_json FROM receipt_tokens WHERE token=? AND expires_at>?").bind(receiptDataMatch[1],new Date().toISOString()).first();
       if(!row) return json({ok:false,error:"Receipt link expired"},410);
       return new Response(row.receipt_json,{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
     }
