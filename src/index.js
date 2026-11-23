@@ -3517,8 +3517,8 @@ async function adminMyBotsView(env) {
 }
 
 async function adminShamRequestsView(env) {
-  const pending = await database(env).prepare("SELECT * FROM sham_exchanges WHERE status='pending' ORDER BY id DESC LIMIT 15").all();
-  const recent = await database(env).prepare("SELECT * FROM sham_exchanges WHERE status!='pending' ORDER BY id DESC LIMIT 10").all();
+  const pending = await database(env).prepare("SELECT * FROM sham_exchanges WHERE status='pending' ORDER BY id DESC LIMIT 5").all();
+  const recent = await database(env).prepare("SELECT * FROM sham_exchanges WHERE status!='pending' ORDER BY id DESC LIMIT 5").all();
 
   const pList = pending.results || [];
   const rList = recent.results || [];
@@ -3531,10 +3531,10 @@ async function adminShamRequestsView(env) {
     for (const x of pList) {
       const from = x.from_currency || x.currency_code;
       const to = x.to_currency || "—";
-      const feeMode = x.fee_mode === "separate" ? "منفصلة" : x.fee_mode === "deducted" ? "مخصومة" : (x.fee_mode || "—");
+      const feeMode = x.fee_mode === "separate" ? "منفصلة" : x.fee_mode === "deduct" ? "مخصومة" : (x.fee_mode || "—");
       text += `╭━━ 🧾 <b>طلب #${x.id}</b>
 👤 العميل: <code>${esc(x.telegram_id)}</code>
-💱 اتجاه التصريف: <b>${esc(from)} ← ${esc(to)}</b>
+💱 اتجاه التصريف: <b>${esc(from)} → ${esc(to)}</b>
 📤 المبلغ المدفوع: <b>${fmt(x.sent_amount, shamCurrencyDecimals(from))} ${esc(from)}</b>
 💸 أجور التصريف: <b>${fmt(x.fee_amount || 0, shamCurrencyDecimals(from))} ${esc(x.fee_currency || from)}</b> (${esc(feeMode)})
 📊 المبلغ المحتسب: <b>${fmt(x.conversion_amount ?? x.sent_amount_num ?? x.sent_amount, shamCurrencyDecimals(from))} ${esc(from)}</b>
@@ -3598,7 +3598,7 @@ async function processShamDecision(env, exId, action, deliveredAmount = "", note
 💹 سعر التحويل: <code>1 ${esc(exRow.from_currency || exRow.currency_code)} = ${fmt(exRow.applied_rate || 0, 8)} ${esc(exRow.to_currency || "—")}</code>
 
 💰 <b>المبلغ الذي تم تحويله إليك</b>
-<tg-emoji emoji-id="5368324170671202286">💵</tg-emoji> <b>${esc(delivered)}</b>
+💵 <b>${esc(delivered)}</b>
 
 🧾 رقم العملية: <code>${esc(exRow.tx_id)}</code>
 ${cleanNote ? `📝 ملاحظة الإدارة: ${esc(cleanNote)}\n` : ""}🕒 وقت التنفيذ: ${esc(fmtSyriaTime(doneAt))}
