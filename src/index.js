@@ -4415,6 +4415,66 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     return true;
   }
 
+
+  if (st.state === "points_topup_amount" && text) {
+    const amountText=normalizeDigits(text).replace(/[٬,]/g,"");
+    const amount=Number(amountText);
+    const minimum=Number(await setting(env,"points_min_topup_amount","0"));
+    const rate=Number(await setting(env,"points_topup_rate_points_per_1000","0"));
+    if (!Number.isSafeInteger(amount) || amount<=0 || amount>1000000000000 || !Number.isSafeInteger(minimum) || minimum<=0 || !Number.isSafeInteger(rate) || rate<=0) {
+      await clearState(env,id);
+      await send(env,chat,lang==="en"?"⚠️ Top-up is not configured correctly. Please contact support.":"⚠️ إعدادات شحن النقاط غير مكتملة حالياً. يرجى مراجعة الإدارة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
+      return true;
+    }
+    if(amount<minimum){await send(env,chat,lang==="en"?"The minimum top-up is "+fmt(minimum)+" SYP.":"الحد الأدنى للشحن هو <b>"+fmt(minimum)+" ل.س</b>. أرسل مبلغاً مساوياً له أو أكبر.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return true;}
+    const points=Math.floor(amount*rate/1000);
+    if(!Number.isSafeInteger(points)||points<=0){await send(env,chat,"⚠️ المبلغ ينتج عنه عدد نقاط غير صالح. أرسل مبلغاً أكبر أو تواصل مع الإدارة.");return true;}
+    await setState(env,id,"points_topup_confirm",{payment_amount:amount,points_amount:points,rate_points_per_1000:rate});
+    await send(env,chat,"🧾 <b>مراجعة طلب شحن النقاط</b>\\n━━━━━━━━━━━━━━━━━━\\n💳 مبلغ الشحن: <b>"+fmt(amount)+" ل.س</b>\\n⭐ النقاط التي ستحصل عليها: <b>"+fmt(points)+" نقطة</b>\\n📊 معدل التحويل: كل 1,000 ل.س = "+fmt(rate)+" نقطة\\n\\nهل تريد المتابعة؟",{inline_keyboard:[[{text:"✅ متابعة",callback_data:"points_topup_confirm"},{text:"❌ إلغاء",callback_data:"points_topup_cancel"}]]});
+    return true;
+  }
+
+  if (st.state === "points_topup_tx" && text) {
+    const txId=normalizeDigits(text).trim().toUpperCase();
+    if(!/^[A-Z0-9._:/#-]{3,120}$/.test(txId)){await send(env,chat,"⚠️ رقم العملية غير صالح. أرسل الرقم كما يظهر في إيصال شام كاش (3–120 رمزاً).");return true;}
+    const duplicate=await database(env).prepare("SELECT id FROM points_topups WHERE upper(transaction_reference)=? LIMIT 1").bind(txId).first();
+    if(duplicate){await send(env,chat,"❌ رقم العملية مسجل مسبقاً. تحقق منه وأرسل رقم عملية مختلفاً.");return true;}
+    await setState(env,id,"points_topup_proof",{...st.data,transaction_reference:txId});
+    await send(env,chat,"📸 أرسل الآن صورة واضحة لإيصال عملية شام كاش. يجب أن يظهر رقم العملية والمبلغ بوضوح.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
+    return true;
+  }
+
+  if (st.state === "points_topup_proof") {
+    if(!Array.isArray(m.photo)||!m.photo.length){await send(env,chat,"⚠️ أرسل صورة الإيصال كصورة عبر تيليجرام، وليس كنص أو ملف غير صوري.");return true;}
+    const d=st.data||{}, proof=m.photo[m.photo.length-1]?.file_id||"";
+    const ref=String(d.transaction_reference||"");
+    if(!proof||!ref||!Number.isSafeInteger(Number(d.payment_amount))||!Number.isSafeInteger(Number(d.points_amount))){await clearState(env,id);await send(env,chat,"⚠️ بيانات الطلب غير مكتملة. ابدأ طلباً جديداً من محفظة النقاط.");return true;}
+    let inserted;
+    try {
+      inserted=await database(env).prepare("INSERT INTO points_topups(telegram_id,points_amount,payment_amount,payment_currency,transaction_reference,proof_file_id,status) VALUES(?,?,?,'SYP',?,?,'pending')").bind(String(id),Number(d.points_amount),Number(d.payment_amount),ref,proof).run();
+    } catch(e){const msg=String(e?.message||e).toLowerCase();if(msg.includes("unique")||msg.includes("constraint")){await send(env,chat,"❌ رقم العملية مسجل مسبقاً. ابدأ طلباً جديداً برقم عملية صحيح.");await clearState(env,id);return true;}throw e;}
+    const requestId=Number(inserted.meta?.last_row_id||0);
+    await clearState(env,id);
+    await activity(env,id,"points_topup_submitted","id="+requestId+";amount="+d.payment_amount+";points="+d.points_amount);
+    const caption="💳 <b>طلب شحن نقاط جديد #"+requestId+"</b>\\nالمستخدم: <code>"+esc(id)+"</code>\\nالمبلغ: <b>"+fmt(d.payment_amount)+" ل.س</b>\\nالنقاط: <b>"+fmt(d.points_amount)+"</b>\\nرقم العملية: <code>"+esc(ref)+"</code>\\nالحالة: بانتظار مراجعة الإدارة.";
+    const ids=getAdminIds(env);
+    await Promise.allSettled(ids.map(aid=>tg(env,"sendPhoto",{chat_id:aid,photo:proof,caption,parse_mode:"HTML",reply_markup:styledKeyboard({inline_keyboard:[[{text:"✅ اعتماد الشحن #"+requestId,callback_data:"adm_ptu_ok_"+requestId},{text:"❌ رفض الطلب #"+requestId,callback_data:"adm_ptu_no_"+requestId}]]})})));
+    await send(env,chat,"✅ <b>تم استلام طلب شحن النقاط رقم #"+requestId+"</b>\\nالمبلغ: <b>"+fmt(d.payment_amount)+" ل.س</b>\\nالنقاط المطلوبة: <b>"+fmt(d.points_amount)+" نقطة</b>\\nرقم العملية: <code>"+esc(ref)+"</code>\\nسيتم إضافة النقاط إلى محفظتك بعد مراجعة الدفع وموافقة الإدارة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
+    return true;
+  }
+
+  if (st.state === "admin_points_topup_config" && admin && text) {
+    const parts=text.split("|").map(x=>normalizeDigits(x.trim()));
+    const rate=Number(parts[0]),minimum=Number(parts[1]);
+    if(parts.length!==2||!Number.isSafeInteger(rate)||rate<1||rate>100000000||!Number.isSafeInteger(minimum)||minimum<1||minimum>1000000000000){await send(env,chat,"⚠️ أرسل قيمتين صحيحتين بهذا التنسيق:\\n<code>عدد النقاط لكل 1000 ل.س | الحد الأدنى للشحن بالليرة</code>\\nمثال: <code>100 | 5000</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});return true;}
+    await putSetting(env,"points_topup_rate_points_per_1000",String(rate));
+    await putSetting(env,"points_min_topup_amount",String(minimum));
+    await clearState(env,id);
+    await log(env,"points_topup_config","rate_points_per_1000="+rate+";minimum_syp="+minimum+";admin="+id);
+    await send(env,chat,"✅ تم حفظ إعدادات شحن النقاط.\\nكل 1,000 ل.س = <b>"+fmt(rate)+" نقطة</b>\\nالحد الأدنى للشحن = <b>"+fmt(minimum)+" ل.س</b>",await adminKeyboard(env));
+    return true;
+  }
+
   if (st.state === "admin_points_adjust_input" && admin && text) {
     const parts=text.split("|").map(x=>x.trim()), targetId=parts[0]||"", amountText=normalizeDigits(parts[1]||""), reason=parts.slice(2).join("|").trim(), amount=Number(amountText);
     if (!/^\d{1,20}$/.test(targetId) || !/^[+-]\d+$/.test(amountText) || !Number.isSafeInteger(amount) || amount===0 || Math.abs(amount)>1000000000 || reason.length<3 || reason.length>300) {
@@ -5542,6 +5602,34 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+
+  if (data === "points_topup_start") {
+    if ((await setting(env,"points_topup_enabled","0"))!=="1") { await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"my_points",cancel:false,includeHome:true})); return; }
+    const rate=Number(await setting(env,"points_topup_rate_points_per_1000","0"));
+    const minimum=Number(await setting(env,"points_min_topup_amount","0"));
+    const shamLink=String(await setting(env,"sham_cash_link","")||"").trim();
+    if(!Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||!shamLink){await edit(env,chat,messageId,"⚠️ خدمة شحن النقاط غير جاهزة حالياً. يرجى مراجعة الإدارة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
+    await setState(env,id,"points_topup_amount");
+    await edit(env,chat,messageId,"💳 <b>شحن النقاط عبر شام كاش</b>\\n━━━━━━━━━━━━━━━━━━\\nحساب شام كاش للإرسال:\\n<code>"+esc(shamLink)+"</code>\\n\\nمعدل التحويل: كل 1,000 ل.س = <b>"+fmt(rate)+" نقطة</b>\\nالحد الأدنى للشحن: <b>"+fmt(minimum)+" ل.س</b>\\n\\nأرسل مبلغ الشحن بالليرة السورية:",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
+    return;
+  }
+  if (data === "points_topup_confirm") {
+    const st=await getState(env,id);
+    if(!st||st.state!=="points_topup_confirm"||(await setting(env,"points_topup_enabled","0"))!=="1"){await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت صلاحية طلب الشحن أو تم إيقاف الخدمة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
+    const minimum=Number(await setting(env,"points_min_topup_amount","0"));
+    if(!Number.isSafeInteger(minimum)||minimum<=0||Number(st.data?.payment_amount)<minimum){await clearState(env,id);await edit(env,chat,messageId,"⚠️ تغير الحد الأدنى للشحن. ابدأ طلباً جديداً.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
+    const shamLink=String(await setting(env,"sham_cash_link","")||"").trim();
+    if(!shamLink){await clearState(env,id);await edit(env,chat,messageId,"⚠️ حساب شام كاش غير مضبوط حالياً.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
+    await setState(env,id,"points_topup_tx",st.data);
+    await edit(env,chat,messageId,"💳 <b>إتمام الدفع</b>\\n━━━━━━━━━━━━━━━━━━\\nحوّل <b>"+fmt(st.data.payment_amount)+" ل.س</b> إلى حساب شام كاش:\\n<code>"+esc(shamLink)+"</code>\\n\\nبعد إتمام التحويل، أرسل رقم العملية هنا.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
+    return;
+  }
+  if (data === "points_topup_cancel") {
+    await clearState(env,id);
+    const view=await pointsWalletView(env,id,lang);
+    await edit(env,chat,messageId,"تم إلغاء طلب الشحن.\\n\\n"+view.text,view.keyboard);
+    return;
+  }
   if (data === "my_points") {
     const view = await pointsWalletView(env, id, lang);
     await edit(env, chat, messageId, view.text, view.keyboard);
@@ -6239,6 +6327,37 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+
+  if (data === "adm_points_topup_config") {
+    if (!admin) return;
+    const rate=await setting(env,"points_topup_rate_points_per_1000","0"), minimum=await setting(env,"points_min_topup_amount","0");
+    await setState(env,id,"admin_points_topup_config");
+    await edit(env,chat,messageId,"⚙️ <b>إعدادات شحن النقاط</b>\\nالقيم الحالية:\\n• النقاط لكل 1,000 ل.س: <b>"+fmt(rate)+"</b>\\n• الحد الأدنى للشحن: <b>"+fmt(minimum)+" ل.س</b>\\n\\nأرسل القيمتين بهذا التنسيق:\\n<code>عدد النقاط لكل 1000 ل.س | الحد الأدنى بالليرة</code>\\nمثال: <code>100 | 5000</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});
+    return;
+  }
+  if (data === "adm_points_topup_toggle") {
+    if (!admin) return;
+    const next=(await setting(env,"points_topup_enabled","0"))==="1"?"0":"1";
+    await putSetting(env,"points_topup_enabled",next);
+    await log(env,"points_topup_toggle","enabled="+next+";admin="+id);
+    const view=await adminPointsView(env);
+    await edit(env,chat,messageId,(next==="1"?"🟢 تم تفعيل شحن النقاط.":"🔴 تم إيقاف شحن النقاط.")+"\\n\\n"+view.text,view.keyboard);
+    return;
+  }
+  if (data === "adm_points_topups") {
+    if (!admin) return;
+    const view=await pointsTopupsAdminView(env);
+    await edit(env,chat,messageId,view.text,view.keyboard);
+    return;
+  }
+  const topupDecision=data.match(/^adm_ptu_(ok|no)_(\\d+)$/);
+  if (topupDecision) {
+    if (!admin) return;
+    const res=await reviewPointsTopup(env,id,Number(topupDecision[2]),topupDecision[1]==="ok"?"approve":"reject");
+    const view=await pointsTopupsAdminView(env);
+    await edit(env,chat,messageId,(res.ok?(res.status==="approved"?"✅ تم اعتماد الشحن وإضافة النقاط.":"❌ تم رفض طلب الشحن."):"⚠️ "+esc(res.error))+"\\n\\n"+view.text,view.keyboard);
+    return;
+  }
   if (data === "adm_points_home") {
     if (!admin) return;
     const view = await adminPointsView(env);
