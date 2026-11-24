@@ -4655,13 +4655,13 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     const ref=normalizeDigits(String(text).trim()).toUpperCase();
     if(!/^[A-Z0-9._:/#-]{3,120}$/.test(ref)){await send(env,chat,"⚠️ مرجع التحويل غير صالح. أرسل 3–120 رمزاً.",{inline_keyboard:[[{text:"❌ إلغاء المراجعة",callback_data:"adm_ptr_cancel"}]]});return true;}
     const view=await pointsRedemptionReviewView(env,Number(d.request_id),"paid",ref);
-    if(!view.ok){await clearState(env,id);const list=await pointsRedemptionsAdminView(env);await send(env,chat,"⚠️ "+esc(view.error)+"\\n\\n"+list.text,list.keyboard);return true;}
+    if(!view.ok){await clearState(env,id);const list=await pointsRedemptionsAdminView(env);await send(env,chat,"⚠️ "+esc(view.error)+"\n\n"+list.text,list.keyboard);return true;}
     await setState(env,id,"admin_points_redemption_review",{request_id:Number(d.request_id),decision:"paid",step:"confirm",payout_reference:ref});
     await send(env,chat,view.text,view.keyboard);return true;
   }
   if(st.state==="admin_points_redemption_paid_ref" && admin && text){
     await clearState(env,id);const list=await pointsRedemptionsAdminView(env);
-    await send(env,chat,"⚠️ انتهت جلسة تأكيد الدفع القديمة. افتح الطلب وابدأ المراجعة الجديدة.\\n\\n"+list.text,list.keyboard);return true;
+    await send(env,chat,"⚠️ انتهت جلسة تأكيد الدفع القديمة. افتح الطلب وابدأ المراجعة الجديدة.\n\n"+list.text,list.keyboard);return true;
   }
 
   if (st.state === "points_topup_amount" && text) {
