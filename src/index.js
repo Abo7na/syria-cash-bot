@@ -7063,9 +7063,82 @@ async function handleCallback(env, c, publicOrigin) {
   if(data==="adm_points_promo"){
     if(!admin)return;await clearState(env,id);const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
-  if(data==="adm_points_promo_toggle"){
-    if(!admin)return;const enabled=(await setting(env,"points_promo_enabled","0"))==="1";await putSetting(env,"points_promo_enabled",enabled?"0":"1");await log(env,"points_promo_feature_toggle","enabled="+(enabled?0:1)+";admin="+id);const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,(enabled?"🔴 تم إيقاف خدمة الأكواد الترويجية.":"🟢 تم تفعيل خدمة الأكواد الترويجية.")+"\n\n"+view.text,view.keyboard);return;
+    const adminToggleConfigs = {
+    adm_points_promo_toggle: { key: "points_promo_enabled", fallback: "0", label: "خدمة الأكواد الترويجية", log: "points_promo_feature_toggle", promo: true },
+    adm_fluct_toggle: { key: "fluct_alert_enabled", fallback: "1", label: "النشر التلقائي لتقلبات أسعار الصرف", log: "fluct_toggle" },
+    adm_fsub_toggle: { key: "force_sub_enabled", fallback: "0", label: "الاشتراك الإجباري", log: "force_sub_toggle" },
+    adm_maint_toggle: { key: "maintenance_mode", fallback: "0", label: "وضع الصيانة", log: "maintenance_toggle" },
+    adm_ad_toggle: { key: "ad_enabled", fallback: "0", label: "الإعلانات الممولة", log: "ad_toggle" },
+    adm_menu_toggle: { key: "show_menu", fallback: "1", label: "قائمة المستخدم الرئيسية", log: "menu_toggle" }
+  };
+
+  if (Object.prototype.hasOwnProperty.call(adminToggleConfigs, data)) {
+    if (!admin) return;
+    const cfg = adminToggleConfigs[data];
+    const current = (await setting(env, cfg.key, cfg.fallback)) === "1";
+    const next = current ? "0" : "1";
+    const token = crypto.randomUUID().replace(/-/g, "");
+    await setState(env, id, "admin_general_toggle_review",
+      { token, callback: data, key: cfg.key, current, next });
+    await edit(env, chat, messageId,
+      "⚠️ <b>مراجعة تغيير إعداد إداري</b>\n━━━━━━━━━━━━━━━━━━\nالإعداد: <b>" + esc(cfg.label) +
+      "</b>\nالحالة الحالية: <b>" + (current ? "مفعّل" : "متوقف") +
+      "</b>\nالحالة بعد التأكيد: <b>" + (next === "1" ? "مفعّل" : "متوقف") +
+      "</b>\n\nلن يتغير الإعداد قبل التأكيد النهائي.",
+      { inline_keyboard: [[{ text: "✅ تأكيد التغيير", callback_data: "adm_general_toggle_confirm_" + token }],
+        [{ text: "❌ إلغاء", callback_data: "adm_general_toggle_cancel_" + token }]] });
+    return;
   }
+
+  if (data.startsWith("adm_general_toggle_cancel_")) {
+    if (!admin) return;
+    const token = data.slice("adm_general_toggle_cancel_".length);
+    const st = await getState(env, id);
+    if (!st || st.state !== "admin_general_toggle_review" || st.data?.token !== token) return;
+    const cfg = adminToggleConfigs[st.data.callback];
+    await clearState(env, id);
+    if (cfg?.promo) {
+      const view = await pointsPromoAdminView(env);
+      await edit(env, chat, messageId, "تم إلغاء التغيير؛ لم تتغير حالة الخدمة.\n\n" + view.text, view.keyboard);
+    } else {
+      await edit(env, chat, messageId, "تم إلغاء التغيير؛ لم يتغير الإعداد.", await adminKeyboard(env));
+    }
+    return;
+  }
+
+  if (data.startsWith("adm_general_toggle_confirm_")) {
+    if (!admin) return;
+    const token = data.slice("adm_general_toggle_confirm_".length);
+    const st = await getState(env, id);
+    const cfg = st?.data?.callback ? adminToggleConfigs[st.data.callback] : null;
+    if (!st || st.state !== "admin_general_toggle_review" || st.data?.token !== token ||
+        !cfg || st.data?.key !== cfg.key) {
+      await edit(env, chat, messageId, "⚠️ انتهت صلاحية التأكيد أو أن الزر قديم. افتح لوحة الإدارة وابدأ من جديد.",
+        { inline_keyboard: [[{ text: "⬅️ لوحة الإدارة", callback_data: "adm_panel" }]] });
+      return;
+    }
+    const current = (await setting(env, cfg.key, cfg.fallback)) === "1";
+    const next = String(st.data?.next);
+    if (current !== Boolean(st.data?.current) || !["0", "1"].includes(next) ||
+        next === (current ? "1" : "0")) {
+      await clearState(env, id);
+      await edit(env, chat, messageId, "⚠️ تغير الإعداد منذ بدء المراجعة. لم يتم تطبيق التغيير؛ ابدأ من جديد.",
+        { inline_keyboard: [[{ text: "⬅️ لوحة الإدارة", callback_data: "adm_panel" }]] });
+      return;
+    }
+    await putSetting(env, cfg.key, next);
+    await clearState(env, id);
+    await log(env, cfg.log, "enabled=" + next + ";admin=" + id);
+    if (cfg.promo) {
+      const view = await pointsPromoAdminView(env);
+      await edit(env, chat, messageId, (next === "1" ? "🟢 تم تفعيل " : "🔴 تم إيقاف ") + cfg.label + ".\n\n" + view.text, view.keyboard);
+    } else {
+      await edit(env, chat, messageId, "✅ تم تحديث " + cfg.label + ".", await adminKeyboard(env));
+    }
+    return;
+  }
+
+
   if(data==="adm_points_promo_create"){
     if(!admin)return;
     await setState(env,id,"admin_points_promo_code",{});
@@ -7689,19 +7762,7 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
-  if (data === "adm_fluct_toggle") {
-    const next = (await setting(env, "fluct_alert_enabled", "1")) === "1" ? "0" : "1";
-    await putSetting(env, "fluct_alert_enabled", next);
-    await log(env, "fluct_toggle", `enabled=${next}`);
-    await edit(
-      env,
-      chat,
-      messageId,
-      next === "1" ? "📈 تم تفعيل النشر التلقائي لتقلب أسعار الصرف في القناة." : "📉 تم إيقاف النشر التلقائي لتقلب أسعار الصرف.",
-      await adminKeyboard(env)
-    );
-    return;
-  }
+  
 
   if (data === "adm_fluct_cfg") {
     await setState(env, id, "admin_fluct_cfg");
@@ -7756,19 +7817,7 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
-  if (data === "adm_fsub_toggle") {
-    const next = (await setting(env, "force_sub_enabled", "0")) === "1" ? "0" : "1";
-    await putSetting(env, "force_sub_enabled", next);
-    await log(env, "force_sub_toggle", `enabled=${next}`);
-    await edit(
-      env,
-      chat,
-      messageId,
-      next === "1" ? "🔒 تم تفعيل الاشتراك الإجباري في القناة." : "🔓 تم إيقاف الاشتراك الإجباري في القناة.",
-      await adminKeyboard(env)
-    );
-    return;
-  }
+  
 
   if (data === "adm_fsub_edit") {
     await setState(env, id, "admin_fsub_channel");
@@ -8022,19 +8071,7 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
-  if (data === "adm_maint_toggle") {
-    const next = (await setting(env, "maintenance_mode", "0")) === "1" ? "0" : "1";
-    await putSetting(env, "maintenance_mode", next);
-    await log(env, "maintenance_toggle", `mode=${next}`);
-    await edit(
-      env,
-      chat,
-      messageId,
-      next === "1" ? "🔴 تم تفعيل وضع الصيانة للمستخدمين العاديين." : "🟢 تم إيقاف وضع الصيانة.",
-      await adminKeyboard(env)
-    );
-    return;
-  }
+  
 
   if (data === "adm_maint_msg") {
     await setState(env, id, "admin_maint_msg");
@@ -8049,19 +8086,7 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
-  if (data === "adm_ad_toggle") {
-    const next = (await setting(env, "ad_enabled", "0")) === "1" ? "0" : "1";
-    await putSetting(env, "ad_enabled", next);
-    await log(env, "ad_toggle", `enabled=${next}`);
-    await edit(
-      env,
-      chat,
-      messageId,
-      next === "1" ? "📢 تم تفعيل الإعلان الممول." : "🔕 تم إيقاف الإعلان الممول.",
-      await adminKeyboard(env)
-    );
-    return;
-  }
+  
 
   if (data === "adm_ad_edit") {
     await setState(env, id, "admin_ad_text");
@@ -8170,19 +8195,7 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
-  if (data === "adm_menu_toggle") {
-    const next = (await setting(env, "show_menu", "1")) === "1" ? "0" : "1";
-    await putSetting(env, "show_menu", next);
-    await log(env, "menu_toggle", `show_menu=${next}`);
-    await edit(
-      env,
-      chat,
-      messageId,
-      next === "1" ? "👁 تم إظهار قائمة المستخدم الرئيسية." : "🙈 تم إخفاء قائمة المستخدم الرئيسية وسيظهر زر «إظهار القائمة».",
-      await adminKeyboard(env)
-    );
-    return;
-  }
+  
 
   if (data === "adm_contact") {
     await edit(env, chat, messageId, "اختر ما تريد تعديله:", {
