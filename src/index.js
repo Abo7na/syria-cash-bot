@@ -2565,7 +2565,7 @@ function raffleWizardView(step,draft={}){
   }else{
     if(step==="description")rows.push([{text:"⏭️ بدون وصف",callback_data:"adm_rwf_skip_description"}]);
     if(step==="prize_description")rows.push([{text:"⏭️ تخطي الوصف",callback_data:"adm_rwf_skip_prize_description"}]);
-    const prev={description:"title",price:"description",total:"price",per_user:"total",starts:"per_user",ends:"starts",channel:"ends",prize_rank:"prizes",prize_title:"prize_rank",prize_description:"prize_title",prize_count:"prize_description"}[step];
+    const prev={description:"title",price:"description",total:"price",per_user:"total",starts:"per_user",ends:"starts",channel:"ends",prize_rank:draft.raffle_id?null:"prizes",prize_title:"prize_rank",prize_description:"prize_title",prize_count:"prize_description"}[step];
     if(prev)rows.push([{text:"⬅️ رجوع",callback_data:"adm_rwf_back_"+prev}]);
     if(valueMap[step]!==undefined&&valueMap[step]!==null&&valueMap[step]!=="")rows.push([{text:"➡️ الاحتفاظ بالقيمة الحالية",callback_data:"adm_rwf_keep_"+step}]);
   }
@@ -4622,6 +4622,9 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
   if (!st) return false;
 
 
+  if((st.state==="admin_raffle_create"||st.state==="admin_raffle_prize")&&admin&&text){
+    await clearState(env,id);await send(env,chat,"⚠️ تم تحديث معالج المسابقات. ابدأ العملية من جديد عبر أزرار إدارة المسابقات.",{inline_keyboard:[[{text:"🎟 إدارة المسابقات",callback_data:"adm_raffles"}]]});return true;
+  }
   if(st.state.startsWith("admin_raffle_wizard_") && admin && text){
     const step=st.state.slice("admin_raffle_wizard_".length),d={...(st.data||{})},value=String(text).trim();
     const bad=async(message)=>{const v=raffleWizardView(step,d);await send(env,chat,"⚠️ "+message+"\n\n"+v.text,v.keyboard);};
@@ -4645,6 +4648,8 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if(step==="prize_rank"){
       const n=Number(normalizeDigits(value)),usedDraft=(d.prizes||[]).some(p=>Number(p.rank)===n);
       const existingPrize=d.raffle_id?await database(env).prepare("SELECT id FROM raffle_prizes WHERE raffle_id=? AND prize_rank=?").bind(Number(d.raffle_id),n).first():null;
+      const existingCount=d.raffle_id?await database(env).prepare("SELECT COUNT(*) AS count FROM raffle_prizes WHERE raffle_id=?").bind(Number(d.raffle_id)).first():null;
+      if((d.prizes||[]).length>=20||Number(existingCount?.count||0)>=20){await bad("يمكن إضافة 20 جائزة كحد أقصى للمسابقة الواحدة.");return true;}
       if(!Number.isSafeInteger(n)||n<1||n>100||usedDraft||existingPrize){await bad("ترتيب الجائزة يجب أن يكون من 1 إلى 100 وغير مستخدم في هذه المسابقة.");return true;}
       d.current_prize={rank:n};await next("prize_title");return true;
     }
