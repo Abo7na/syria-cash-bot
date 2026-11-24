@@ -2508,7 +2508,14 @@ async function raffleCampaignView(env, raffleId) {
 function raffleAnnouncementText(raffle, prizes) {
   const prizeText=prizes.map((p,i)=>(i+1)+". "+p.title+" — "+p.winner_count+" فائز").join("\n");
   const customTemplate=String(raffle.announcement_template||"").trim();
-  const template=customTemplate?esc(customTemplate):"🎟 <b>{title}</b>\n{description}\n\n🎁 <b>الجوائز</b>\n{prizes}\n\n💳 سعر التذكرة: <b>{ticket_price} نقطة</b>\n👥 المشاركون: <b>{participants}</b>\n🎫 التذاكر المباعة: <b>{tickets_sold}</b>\n\nآلية الاختيار: <b>{selection_method}</b>\nتبدأ المبيعات: {starts_at}\nتنتهي: {ends_at}";
+  const defaultLines=["🎟 <b>{title}</b>","{description}",""];
+  if(raffle.show_prizes!==0) defaultLines.push("🎁 <b>الجوائز</b>","{prizes}","");
+  if(raffle.show_ticket_price!==0) defaultLines.push("💳 سعر التذكرة: <b>{ticket_price} نقطة</b>");
+  if(raffle.show_participant_count!==0) defaultLines.push("👥 المشاركون: <b>{participants}</b>");
+  if(raffle.show_tickets_sold!==0) defaultLines.push("🎫 التذاكر المباعة: <b>{tickets_sold}</b>");
+  if(raffle.show_multi_ticket_buyers===1) defaultLines.push("👤 مشترو عدة تذاكر: <b>{multi_ticket_buyers}</b>");
+  defaultLines.push("","آلية الاختيار: <b>{selection_method}</b>","تبدأ المبيعات: {starts_at}","تنتهي: {ends_at}");
+  const template=customTemplate?esc(customTemplate):defaultLines.join("\n");
   const v={title:esc(raffle.title),description:esc(raffle.description||""),prizes:raffle.show_prizes===0?"":esc(prizeText),ticket_price:raffle.show_ticket_price===0?"":fmt(raffle.ticket_price_points),participants:raffle.show_participant_count===0?"":fmt(raffle.genuine_participant_count||0),tickets_sold:raffle.show_tickets_sold===0?"":fmt(raffle.genuine_tickets_sold||0),multi_ticket_buyers:raffle.show_multi_ticket_buyers===0?"":fmt(raffle.multi_ticket_buyer_count||0),selection_method:raffle.mode==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي حقيقي",starts_at:esc(raffle.starts_at||"—"),ends_at:esc(raffle.ends_at||"—")};
   return template.replace(/\{(title|description|prizes|ticket_price|participants|tickets_sold|multi_ticket_buyers|selection_method|starts_at|ends_at)\}/g,(_,k)=>v[k]);
 }
