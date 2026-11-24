@@ -4414,7 +4414,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
 
   if (st.state === "admin_points_adjust_input" && admin && text) {
     const parts=text.split("|").map(x=>x.trim()), targetId=parts[0]||"", amountText=normalizeDigits(parts[1]||""), reason=parts.slice(2).join("|").trim(), amount=Number(amountText);
-    if (!/^\\d{1,20}$/.test(targetId) || !/^[+-]\\d+$/.test(amountText) || !Number.isSafeInteger(amount) || amount===0 || Math.abs(amount)>1000000000 || reason.length<3 || reason.length>300) {
+    if (!/^\d{1,20}$/.test(targetId) || !/^[+-]\d+$/.test(amountText) || !Number.isSafeInteger(amount) || amount===0 || Math.abs(amount)>1000000000 || reason.length<3 || reason.length>300) {
       await send(env,chat,"⚠️ البيانات غير صحيحة. أرسلها بهذا التنسيق:\n<code>معرف المستخدم | + أو - عدد النقاط | السبب</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]}); return true;
     }
     const user=await database(env).prepare("SELECT telegram_id,first_name,username FROM users WHERE telegram_id=?").bind(targetId).first();
@@ -5283,7 +5283,7 @@ async function adminPointsView(env) {
 
 async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason) {
   const uid=String(targetId), delta=Number(amount), why=String(reason||"").trim();
-  if (!/^\\d{1,20}$/.test(uid) || !Number.isSafeInteger(delta) || delta===0 || Math.abs(delta)>1000000000 || why.length<3 || why.length>300) return {ok:false,error:"بيانات التعديل غير صالحة."};
+  if (!/^\d{1,20}$/.test(uid) || !Number.isSafeInteger(delta) || delta===0 || Math.abs(delta)>1000000000 || why.length<3 || why.length>300) return {ok:false,error:"بيانات التعديل غير صالحة."};
   const user=await database(env).prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(uid).first();
   if (!user) return {ok:false,error:"المستخدم غير موجود."};
   const key="admin_points:"+String(adminId)+":"+crypto.randomUUID();
