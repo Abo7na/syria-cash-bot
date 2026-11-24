@@ -573,3 +573,44 @@ Validation status:
 - Static source inspection only; Cloudflare Worker runtime and D1
   integration tests have not been run.
 - Not deployed to Cloudflare and not merged to main.
+
+H. Public counters, announcement customization and initial display value
+- The campaign announcement and in-bot campaign view may show configurable
+  public fields: genuine participant count, genuine tickets sold, ticket
+  price, and prize information. The admin can independently show/hide each
+  field and edit the announcement text, with supported dynamic placeholders
+  such as {participants}, {tickets_sold}, {ticket_price}, and {prizes}.
+- The admin may configure an initial display value for a separate public
+  counter. Customer-facing wording for this value must be explicit, for
+  example "Displayed ticket counter" / "عداد التذاكر المعروض". Never label
+  the initial value itself as tickets sold, purchases, real participants,
+  or completed transactions. Do not imply that the initial value represents
+  actual customers or sales.
+- The displayed counter is calculated as the configured initial display
+  value plus successful genuine ticket purchases recorded after campaign
+  launch. The initial value is presentation-only: it must never create
+  raffle_tickets rows, affect ticket ownership, points debits, revenue,
+  participant count, winner eligibility, draw probability, or sales reports.
+- Genuine tickets sold, genuine unique participants, revenue, and points
+  accounting remain separate authoritative figures. The participant count
+  increases only once per real Telegram user per campaign, regardless of
+  how many tickets that user later buys. The genuine ticket count increases
+  only for successfully committed real purchases.
+- Admin reports, customer ticket history, financial calculations, audit
+  records, and random draw inputs must use genuine database records only.
+  Test participants and test tickets remain isolated and are not included
+  in genuine public counters or production accounting.
+- Keep campaign counters as transactionally maintained campaign aggregates
+  (or another bounded, indexed representation) so normal views do not scan
+  every ticket row. Update genuine counters only as part of the successful
+  purchase transaction, with idempotency protection against retries.
+- Do not edit the channel post after every purchase. Dynamic values may be
+  rendered from the campaign's stored counters when the player opens the
+  campaign in the bot. Channel announcement refreshes, if offered, are
+  admin-triggered or threshold/batch-triggered, not per-purchase and not
+  driven by a new cron, polling loop, or periodic scan.
+- Preview the exact customer-facing wording before publication. If the
+  initial display value is configured, the preview must visibly retain the
+  "displayed counter" label and must separately identify genuine sales if
+  that field is enabled.
+
