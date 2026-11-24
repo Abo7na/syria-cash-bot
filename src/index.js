@@ -2576,7 +2576,8 @@ async function adminSectionKeyboard(env, section) {
       [{ text: "📢 تصفير الإعلانات", callback_data: "adm_data_confirm_ads" }, { text: "👥 تصفير المستخدمين", callback_data: "adm_data_confirm_users" }],
       [{ text: "🔔 تصفير التنبيهات", callback_data: "adm_data_confirm_alerts" }, { text: "💬 تصفير الدعم", callback_data: "adm_data_confirm_support" }],
       [{ text: "📣 تصفير مهام الإذاعة", callback_data: "adm_data_confirm_broadcast" }, { text: "📈 تصفير أسعار السوق", callback_data: "adm_data_confirm_market" }],
-      [{ text: "🧹 تصفير بيانات الإيصالات المؤقتة", callback_data: "adm_data_confirm_receipts" }]
+      [{ text: "🧹 تصفير بيانات الإيصالات المؤقتة", callback_data: "adm_data_confirm_receipts" }],
+      [{ text: "🎟️ تصفير المسابقات", callback_data: "adm_data_confirm_raffles" }]
     ]
   };
   const rows = sections[section];
@@ -7277,12 +7278,35 @@ async function handleCallback(env, c, publicOrigin) {
     support: { title: "رسائل الدعم", tables: ["support_messages"] },
     broadcast: { title: "مهام الإذاعة وسجلات الإرسال", tables: ["broadcast_jobs", "broadcast_deliveries"] },
     market: { title: "أسعار العملات والذهب المخزنة", tables: ["exchange_rates", "gold_prices", "gold_ounce"] },
-    receipts: { title: "رموز الإيصالات وملفاتها المؤقتة وروابط المشاركة", tables: ["receipt_tokens", "receipt_downloads", "whatsapp_share_links"] }
+    receipts: { title: "رموز الإيصالات وملفاتها المؤقتة وروابط المشاركة", tables: ["receipt_tokens", "receipt_downloads", "whatsapp_share_links"] },
+    raffles: { title: "بيانات المسابقات والتذاكر والفائزين وسجلاتها", tables: ["raffle_audit", "raffle_winners", "raffle_draws", "raffle_participants", "raffle_tickets", "raffle_purchases", "raffle_prizes", "raffles"] }
   };
   if (data.startsWith("adm_data_confirm_")) {
+    if (!admin) return;
     const key = data.slice("adm_data_confirm_".length);
     const item = resetCategories[key];
     if (!item) return;
+    if (key === "raffles") {
+      const pending = await database(env).prepare("SELECT id FROM raffle_purchases WHERE status='pending' LIMIT 1").first();
+      if (pending) {
+        await edit(env, chat, messageId, "⛔ لا يمكن تصفير المسابقات الآن. يوجد طلب شراء تذكرة معلّق رقم #" + fmt(pending.id) + ". عالج الطلب أولاً ثم أعد المحاولة.", await adminSectionKeyboard(env, "data"));
+        return;
+      }
+      const active = await database(env).prepare("SELECT id,title FROM raffles WHERE status='published' ORDER BY id LIMIT 1").first();
+      if (active) {
+        await edit(env, chat, messageId, "⛔ لا يمكن تصفير المسابقات الآن. توجد مسابقة منشورة/نشطة: <b>" + esc(active.title) + "</b> (#" + fmt(active.id) + "). أغلقها أو ألغها أولاً ثم أعد المحاولة.", await adminSectionKeyboard(env, "data"));
+        return;
+      }
+      const token = crypto.randomUUID().replace(/-/g, "");
+      await setState(env, id, "admin_raffle_reset_confirm", { token });
+      await edit(env, chat, messageId,
+        "⚠️ <b>تأكيد تصفير جميع بيانات المسابقات</b>\\n━━━━━━━━━━━━━━━━━━\\nسيتم حذف المسابقات والجوائز والتذاكر والمشاركين والفائزين وعمليات الشراء وسجلات تدقيق المسابقات نهائياً.\\n\\nلن تتغير أرصدة النقاط أو سجل النقاط المالي (points_ledger)، ولن تُحذف إعدادات البوت أو بيانات الأقسام الأخرى.\\n\\nلا يمكن التراجع عن هذا الإجراء. هل تؤكد؟",
+        { inline_keyboard: [
+          [{ text: "🗑️ تأكيد تصفير المسابقات", callback_data: "adm_data_execute_raffles_" + token }],
+          [{ text: "❌ إلغاء", callback_data: "adm_data_cancel_raffles_" + token, style: "danger" }]
+        ] });
+      return;
+    }
     await edit(
       env,
       chat,
@@ -7297,7 +7321,59 @@ async function handleCallback(env, c, publicOrigin) {
     );
     return;
   }
+  if (data.startsWith("adm_data_cancel_raffles_")) {
+    if (!admin) return;
+    const token = data.slice("adm_data_cancel_raffles_".length);
+    const st = await getState(env, id);
+    if (!st || st.state !== "admin_raffle_reset_confirm" || st.data?.token !== token) return;
+    await clearState(env, id);
+    await edit(env, chat, messageId, "تم إلغاء تصفير المسابقات. لم يتم حذف أي بيانات.", await adminSectionKeyboard(env, "data"));
+    return;
+  }
+  if (data.startsWith("adm_data_execute_raffles_")) {
+    if (!admin) return;
+    const token = data.slice("adm_data_execute_raffles_".length);
+    const st = await getState(env, id);
+    if (!st || st.state !== "admin_raffle_reset_confirm" || st.data?.token !== token) {
+      await edit(env, chat, messageId, "⚠️ انتهت صلاحية تأكيد التصفير أو أن الزر قديم. ابدأ العملية من جديد.", await adminSectionKeyboard(env, "data"));
+      return;
+    }
+    const pending = await database(env).prepare("SELECT id FROM raffle_purchases WHERE status='pending' LIMIT 1").first();
+    if (pending) {
+      await clearState(env, id);
+      await edit(env, chat, messageId, "⛔ أُلغي التصفير لأن هناك طلب شراء معلّقاً رقم #" + fmt(pending.id) + ". عالج الطلب ثم ابدأ من جديد.", await adminSectionKeyboard(env, "data"));
+      return;
+    }
+    const active = await database(env).prepare("SELECT id,title FROM raffles WHERE status='published' ORDER BY id LIMIT 1").first();
+    if (active) {
+      await clearState(env, id);
+      await edit(env, chat, messageId, "⛔ أُلغي التصفير لأن هناك مسابقة منشورة/نشطة: <b>" + esc(active.title) + "</b> (#" + fmt(active.id) + "). أغلقها أو ألغها أولاً.", await adminSectionKeyboard(env, "data"));
+      return;
+    }
+    try {
+      await database(env).batch([
+        database(env).prepare("DELETE FROM raffle_audit"),
+        database(env).prepare("DELETE FROM raffle_winners"),
+        database(env).prepare("DELETE FROM raffle_draws"),
+        database(env).prepare("DELETE FROM raffle_participants"),
+        database(env).prepare("DELETE FROM raffle_tickets"),
+        database(env).prepare("DELETE FROM raffle_purchases"),
+        database(env).prepare("DELETE FROM raffle_prizes"),
+        database(env).prepare("DELETE FROM raffles")
+      ]);
+    } catch (e) {
+      console.error("raffle data reset failed", e);
+      await clearState(env, id);
+      await edit(env, chat, messageId, "❌ فشل تصفير بيانات المسابقات. لم يتم عرض رسالة نجاح؛ تحقق من قاعدة البيانات ثم أعد المحاولة.", await adminSectionKeyboard(env, "data"));
+      return;
+    }
+    await clearState(env, id);
+    await log(env, "data_reset", "section=raffles;admin=" + id);
+    await edit(env, chat, messageId, "✅ تم تصفير جميع بيانات المسابقات بنجاح. بقيت أرصدة النقاط وسجلاتها المالية وإعدادات البوت دون تغيير.", await adminSectionKeyboard(env, "data"));
+    return;
+  }
   if (data.startsWith("adm_data_execute_")) {
+    if (!admin) return;
     const key = data.slice("adm_data_execute_".length);
     const item = resetCategories[key];
     if (!item) return;
