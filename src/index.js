@@ -914,6 +914,8 @@ async function initOnce(env) {
       ["feat_referrals", "0"],
       ["points_referral_reward", "200"],
       ["points_topup_enabled", "0"],
+      ["points_topup_rate_points_per_1000", "0"],
+      ["points_min_topup_amount", "0"],
       ["points_redemption_enabled", "0"],
       ["points_per_currency_unit", "0"],
       ["points_min_redemption", "0"],
@@ -2375,7 +2377,8 @@ async function adminSectionKeyboard(env, section) {
       [{ text: "📊 الإحصائيات", callback_data: "adm_stats" }, { text: "🧾 السجلات", callback_data: "adm_logs" }]
     ],
     points: [
-      [{ text: "⭐ أرصدة النقاط والتعديلات", callback_data: "adm_points_home" }]
+      [{ text: "⭐ أرصدة النقاط والتعديلات", callback_data: "adm_points_home" }],
+      [{ text: "💳 إعدادات شحن النقاط", callback_data: "adm_points_topup_config" }, { text: "📥 طلبات شحن النقاط", callback_data: "adm_points_topups" }]
     ],
     users: [
       [{ text: "👤 إدارة المستخدمين (حظر/إزالة)", callback_data: "adm_users" }, { text: "📣 إذاعة رسالة", callback_data: "adm_broadcast" }]
@@ -5268,7 +5271,10 @@ async function pointsWalletView(env, userId, lang = "ar") {
   const balance = Number(summary && summary.balance || 0);
   const earnedTotal = Number(summary && summary.earned || 0), spentTotal = Number(summary && summary.spent || 0);
   const text = en ? "⭐ <b>My Points Wallet</b>\n━━━━━━━━━━━━━━━━━━\nAvailable balance: <b>"+fmt(balance)+"</b> points\nTotal earned: <b>"+fmt(earnedTotal)+"</b>\nTotal spent: <b>"+fmt(spentTotal)+"</b>\n\n🧾 <b>Recent activity</b>\n"+historyText : "⭐ <b>محفظة نقاطي</b>\n━━━━━━━━━━━━━━━━━━\n💰 الرصيد المتاح: <b>"+fmt(balance)+"</b> نقطة\n📈 إجمالي المكتسب: <b>"+fmt(earnedTotal)+"</b>\n📉 إجمالي المستخدم: <b>"+fmt(spentTotal)+"</b>\n\n🧾 <b>آخر الحركات</b>\n"+historyText;
-  return { text, keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true }) };
+  const topupEnabled = (await setting(env, "points_topup_enabled", "0")) === "1";
+  const keyboard = actionBar(lang, { back: "home", cancel: false, includeHome: true });
+  if (topupEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💳 Top up points via Sham Cash" : "💳 شحن النقاط عبر شام كاش", callback_data: "points_topup_start" }]);
+  return { text, keyboard };
 }
 
 async function adminPointsView(env) {
@@ -5277,7 +5283,7 @@ async function adminPointsView(env) {
     database(env).prepare("SELECT telegram_id,amount_signed,admin_reason,admin_id,created_at FROM points_ledger WHERE operation_type='admin_adjustment' ORDER BY id DESC LIMIT 8").all()
   ]);
   const lines = (recent.results || []).map(r => "• <code>"+esc(r.telegram_id)+"</code> | "+(Number(r.amount_signed)>0?"+":"")+fmt(Number(r.amount_signed))+" | المدير: <code>"+esc(r.admin_id)+"</code> | السبب: "+esc(r.admin_reason)+" | "+esc(r.created_at));
-  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
+  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],[{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
 }
 
 async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason) {
