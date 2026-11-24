@@ -5481,6 +5481,7 @@ async function createPointsRedemption(env, userId, pointsAmount, shamDetails, ra
   const internalKey="REQ:"+requestKey;
   const existing=await database(env).prepare("SELECT id,points_amount,payout_amount,status FROM points_redemptions WHERE instr(admin_note,?)>0 LIMIT 1").bind(internalKey).first();
   if(existing?.status==="cancelled") return {ok:false,error:"لم يكتمل الطلب السابق ولم تُخصم نقاط. أعد المحاولة من المحفظة."};
+  if(existing?.status==="rejected") return {ok:false,error:"تم رفض الطلب السابق وأُعيدت نقاطه بالفعل. إذا أردت المحاولة مجدداً فابدأ طلباً جديداً من المحفظة."};
   if(existing) return {ok:true,id:Number(existing.id),points:Number(existing.points_amount),payout:Number(existing.payout_amount),already:true};
   const stamp=now();
   const results=await database(env).batch([
