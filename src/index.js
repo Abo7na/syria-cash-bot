@@ -919,6 +919,7 @@ async function initOnce(env) {
       ["points_redemption_enabled", "0"],
       ["points_per_currency_unit", "0"],
       ["points_min_redemption", "0"],
+      ["points_max_redemption", "0"],
       ["raffles_enabled", "0"],
       ["raffle_ticket_sales_enabled", "0"],
       ["raffle_test_mode", "0"],
@@ -2378,7 +2379,8 @@ async function adminSectionKeyboard(env, section) {
     ],
     points: [
       [{ text: "⭐ أرصدة النقاط والتعديلات", callback_data: "adm_points_home" }],
-      [{ text: "💳 إعدادات شحن النقاط", callback_data: "adm_points_topup_config" }, { text: "📥 طلبات شحن النقاط", callback_data: "adm_points_topups" }]
+      [{ text: "💳 إعدادات شحن النقاط", callback_data: "adm_points_topup_config" }, { text: "📥 طلبات شحن النقاط", callback_data: "adm_points_topups" }],
+      [{ text: "💸 إعدادات استبدال النقاط", callback_data: "adm_points_redemption_config" }, { text: "📤 طلبات الاستبدال", callback_data: "adm_points_redemptions" }]
     ],
     users: [
       [{ text: "👤 إدارة المستخدمين (حظر/إزالة)", callback_data: "adm_users" }, { text: "📣 إذاعة رسالة", callback_data: "adm_broadcast" }]
@@ -4416,6 +4418,58 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
   }
 
 
+
+  if (st.state === "points_redeem_amount" && text) {
+    const points=Number(normalizeDigits(text));
+    const rate=Number(await setting(env,"points_per_currency_unit","0"));
+    const minimum=Number(await setting(env,"points_min_redemption","0"));
+    const maximum=Number(await setting(env,"points_max_redemption","0"));
+    if ((await setting(env,"points_redemption_enabled","0"))!=="1" || !Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||!Number.isSafeInteger(maximum)||maximum<0) {
+      await clearState(env,id); await send(env,chat,"⚠️ خدمة استبدال النقاط غير مهيأة حالياً. يرجى مراجعة الإدارة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true})); return true;
+    }
+    if(!Number.isSafeInteger(points)||points<=0||points>1000000000000||points<minimum||(maximum>0&&points>maximum)) {
+      await send(env,chat,"⚠️ أدخل عدداً صحيحاً من النقاط ضمن الحدود المحددة. الحد الأدنى: <b>"+fmt(minimum)+"</b>"+(maximum>0?"\nالحد الأعلى: <b>"+fmt(maximum)+"</b>":"")+".",actionBar(lang,{back:"my_points",cancel:true,includeHome:true})); return true;
+    }
+    const acc=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(String(id)).first();
+    const balance=Number(acc?.cached_balance||0);
+    if(points>balance){await send(env,chat,"⚠️ رصيدك الحالي لا يكفي. رصيدك المتاح: <b>"+fmt(balance)+" نقطة</b>.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return true;}
+    const payout=Math.floor(points/rate);
+    if(!Number.isSafeInteger(payout)||payout<=0){await send(env,chat,"⚠️ عدد النقاط لا ينتج عنه مبلغ تحويل صالح وفق سعر التحويل الحالي.");return true;}
+    await setState(env,id,"points_redeem_details",{points_amount:points,rate_snapshot:rate,payout_amount:payout});
+    await send(env,chat,"💳 <b>بيانات استلام شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nأرسل رقم الهاتف أو بيانات حساب شام كاش الذي تريد استلام المبلغ عليه.\n\nسيتم حجز النقاط عند إرسال الطلب، وتُعاد كاملة إذا رفضت الإدارة الطلب.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
+    return true;
+  }
+  if (st.state === "points_redeem_details" && text) {
+    const details=String(text).trim(),d=st.data||{};
+    if(details.length<5||details.length>300){await send(env,chat,"⚠️ بيانات الاستلام يجب أن تكون بين 5 و300 حرف. أعد إرسالها بشكل صحيح.");return true;}
+    const rate=Number(await setting(env,"points_per_currency_unit","0")),minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
+    const balanceRow=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(String(id)).first();
+    const balance=Number(balanceRow?.cached_balance||0),points=Number(d.points_amount);
+    if((await setting(env,"points_redemption_enabled","0"))!=="1"||!Number.isSafeInteger(rate)||rate<=0||rate!==Number(d.rate_snapshot)||!Number.isSafeInteger(minimum)||points<minimum||!Number.isSafeInteger(maximum)||maximum<0||(maximum>0&&points>maximum)||points>balance){
+      await clearState(env,id);await send(env,chat,"⚠️ تغيرت إعدادات الاستبدال أو لم يعد رصيدك كافياً. ابدأ طلباً جديداً من محفظة النقاط.");return true;
+    }
+    await setState(env,id,"points_redeem_confirm",{...d,sham_cash_details:details});
+    await send(env,chat,"🧾 <b>مراجعة طلب استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n⭐ النقاط المطلوب استبدالها: <b>"+fmt(points)+"</b>\n💸 المبلغ المتوقع: <b>"+fmt(Math.floor(points/rate))+" ل.س</b>\n📊 سعر التحويل: <b>"+fmt(rate)+" نقطة لكل 1 ل.س</b>\n📱 بيانات الاستلام: <code>"+esc(details)+"</code>\n\nسيتم حجز النقاط فور إرسال الطلب. هل تؤكد؟",{inline_keyboard:[[{text:"✅ تأكيد الطلب",callback_data:"points_redeem_confirm"},{text:"❌ إلغاء",callback_data:"points_redeem_cancel"}]]});
+    return true;
+  }
+  if(st.state==="admin_points_redemption_config" && admin && text){
+    const parts=text.split("|").map(x=>normalizeDigits(x.trim()));
+    const rate=Number(parts[0]),minimum=Number(parts[1]),maximum=Number(parts[2]||"0");
+    if(parts.length!==3||!Number.isSafeInteger(rate)||rate<1||rate>100000000||!Number.isSafeInteger(minimum)||minimum<1||minimum>1000000000000||!Number.isSafeInteger(maximum)||maximum<0||maximum>1000000000000||(maximum>0&&maximum<minimum)){
+      await send(env,chat,"⚠️ أرسل ثلاث قيم صحيحة بهذا التنسيق:\n<code>عدد النقاط لكل 1 ل.س | الحد الأدنى بالنقاط | الحد الأعلى بالنقاط</code>\nاكتب 0 للحد الأعلى إذا لم ترد وضع سقف.\nمثال: <code>10 | 1000 | 50000</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});return true;
+    }
+    await putSetting(env,"points_per_currency_unit",String(rate));await putSetting(env,"points_min_redemption",String(minimum));await putSetting(env,"points_max_redemption",String(maximum));
+    await clearState(env,id);await log(env,"points_redemption_config","points_per_syp="+rate+";minimum_points="+minimum+";maximum_points="+maximum+";admin="+id);
+    await send(env,chat,"✅ تم حفظ إعدادات استبدال النقاط.\nكل 1 ل.س = <b>"+fmt(rate)+" نقطة</b>\nالحد الأدنى: <b>"+fmt(minimum)+" نقطة</b>\nالحد الأعلى: <b>"+(maximum>0?fmt(maximum):"غير محدد")+"</b>",await adminKeyboard(env));return true;
+  }
+  if(st.state==="admin_points_redemption_paid_ref" && admin && text){
+    const ref=normalizeDigits(text).trim().toUpperCase();
+    if(!/^[A-Z0-9._:/#-]{3,120}$/.test(ref)){await send(env,chat,"⚠️ مرجع التحويل غير صالح. أرسل 3–120 رمزاً.");return true;}
+    const requestId=Number(st.data?.request_id),res=await reviewPointsRedemption(env,id,requestId,"paid",ref);
+    await clearState(env,id);const view=await pointsRedemptionsAdminView(env);
+    await send(env,chat,(res.ok?"✅ تم تسجيل تأكيد الدفع وإشعار العميل.":"⚠️ "+esc(res.error))+"\n\n"+view.text,view.keyboard);return true;
+  }
+
   if (st.state === "points_topup_amount" && text) {
     const amountText=normalizeDigits(text).replace(/[٬,]/g,"");
     const amount=Number(amountText);
@@ -5337,7 +5391,12 @@ async function pointsWalletView(env, userId, lang = "ar") {
   const earnedTotal = Number(summary && summary.earned || 0), spentTotal = Number(summary && summary.spent || 0);
   const text = en ? "⭐ <b>My Points Wallet</b>\n━━━━━━━━━━━━━━━━━━\nAvailable balance: <b>"+fmt(balance)+"</b> points\nTotal earned: <b>"+fmt(earnedTotal)+"</b>\nTotal spent: <b>"+fmt(spentTotal)+"</b>\n\n🧾 <b>Recent activity</b>\n"+historyText : "⭐ <b>محفظة نقاطي</b>\n━━━━━━━━━━━━━━━━━━\n💰 الرصيد المتاح: <b>"+fmt(balance)+"</b> نقطة\n📈 إجمالي المكتسب: <b>"+fmt(earnedTotal)+"</b>\n📉 إجمالي المستخدم: <b>"+fmt(spentTotal)+"</b>\n\n🧾 <b>آخر الحركات</b>\n"+historyText;
   const topupEnabled = (await setting(env, "points_topup_enabled", "0")) === "1";
+  const redemptionEnabled = (await setting(env, "points_redemption_enabled", "0")) === "1";
   const keyboard = actionBar(lang, { back: "home", cancel: false, includeHome: true });
+  if (redemptionEnabled) {
+    keyboard.inline_keyboard.unshift([{ text: en ? "📤 My redemption requests" : "📤 طلبات استبدال النقاط", callback_data: "my_redemptions" }]);
+    keyboard.inline_keyboard.unshift([{ text: en ? "💸 Redeem points via Sham Cash" : "💸 استبدال النقاط عبر شام كاش", callback_data: "points_redeem_start" }]);
+  }
   if (topupEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💳 Top up points via Sham Cash" : "💳 شحن النقاط عبر شام كاش", callback_data: "points_topup_start" }]);
   return { text, keyboard };
 }
@@ -5348,7 +5407,7 @@ async function adminPointsView(env) {
     database(env).prepare("SELECT telegram_id,amount_signed,admin_reason,admin_id,created_at FROM points_ledger WHERE operation_type='admin_adjustment' ORDER BY id DESC LIMIT 8").all()
   ]);
   const lines = (recent.results || []).map(r => "• <code>"+esc(r.telegram_id)+"</code> | "+(Number(r.amount_signed)>0?"+":"")+fmt(Number(r.amount_signed))+" | المدير: <code>"+esc(r.admin_id)+"</code> | السبب: "+esc(r.admin_reason)+" | "+esc(r.created_at));
-  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],[{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
+  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],[{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],[{text:"💸 إعدادات استبدال النقاط",callback_data:"adm_points_redemption_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],[{text:"📤 طلبات الاستبدال",callback_data:"adm_points_redemptions"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
 }
 
 async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason) {
@@ -5405,6 +5464,92 @@ async function reviewPointsTopup(env, adminId, requestId, decision) {
   await log(env,"points_topup_approved","id="+id+";user="+row.telegram_id+";points="+row.points_amount+";amount="+row.payment_amount+";admin="+adminId);
   try { await send(env,row.telegram_id,"🎉 <b>تم تأكيد شحن النقاط بنجاح!</b>\nتمت إضافة <b>"+fmt(row.points_amount)+" نقطة</b> إلى محفظتك مقابل "+fmt(row.payment_amount)+" ل.س."); } catch {}
   return {ok:true,status:"approved"};
+}
+
+
+async function createPointsRedemption(env, userId, pointsAmount, shamDetails, rateSnapshot) {
+  const uid=String(userId), points=Number(pointsAmount), details=String(shamDetails||"").trim();
+  const rate=Number(rateSnapshot), minimum=Number(await setting(env,"points_min_redemption","0"));
+  const maximum=Number(await setting(env,"points_max_redemption","0"));
+  if ((await setting(env,"points_redemption_enabled","0"))!=="1") return {ok:false,error:"خدمة الاستبدال متوقفة حالياً."};
+  if (!/^\\d{1,20}$/.test(uid) || !Number.isSafeInteger(points) || points<=0 || points>1000000000000 ||
+      !Number.isSafeInteger(rate) || rate<=0 || !Number.isSafeInteger(minimum) || minimum<=0 ||
+      !Number.isSafeInteger(maximum) || maximum<0 || points<minimum || (maximum>0 && points>maximum) ||
+      details.length<5 || details.length>300) return {ok:false,error:"بيانات طلب الاستبدال غير صالحة أو تغيرت الإعدادات."};
+  const payout=Math.floor(points/rate);
+  if (!Number.isSafeInteger(payout) || payout<=0) return {ok:false,error:"عدد النقاط لا ينتج عنه مبلغ تحويل صالح وفق السعر الحالي."};
+  const stamp=now(), requestKey=crypto.randomUUID(), internalKey="points-redemption-request:"+requestKey;
+  const results=await database(env).batch([
+    database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid),
+    database(env).prepare("INSERT INTO points_redemptions(telegram_id,points_amount,payout_amount,payout_currency,conversion_rate,sham_cash_details,status,admin_note,created_at) SELECT ?,?,?,'SYP',?,?, 'pending',?,? WHERE EXISTS(SELECT 1 FROM points_accounts WHERE telegram_id=? AND cached_balance>=?)")
+      .bind(uid,points,payout,rate,details,internalKey,stamp,uid,points),
+    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance-?,updated_at=? WHERE telegram_id=? AND cached_balance>=? AND EXISTS(SELECT 1 FROM points_redemptions WHERE admin_note=? AND status='pending')")
+      .bind(points,stamp,uid,points,internalKey),
+    database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key,created_at) SELECT telegram_id,-points_amount,'debit','points_redemption',CAST(id AS TEXT),'طلب استبدال نقاط عبر شام كاش','points_redemption:'||id,? FROM points_redemptions WHERE admin_note=? AND status='pending' AND changes()=1")
+      .bind(stamp,internalKey),
+    database(env).prepare("UPDATE points_redemptions SET ledger_entry_id=(SELECT id FROM points_ledger WHERE idempotency_key='points_redemption:'||points_redemptions.id),admin_note='' WHERE admin_note=? AND status='pending' AND EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key='points_redemption:'||points_redemptions.id)")
+      .bind(internalKey),
+    database(env).prepare("UPDATE points_redemptions SET status='cancelled',admin_note='' WHERE admin_note=? AND status='pending' AND ledger_entry_id IS NULL")
+      .bind(internalKey)
+  ]);
+  const requestCreated=Number(results?.[1]?.meta?.changes||0)===1;
+  const balanceDebited=Number(results?.[2]?.meta?.changes||0)===1;
+  const ledgerCreated=Number(results?.[3]?.meta?.changes||0)===1;
+  const linked=Number(results?.[4]?.meta?.changes||0)===1;
+  if(!requestCreated || !balanceDebited || !ledgerCreated || !linked) {
+    const current=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
+    return {ok:false,error:Number(current?.cached_balance||0)<points?"رصيد النقاط غير كافٍ لإتمام الطلب.":"تعذر تسجيل طلب الاستبدال؛ لم يتم خصم النقاط."};
+  }
+  const id=Number(results?.[1]?.meta?.last_row_id||0);
+  await log(env,"points_redemption_submitted","id="+id+";user="+uid+";points="+points+";payout="+payout+";currency=SYP");
+  return {ok:true,id,points,payout};
+}
+
+async function pointsRedemptionsAdminView(env) {
+  const rows=await database(env).prepare("SELECT id,telegram_id,points_amount,payout_amount,payout_currency,sham_cash_details,status,created_at FROM points_redemptions WHERE status IN ('pending','approved') ORDER BY id ASC LIMIT 15").all();
+  const list=rows.results||[];
+  if(!list.length) return {text:"📤 <b>طلبات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\nلا توجد طلبات بانتظار الدفع أو المراجعة حالياً.",keyboard:{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_points_home"}]]}};
+  const lines=list.map(x=>"• <b>طلب #"+x.id+"</b> | <code>"+esc(x.telegram_id)+"</code>\nالنقاط: <b>"+fmt(x.points_amount)+"</b> → المبلغ: <b>"+fmt(x.payout_amount)+" "+esc(x.payout_currency)+"</b>\nبيانات الاستلام: <code>"+esc(x.sham_cash_details)+"</code>\nالحالة: <b>"+(x.status==="approved"?"معتمد — بانتظار تأكيد الدفع":"بانتظار المراجعة")+"</b>\nالتاريخ: "+esc(x.created_at||""));
+  const buttons=list.flatMap(x=>x.status==="pending"
+    ? [[{text:"✅ اعتماد للدفع #"+x.id,callback_data:"adm_ptr_ok_"+x.id},{text:"❌ رفض وإعادة النقاط #"+x.id,callback_data:"adm_ptr_no_"+x.id}]]
+    : [[{text:"💸 تأكيد الدفع #"+x.id,callback_data:"adm_ptr_paid_"+x.id},{text:"↩️ رفض وإعادة النقاط #"+x.id,callback_data:"adm_ptr_no_"+x.id}]]);
+  buttons.push([{text:"⬅️ رجوع إلى إدارة النقاط",callback_data:"adm_points_home"}]);
+  return {text:"📤 <b>طلبات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n"+lines.join("\n\n"),keyboard:{inline_keyboard:buttons}};
+}
+
+async function reviewPointsRedemption(env, adminId, requestId, decision, payoutReference="") {
+  const id=Number(requestId), admin=String(adminId), stamp=now();
+  if(!Number.isSafeInteger(id)||id<=0||!["approve","reject","paid"].includes(decision)) return {ok:false,error:"بيانات الطلب غير صالحة."};
+  const row=await database(env).prepare("SELECT * FROM points_redemptions WHERE id=? AND status IN ('pending','approved')").bind(id).first();
+  if(!row) return {ok:false,error:"الطلب غير موجود أو تمت معالجته مسبقاً."};
+  if(decision==="approve") {
+    if(row.status!=="pending") return {ok:false,error:"الطلب ليس بانتظار المراجعة."};
+    const r=await database(env).prepare("UPDATE points_redemptions SET status='approved',admin_id=?,reviewed_at=? WHERE id=? AND status='pending'").bind(admin,stamp,id).run();
+    if(!r.meta?.changes) return {ok:false,error:"تم التعامل مع الطلب مسبقاً."};
+    await log(env,"points_redemption_approved","id="+id+";user="+row.telegram_id+";admin="+admin);
+    try { await send(env,row.telegram_id,"✅ <b>تمت مراجعة طلب استبدال النقاط #"+id+" والموافقة عليه.</b>\nالمبلغ: <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b>\nالطلب بانتظار تنفيذ التحويل وتأكيده من الإدارة."); } catch {}
+    return {ok:true,status:"approved"};
+  }
+  if(decision==="paid") {
+    const ref=String(payoutReference||"").trim();
+    if(row.status!=="approved"||! /^[A-Za-z0-9._:/#-]{3,120}$/.test(ref)) return {ok:false,error:"مرجع التحويل غير صالح أو الطلب لم يعتمد."};
+    const r=await database(env).prepare("UPDATE points_redemptions SET status='paid',admin_id=?,admin_note=?,paid_at=? WHERE id=? AND status='approved'").bind(admin,"PAYOUT_REF:"+ref,stamp,id).run();
+    if(!r.meta?.changes) return {ok:false,error:"تم تأكيد الدفع مسبقاً أو تغيرت حالة الطلب."};
+    await log(env,"points_redemption_paid","id="+id+";user="+row.telegram_id+";amount="+row.payout_amount+";currency="+row.payout_currency+";ref="+ref+";admin="+admin);
+    try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> إلى بيانات شام كاش التي قدمتها."); } catch {}
+    return {ok:true,status:"paid"};
+  }
+  const previousStatus=row.status;
+  const results=await database(env).batch([
+    database(env).prepare("UPDATE points_redemptions SET status='rejected',admin_id=?,admin_note='REFUND_PENDING',reviewed_at=? WHERE id=? AND status IN ('pending','approved')").bind(admin,stamp,id),
+    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+?,updated_at=? WHERE telegram_id=? AND EXISTS(SELECT 1 FROM points_redemptions WHERE id=? AND status='rejected' AND admin_id=? AND reviewed_at=? AND admin_note='REFUND_PENDING')").bind(Number(row.points_amount),stamp,String(row.telegram_id),id,admin,stamp),
+    database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,admin_id,idempotency_key,created_at) SELECT ?,?,'credit','points_redemption_refund',CAST(? AS TEXT),'إعادة نقاط طلب الاستبدال المرفوض',?,?,? WHERE changes()=1").bind(String(row.telegram_id),Number(row.points_amount),id,admin,"points_redemption_refund:"+id,stamp),
+    database(env).prepare("UPDATE points_redemptions SET admin_note='' WHERE id=? AND status='rejected' AND admin_id=? AND reviewed_at=? AND EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key='points_redemption_refund:'||?)").bind(id,admin,stamp,id)
+  ]);
+  if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1||Number(results?.[2]?.meta?.changes||0)!==1||Number(results?.[3]?.meta?.changes||0)!==1) return {ok:false,error:"تعذر إتمام الرفض وإعادة النقاط ذرياً. راجع سجل الطلب والمحفظة قبل أي إعادة محاولة."};
+  await log(env,"points_redemption_rejected_refunded","id="+id+";user="+row.telegram_id+";points="+row.points_amount+";previous_status="+previousStatus+";admin="+admin);
+  try { await send(env,row.telegram_id,"❌ <b>تم رفض طلب استبدال النقاط #"+id+".</b>\nأُعيدت <b>"+fmt(row.points_amount)+" نقطة</b> إلى محفظتك."); } catch {}
+  return {ok:true,status:"rejected"};
 }
 
 async function referralsView(env, userId, lang = "ar") {
@@ -5607,6 +5752,36 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+
+
+  if(data==="points_redeem_start"){
+    const enabled=(await setting(env,"points_redemption_enabled","0"))==="1";
+    const rate=Number(await setting(env,"points_per_currency_unit","0")),minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
+    if(!enabled||!Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||!Number.isSafeInteger(maximum)||maximum<0){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
+    await setState(env,id,"points_redeem_amount");
+    await edit(env,chat,messageId,"💸 <b>استبدال النقاط عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nسعر التحويل: كل <b>"+fmt(rate)+" نقطة = 1 ل.س</b>\nالحد الأدنى: <b>"+fmt(minimum)+" نقطة</b>"+(maximum>0?"\nالحد الأعلى: <b>"+fmt(maximum)+" نقطة</b>":"")+"\n\nأرسل عدد النقاط التي تريد استبدالها:",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return;
+  }
+  if(data==="points_redeem_confirm"){
+    const st=await getState(env,id),d=st?.data||{};
+    if(!st||st.state!=="points_redeem_confirm"){await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت صلاحية طلب الاستبدال. ابدأ من جديد.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
+    const res=await createPointsRedemption(env,id,Number(d.points_amount),d.sham_cash_details,Number(d.rate_snapshot));
+    await clearState(env,id);
+    if(!res.ok){await edit(env,chat,messageId,"⚠️ "+esc(res.error),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
+    const adminText="💸 <b>طلب استبدال نقاط جديد #"+res.id+"</b>\nالمستخدم: <code>"+esc(id)+"</code>\nالنقاط المحجوزة: <b>"+fmt(res.points)+"</b>\nالمبلغ: <b>"+fmt(res.payout)+" ل.س</b>\nبيانات الاستلام: <code>"+esc(d.sham_cash_details)+"</code>\nالحالة: بانتظار المراجعة.";
+    await sendToAdmins(env,adminText,{inline_keyboard:[[{text:"✅ اعتماد للدفع #"+res.id,callback_data:"adm_ptr_ok_"+res.id},{text:"❌ رفض وإعادة النقاط #"+res.id,callback_data:"adm_ptr_no_"+res.id}]]});
+    await edit(env,chat,messageId,"✅ <b>تم استلام طلب الاستبدال #"+res.id+"</b>\nتم حجز <b>"+fmt(res.points)+" نقطة</b> من رصيدك.\nالمبلغ المتوقع: <b>"+fmt(res.payout)+" ل.س</b>\nستتم إعادة النقاط كاملة إذا رُفض الطلب، وسنبلغك عند إتمام التحويل.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;
+  }
+  if(data==="points_redeem_cancel"){
+    await clearState(env,id);const view=await pointsWalletView(env,id,lang);
+    await edit(env,chat,messageId,"تم إلغاء طلب الاستبدال.\n\n"+view.text,view.keyboard);return;
+  }
+  if(data==="my_redemptions"){
+    const rows=await database(env).prepare("SELECT id,points_amount,payout_amount,payout_currency,status,created_at FROM points_redemptions WHERE telegram_id=? ORDER BY id DESC LIMIT 10").bind(String(id)).all();
+    const list=rows.results||[];
+    const statusText={pending:"بانتظار المراجعة",approved:"معتمد — بانتظار الدفع",paid:"مدفوع",rejected:"مرفوض — أُعيدت النقاط",cancelled:"ملغى"};
+    const lines=list.map(x=>"• <b>#"+x.id+"</b> — "+fmt(x.points_amount)+" نقطة ← "+fmt(x.payout_amount)+" "+esc(x.payout_currency)+"\nالحالة: <b>"+esc(statusText[x.status]||x.status)+"</b> | "+esc(x.created_at||""));
+    await edit(env,chat,messageId,"📤 <b>طلبات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد طلبات استبدال سابقة."),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;
+  }
 
   if (data === "points_topup_start") {
     if ((await setting(env,"points_topup_enabled","0"))!=="1") { await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"my_points",cancel:false,includeHome:true})); return; }
@@ -6332,6 +6507,41 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+
+
+  if(data==="adm_points_redemption_config"){
+    if(!admin)return;
+    const rate=await setting(env,"points_per_currency_unit","0"),minimum=await setting(env,"points_min_redemption","0"),maximum=await setting(env,"points_max_redemption","0");
+    await setState(env,id,"admin_points_redemption_config");
+    await edit(env,chat,messageId,"⚙️ <b>إعدادات استبدال النقاط</b>\nالقيم الحالية:\n• النقاط لكل 1 ل.س: <b>"+fmt(rate)+"</b>\n• الحد الأدنى بالنقاط: <b>"+fmt(minimum)+"</b>\n• الحد الأعلى بالنقاط: <b>"+(Number(maximum)>0?fmt(maximum):"غير محدد")+"</b>\n\nأرسل القيم بهذا التنسيق:\n<code>النقاط لكل 1 ل.س | الحد الأدنى | الحد الأعلى</code>\nاكتب 0 للحد الأعلى دون سقف. مثال: <code>10 | 1000 | 50000</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});return;
+  }
+  if(data==="adm_points_redemption_toggle"){
+    if(!admin)return;
+    const next=(await setting(env,"points_redemption_enabled","0"))==="1"?"0":"1";
+    if(next==="1"){
+      const rate=Number(await setting(env,"points_per_currency_unit","0")),minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
+      if(!Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||!Number.isSafeInteger(maximum)||maximum<0||(maximum>0&&maximum<minimum)){await edit(env,chat,messageId,"⚠️ لا يمكن تفعيل الاستبدال قبل ضبط سعر التحويل والحد الأدنى والحد الأعلى بشكل صحيح.",await adminPointsView(env));return;}
+    }
+    await putSetting(env,"points_redemption_enabled",next);await log(env,"points_redemption_toggle","enabled="+next+";admin="+id);
+    const view=await adminPointsView(env);await edit(env,chat,messageId,(next==="1"?"🟢 تم تفعيل استبدال النقاط.":"🔴 تم إيقاف استبدال النقاط.")+"\n\n"+view.text,view.keyboard);return;
+  }
+  if(data==="adm_points_redemptions"){
+    if(!admin)return;const view=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
+  }
+  const redemptionDecision=data.match(/^adm_ptr_(ok|no|paid)_(\\d+)$/);
+  if(redemptionDecision){
+    if(!admin)return;
+    const requestId=Number(redemptionDecision[2]),decision=redemptionDecision[1];
+    if(decision==="paid"){
+      const row=await database(env).prepare("SELECT id,status FROM points_redemptions WHERE id=? AND status='approved'").bind(requestId).first();
+      if(!row){const view=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,"⚠️ الطلب غير موجود أو لم يعتمد للدفع.\n\n"+view.text,view.keyboard);return;}
+      await setState(env,id,"admin_points_redemption_paid_ref",{request_id:requestId});
+      await edit(env,chat,messageId,"💸 <b>تأكيد تنفيذ التحويل #"+requestId+"</b>\nبعد إتمام التحويل فعلياً عبر شام كاش، أرسل رقم/مرجع عملية التحويل لتسجيل الدفع وإشعار العميل.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_redemptions"} ]]});return;
+    }
+    const res=await reviewPointsRedemption(env,id,requestId,decision==="ok"?"approve":"reject");
+    const view=await pointsRedemptionsAdminView(env);
+    await edit(env,chat,messageId,(res.ok?(res.status==="approved"?"✅ تم اعتماد الطلب وهو بانتظار تنفيذ التحويل.":"❌ تم رفض الطلب وإعادة النقاط كاملة."):"⚠️ "+esc(res.error))+"\n\n"+view.text,view.keyboard);return;
+  }
 
   if (data === "adm_points_topup_config") {
     if (!admin) return;
