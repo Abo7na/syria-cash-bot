@@ -7094,10 +7094,11 @@ async function handleCallback(env, c, publicOrigin) {
     const view=await pointsTopupReviewView(env,Number(topupView[1]));
     if(!view.ok){await clearState(env,id);const list=await pointsTopupsAdminView(env);await edit(env,chat,messageId,"⚠️ "+esc(view.error)+"\n\n"+list.text,list.keyboard);return;}
     await setState(env,id,"admin_points_topup_review",{request_id:Number(topupView[1]),step:"detail"});
-    if(view.row.proof_file_id){
-      await send(env,chat,view.text+"\n\n📎 ستظهر صورة إثبات الدفع في رسالة منفصلة.",view.keyboard);
+    if(c.message?.photo){
+      await tg(env,"editMessageReplyMarkup",{chat_id:chat,message_id:messageId,reply_markup:{inline_keyboard:[]}}).catch(()=>{});
+      await send(env,chat,view.text+(view.row.proof_file_id?"\n\n📎 ستظهر صورة إثبات الدفع في رسالة منفصلة.":"\n\n⚠️ لا توجد صورة إثبات مرفقة لهذا الطلب."),view.keyboard);
     }else{
-      await edit(env,chat,messageId,view.text+"\n\n⚠️ لا توجد صورة إثبات مرفقة لهذا الطلب.",view.keyboard);
+      await edit(env,chat,messageId,view.text+(view.row.proof_file_id?"\n\n📎 ستظهر صورة إثبات الدفع في رسالة منفصلة.":"\n\n⚠️ لا توجد صورة إثبات مرفقة لهذا الطلب."),view.keyboard);
     }
     if(view.row.proof_file_id){
       await tg(env,"sendPhoto",{chat_id:chat,photo:view.row.proof_file_id,caption:"📎 إثبات الدفع لطلب #"+view.row.id,parse_mode:"HTML"}).catch(()=>{});
