@@ -530,3 +530,46 @@ Validation status:
   have not been run.
 - Not deployed to Cloudflare, no production D1 migration was executed, and
   not merged to main.
+
+
+PHASE 6 IMPLEMENTATION NOTE — 2026-11-24
+Implemented on feature/points-referrals-raffles:
+- Added points_promo_codes with case-insensitive unique codes, positive reward
+  points, a required positive maximum successful-use count, used counter,
+  per-code active/disabled state, creator and creation timestamp.
+- Added points_promo_redemptions with a unique (code_id, telegram_id)
+  constraint. It records each successful use and links to its points ledger
+  entry. Indexes support admin code listing and customer redemption history.
+- The global points_promo_enabled setting defaults to disabled. Admin can
+  enable/disable the whole service, create codes, and individually
+  enable/disable existing codes. Creation accepts CODE | reward points |
+  maximum uses; code format is 4-24 uppercase letters, digits, underscore
+  or hyphen. Reward and maximum use values are bounded positive integers.
+- Admin view reports total codes, total successful uses, each code's reward,
+  usage/max count and active status, plus the latest 10 redemptions.
+- Customers see a redeem-code action only while the feature is enabled and
+  can access their own latest 10 code redemptions from the points wallet.
+- Redemption validates the code and feature state server-side. A D1 batch
+  inserts the unique user redemption only when the code is active and its
+  maximum has not been reached; increments used_count only after a new
+  redemption row; credits the points account only after that increment;
+  writes one immutable ledger credit with a unique code/user idempotency
+  key; and links the ledger row. Repeated uses do not increase the counter
+  or credit points again. The database uniqueness constraint enforces
+  one redemption per Telegram user per code.
+- Admin create/toggle operations and successful customer redemptions are
+  recorded in the existing admin log. Customer views expose only their own
+  history; admin-only global usage details are not exposed to customers.
+- No cron, polling, external services, or new D1 bindings were added.
+  The two new tables and indexes are created through the existing SCHEMA
+  initialization batch. No production migration has been executed.
+
+Validation status:
+- JavaScript syntax parsing passed.
+- Isolated local SQLite tests passed for first redemption, duplicate
+  redemption, exact maximum-use enforcement, and no extra credit after the
+  maximum is reached. The test confirms that duplicate attempts do not
+  increment used_count or create a second ledger credit.
+- Static source inspection only; Cloudflare Worker runtime and D1
+  integration tests have not been run.
+- Not deployed to Cloudflare and not merged to main.
