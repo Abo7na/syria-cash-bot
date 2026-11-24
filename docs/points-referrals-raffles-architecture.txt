@@ -908,3 +908,23 @@ K.7. FEATURE ENABLE/DISABLE — REVIEW AND CONFIRMATION
   cache only after it succeeds.
 - No schema changes, migrations, new tables, cron, polling, background
   scans or external services. Reads and writes are administrator-triggered.
+
+K.8. POINTS SERVICE ACTIVATION — REVIEW AND CONFIRMATION
+- Enabling or disabling points top-up and points redemption must use a
+  dedicated review screen followed by an explicit confirmation button.
+- The review shows the current and requested service states. Cancellation
+  leaves the setting unchanged and returns to points administration.
+- Bind each review to the administrator, service, current state and a
+  one-time random token. Reject stale, replayed, mismatched and
+  out-of-order callbacks; recheck the current enabled state before writing.
+- Before enabling top-up, validate the configured points-per-1,000-SYP
+  rate, minimum payment and Sham Cash destination. Capture these values
+  during review and recheck them at confirmation; abort if they changed.
+- Before enabling redemption, validate the conversion rate, minimum and
+  maximum points (zero means no maximum). Capture and recheck the exact
+  values at confirmation; abort if any changed.
+- Disabling a service stops new requests only; it does not delete or alter
+  existing requests, balances, approvals, payouts or ledger history.
+- Preserve existing setting keys, validation rules and customer flows.
+  No schema changes, migrations, cron, polling, background scans or
+  external services are introduced.
