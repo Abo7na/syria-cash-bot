@@ -5668,7 +5668,7 @@ async function adminPointsConfigWizardView(env, d) {
   const names={rate:"معدل التحويل",minimum:"الحد الأدنى",maximum:"الحد الأعلى"};
   const summary=topup?"• معدل التحويل: <b>"+fmt(d.rate)+" نقطة لكل 1,000 ل.س</b>\n• الحد الأدنى: <b>"+fmt(d.minimum)+" ل.س</b>":"• معدل التحويل: <b>"+fmt(d.rate)+" نقطة لكل 1 ل.س</b>\n• الحد الأدنى: <b>"+fmt(d.minimum)+" نقطة</b>\n• الحد الأعلى: <b>"+(Number(d.maximum)>0?fmt(d.maximum):"غير محدد")+"</b>";
   if(d.step==="review")return {text:"🧾 <b>مراجعة "+title+"</b>\n━━━━━━━━━━━━━━━━━━\n"+summary+"\n\nراجع القيم. لن يتم حفظها إلا بعد التأكيد.",keyboard:{inline_keyboard:[[{text:"✅ تأكيد وحفظ الإعدادات",callback_data:"adm_pcfg_confirm"}],[{text:"⬅️ رجوع للتعديل",callback_data:"adm_pcfg_back"}],[{text:"❌ إلغاء دون حفظ",callback_data:"adm_pcfg_cancel"}]]}};
-  const index=steps.indexOf(d.step),current=d[d.step],keep=Number.isSafeInteger(Number(current))&&(d.step==="maximum"?Number(current)>=0:Number(current)>0);
+  const index=steps.indexOf(d.step),current=d[d.step],limit=d.step==="rate"?100000000:d.step==="maximum"?1000000000000:1000000000000,keep=Number.isSafeInteger(Number(current))&&(d.step==="maximum"?Number(current)>=0:Number(current)>0)&&Number(current)<=limit;
   const text="⚙️ <b>"+title+"</b>\nالخطوة "+(index+1)+" من "+steps.length+" — "+names[d.step]+"\n\nأدخل قيمة واحدة فقط: <b>"+labels[d.step]+"</b>."+(keep?"\nالقيمة الحالية: <b>"+fmt(current)+"</b>":"");
   const keyboard={inline_keyboard:[...(keep?[[{text:"➡️ الاحتفاظ بالقيمة الحالية",callback_data:"adm_pcfg_keep"}]]:[]),...(index>0?[[{text:"⬅️ رجوع للخطوة السابقة",callback_data:"adm_pcfg_back"}]]:[]),[{text:"❌ إلغاء دون حفظ",callback_data:"adm_pcfg_cancel"}]]};
   return {text,keyboard};
@@ -6860,7 +6860,7 @@ async function handleCallback(env, c, publicOrigin) {
   }
   if(data==="adm_pcfg_confirm"){
     if(!admin)return;const st=await getState(env,id),d=st?.state==="admin_points_config_wizard"?st.data:null;
-    const valid=d&&d.step==="review"&&(d.kind==="topup"?Number.isSafeInteger(Number(d.rate))&&Number(d.rate)>0&&Number.isSafeInteger(Number(d.minimum))&&Number(d.minimum)>0:d.kind==="redemption"&&Number.isSafeInteger(Number(d.rate))&&Number(d.rate)>0&&Number.isSafeInteger(Number(d.minimum))&&Number(d.minimum)>0&&Number.isSafeInteger(Number(d.maximum))&&Number(d.maximum)>=0&&(Number(d.maximum)===0||Number(d.maximum)>=Number(d.minimum)));
+    const valid=d&&d.step==="review"&&(d.kind==="topup"?Number.isSafeInteger(Number(d.rate))&&Number(d.rate)>=1&&Number(d.rate)<=100000000&&Number.isSafeInteger(Number(d.minimum))&&Number(d.minimum)>=1&&Number(d.minimum)<=1000000000000:d.kind==="redemption"&&Number.isSafeInteger(Number(d.rate))&&Number(d.rate)>=1&&Number(d.rate)<=100000000&&Number.isSafeInteger(Number(d.minimum))&&Number(d.minimum)>=1&&Number(d.minimum)<=1000000000000&&Number.isSafeInteger(Number(d.maximum))&&Number(d.maximum)>=0&&Number(d.maximum)<=1000000000000&&(Number(d.maximum)===0||Number(d.maximum)>=Number(d.minimum)));
     if(!valid){await clearState(env,id);const view=await adminPointsView(env);await edit(env,chat,messageId,"⚠️ بيانات المعالج غير مكتملة أو غير صالحة؛ لم يتم الحفظ.\n\n"+view.text,view.keyboard);return;}
     const writes=d.kind==="topup"?[
       database(env).prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind("points_topup_rate_points_per_1000",String(d.rate)),
