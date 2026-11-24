@@ -841,3 +841,31 @@ PHASE 7 / PART 2 — SCHEMA MIGRATION PREPARED (2026-11-24)
 - No D1 database has been migrated, no Worker has been deployed, and no
   changes have been merged to main. Cloudflare access is not connected in
   this session; deployment remains pending.
+
+
+
+PHASE 5 ADMIN WORKFLOW NOTE — SEQUENTIAL REDEMPTION REVIEW
+- The admin redemption queue presents one button to open each request; it
+  no longer exposes direct approve/reject/paid mutations in the queue.
+- Opening a request loads its current state and details on demand. The
+  administrator then chooses the permitted action for that state.
+- Approve and reject actions show a decision summary and require a separate
+  confirmation. Reject/refund retains the existing atomic compensating
+  ledger flow and idempotency key.
+- Recording a payout requires the administrator to enter the actual
+  Sham Cash transfer reference in its own step, review the request and
+  reference together, and explicitly confirm before marking it paid.
+- Back and Cancel do not mutate the request. Stored wizard state, selected
+  request ID, administrator authorization and current database status are
+  rechecked before each state transition and final action.
+- Legacy approve/reject/paid callback buttons, if still present in old
+  Telegram messages, now open request details only; they cannot execute
+  the former direct action.
+- No schema changes, migrations, new tables, scheduled work, polling,
+  background scans or external services are introduced.
+
+Validation status:
+- Branch source was fetched after each update and matched the submitted
+  content.
+- Telegram runtime and Cloudflare D1 integration tests remain pending.
+- No Worker deployment, D1 migration or merge was performed.
