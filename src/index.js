@@ -2546,6 +2546,10 @@ async function createRaffleTicketPurchase(env,userId,raffleId,count,requestKey) 
 async function raffleAdminView(env) {
   const result = await database(env).prepare("SELECT id,title,status,mode,genuine_participant_count,genuine_tickets_sold FROM raffles ORDER BY id DESC LIMIT 20").all();
   const rows = [[{text:"➕ إنشاء مسابقة جديدة",callback_data:"adm_raffle_create"}]];
+  const raffleEnabled=(await setting(env,"raffles_enabled","0"))==="1";
+  const salesEnabled=(await setting(env,"raffle_ticket_sales_enabled","0"))==="1";
+  rows.push([{text:(raffleEnabled?"🔴 إيقاف":"🟢 تفعيل")+" نظام المسابقات",callback_data:"adm_raffle_toggle_enabled"}]);
+  rows.push([{text:(salesEnabled?"🔴 إيقاف":"🟢 تفعيل")+" شراء التذاكر",callback_data:"adm_raffle_toggle_sales"}]);
   let text = "🎟 <b>إدارة المسابقات</b>\n━━━━━━━━━━━━━━━━━━\n";
   const list = result.results || [];
   if (!list.length) text += "لا توجد مسابقات حتى الآن.\n";
@@ -7793,6 +7797,27 @@ async function handleCallback(env, c, publicOrigin) {
     const view = await adminPointsView(env);
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
+  }
+  const raffleToggle=data.match(/^adm_raffle_toggle_(enabled|sales)$/);
+  if(raffleToggle){
+    if(!admin)return;
+    const key=raffleToggle[1]==="enabled"?"raffles_enabled":"raffle_ticket_sales_enabled";
+    const current=(await setting(env,key,"0"))==="1",next=current?"0":"1";
+    const token=crypto.randomUUID();
+    await setState(env,id,"admin_raffle_toggle_review",{key,current:current?"1":"0",next,token});
+    await edit(env,chat,messageId,"⚠️ <b>مراجعة إعداد المسابقات</b>\n━━━━━━━━━━━━━━━━━━\nالإعداد: <b>"+(key==="raffles_enabled"?"نظام المسابقات":"شراء التذاكر")+"</b>\nالحالة الحالية: <b>"+(current?"مفعّل":"متوقف")+"</b>\nالحالة الجديدة: <b>"+(next==="1"?"مفعّل":"متوقف")+"</b>\n\nيتطلب التغيير تأكيداً منفصلاً.",{inline_keyboard:[[{text:"✅ تأكيد التغيير",callback_data:"adm_raffle_toggle_confirm"},{text:"❌ إلغاء",callback_data:"adm_raffle_toggle_cancel"}]]});return;
+  }
+  if(data==="adm_raffle_toggle_cancel"){
+    if(!admin)return;const st=await getState(env,id);if(st?.state!=="admin_raffle_toggle_review")return;await clearState(env,id);const v=await raffleAdminView(env);await edit(env,chat,messageId,"تم إلغاء التغيير دون تعديل الإعدادات.\n\n"+v.text,v.keyboard);return;
+  }
+  if(data==="adm_raffle_toggle_confirm"){
+    if(!admin)return;const st=await getState(env,id),d=st?.data||{};
+    if(!st||st.state!=="admin_raffle_toggle_review"||!["raffles_enabled","raffle_ticket_sales_enabled"].includes(d.key)||!["0","1"].includes(d.current)||!["0","1"].includes(d.next)||!d.token){await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت صلاحية مراجعة الإعداد. افتح إدارة المسابقات مجدداً.",await adminKeyboard(env));return;}
+    const current=(await setting(env,d.key,"0"))==="1"?"1":"0";
+    if(current!==d.current){await clearState(env,id);const v=await raffleAdminView(env);await edit(env,chat,messageId,"⚠️ تغير الإعداد منذ بدء المراجعة. لم يتم تطبيق التغيير.\n\n"+v.text,v.keyboard);return;}
+    await putSetting(env,d.key,d.next);await clearState(env,id);
+    await log(env,"raffle_setting_changed","setting="+d.key+";from="+d.current+";to="+d.next+";admin="+id);
+    const v=await raffleAdminView(env);await edit(env,chat,messageId,"✅ تم تحديث الإعداد بنجاح.\n\n"+v.text,v.keyboard);return;
   }
   if (data === "adm_raffles") {
     if (!admin) return;
