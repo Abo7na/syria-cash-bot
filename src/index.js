@@ -6368,7 +6368,13 @@ async function handleCallback(env, c, publicOrigin) {
     if (!admin) return;
     const res=await reviewPointsTopup(env,id,Number(topupDecision[2]),topupDecision[1]==="ok"?"approve":"reject");
     const view=await pointsTopupsAdminView(env);
-    await edit(env,chat,messageId,(res.ok?(res.status==="approved"?"✅ تم اعتماد الشحن وإضافة النقاط.":"❌ تم رفض طلب الشحن."):"⚠️ "+esc(res.error))+"\n\n"+view.text,view.keyboard);
+    const resultText=(res.ok?(res.status==="approved"?"✅ تم اعتماد الشحن وإضافة النقاط.":"❌ تم رفض طلب الشحن."):"⚠️ "+esc(res.error))+"\n\n"+view.text;
+    if(c.message?.photo){
+      await tg(env,"editMessageReplyMarkup",{chat_id:chat,message_id:messageId,reply_markup:{inline_keyboard:[]}}).catch(()=>{});
+      await send(env,chat,resultText,view.keyboard);
+    } else {
+      await edit(env,chat,messageId,resultText,view.keyboard);
+    }
     return;
   }
   if (data === "adm_points_home") {
