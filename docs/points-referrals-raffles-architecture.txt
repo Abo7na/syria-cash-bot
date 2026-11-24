@@ -766,3 +766,45 @@ This section records the approved target design only. The next step is
 a separate code/schema inspection and implementation proposal. No code,
 migration, production data, or deployment has been changed by this
 documentation update.
+
+J. RAFFLE DATA RESET — EXISTING ADMIN DATA-RESET MENU
+
+- Add a dedicated "تصفير المسابقات" action to the existing
+  administrator data-reset section (adminSectionKeyboard(env, "data"));
+  do not create a second reset menu or a separate top-level admin button.
+- Reuse the existing reset confirmation/execution flow and its
+  administrator authorization checks. The intended callback category is
+  "raffles", following the existing adm_data_confirm_<category> and
+  adm_data_execute_<category> pattern.
+- The reset removes raffle campaign and operational records, including
+  raffles, raffle_tickets, raffle_winners, raffle_prizes,
+  raffle_purchases, raffle_participants, raffle_draws and raffle_audit.
+  Delete dependent raffle rows before parent campaign rows, in one
+  bounded D1 batch where supported.
+- This is a true reset, not an archive: old ticket codes, participant
+  lists, campaign details and winner history in these raffle tables will
+  no longer be available after confirmation. The confirmation screen
+  must state this clearly and require an explicit second click.
+- Never delete, rewrite or recalculate points balances or financial
+  ledger entries as part of raffle reset. In particular, preserve the
+  points ledger and all historical debit/refund evidence; deleting raffle
+  purchase metadata must not reverse or repeat any points transaction.
+- Refuse the reset while any raffle purchase is pending, or while a
+  campaign is still accepting sales / otherwise active. The admin must
+  first resolve pending purchases and close or cancel active campaigns.
+- Preserve bot settings and unrelated business data. Record the reset
+  through the existing admin log after successful completion, including
+  the admin identity, reset category and timestamp. The detailed
+  raffle_audit rows are part of the reset scope and are cleared.
+- Make the operation safe to repeat: deleting already-cleared raffle
+  rows must not fail or affect unrelated tables. If the D1 batch fails,
+  report failure and do not show a success message.
+- No archive export, scheduled cleanup, cron, polling, or background
+  scan is introduced. The reset runs only after an authorized admin
+  explicitly confirms it.
+- Cloudflare/D1 impact: one administrator-triggered bounded batch plus
+  only the minimal checks needed to reject active campaigns or pending
+  purchases. No per-user or per-ticket Telegram API calls. This reduces
+  retained raffle-row storage, but is an explicit destructive action and
+  does not imply that D1 billing/storage quotas are instantly compacted.
+
