@@ -4757,14 +4757,14 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
   if (st.state === "admin_referral_reward_input" && admin && text) {
     const raw=normalizeDigits(String(text).trim()).replace(/[٬,]/g,"");
     const reward=Number(raw);
-    if(!/^\\d+$/.test(raw)||!Number.isSafeInteger(reward)||reward<0||reward>100000000){
+    if(!/^\d+$/.test(raw)||!Number.isSafeInteger(reward)||reward<0||reward>100000000){
       await send(env,chat,"⚠️ أدخل عدداً صحيحاً من 0 إلى 100,000,000 نقطة. أرسل قيمة المكافأة فقط.",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_ref_reward_cancel"} ]]});
       return true;
     }
     const token=crypto.randomUUID().replace(/-/g,"");
     await setState(env,id,"admin_referral_reward_review",{token,reward});
     const current=Number(await setting(env,"points_referral_reward","200"));
-    await send(env,chat,"🧾 <b>مراجعة مكافأة الإحالة</b>\\n━━━━━━━━━━━━━━━━━━\\nالقيمة الحالية: <b>"+fmt(current)+" نقطة</b>\\nالقيمة الجديدة: <b>"+fmt(reward)+" نقطة</b>\\n"+(reward===0?"سيتم تسجيل الإحالات دون إضافة نقاط للمُحيل.":"سيحصل المُحيل على المكافأة المحددة عند نجاح الإحالة.")+"\\n\\nلن تُحفظ القيمة قبل التأكيد النهائي.",{inline_keyboard:[[ {text:"✅ تأكيد حفظ المكافأة",callback_data:"adm_ref_reward_confirm_"+token} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_reward_cancel_"+token} ]]});
+    await send(env,chat,"🧾 <b>مراجعة مكافأة الإحالة</b>\n━━━━━━━━━━━━━━━━━━\nالقيمة الحالية: <b>"+fmt(current)+" نقطة</b>\nالقيمة الجديدة: <b>"+fmt(reward)+" نقطة</b>\n"+(reward===0?"سيتم تسجيل الإحالات دون إضافة نقاط للمُحيل.":"سيحصل المُحيل على المكافأة المحددة عند نجاح الإحالة.")+"\n\nلن تُحفظ القيمة قبل التأكيد النهائي.",{inline_keyboard:[[ {text:"✅ تأكيد حفظ المكافأة",callback_data:"adm_ref_reward_confirm_"+token} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_reward_cancel_"+token} ]]});
     return true;
   }
 
@@ -7029,7 +7029,7 @@ async function handleCallback(env, c, publicOrigin) {
     await clearState(env,id);
     const enabled=(await setting(env,"feat_referrals","0"))==="1";
     const reward=Number(await setting(env,"points_referral_reward","200"));
-    await edit(env,chat,messageId,"👥 <b>إعدادات الإحالات</b>\\n━━━━━━━━━━━━━━━━━━\\nحالة الخدمة: <b>"+(enabled?"مفعّلة":"متوقفة")+"</b>\\nمكافأة الإحالة الحالية: <b>"+fmt(reward)+" نقطة</b>\\n\\nاختر الإجراء المطلوب. لن يتغير أي إعداد قبل شاشة المراجعة والتأكيد.",{inline_keyboard:[
+    await edit(env,chat,messageId,"👥 <b>إعدادات الإحالات</b>\n━━━━━━━━━━━━━━━━━━\nحالة الخدمة: <b>"+(enabled?"مفعّلة":"متوقفة")+"</b>\nمكافأة الإحالة الحالية: <b>"+fmt(reward)+" نقطة</b>\n\nاختر الإجراء المطلوب. لن يتغير أي إعداد قبل شاشة المراجعة والتأكيد.",{inline_keyboard:[
       [{text:"🎁 تعديل مكافأة الإحالة",callback_data:"adm_ref_reward_start"}],
       [{text:enabled?"🔴 إيقاف خدمة الإحالات":"🟢 تفعيل خدمة الإحالات",callback_data:"adm_ref_toggle_start"}],
       [{text:"⬅️ رجوع إلى إدارة النقاط",callback_data:"adm_points_home"}]
@@ -7040,14 +7040,14 @@ async function handleCallback(env, c, publicOrigin) {
     if(!admin)return;
     const current=Number(await setting(env,"points_referral_reward","200"));
     await setState(env,id,"admin_referral_reward_input",{current});
-    await edit(env,chat,messageId,"🎁 <b>تعديل مكافأة الإحالة</b>\\nالقيمة الحالية: <b>"+fmt(current)+" نقطة</b>\\nأرسل عدد النقاط الجديد فقط (من 0 إلى 100,000,000).\\nاكتب 0 لتسجيل الإحالات دون منح مكافأة.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_referral_config"} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_reward_cancel"} ]]});
+    await edit(env,chat,messageId,"🎁 <b>تعديل مكافأة الإحالة</b>\nالقيمة الحالية: <b>"+fmt(current)+" نقطة</b>\nأرسل عدد النقاط الجديد فقط (من 0 إلى 100,000,000).\nاكتب 0 لتسجيل الإحالات دون منح مكافأة.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_referral_config"} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_reward_cancel"} ]]});
     return;
   }
   if(data==="adm_ref_reward_cancel"){
     if(!admin)return;
     await clearState(env,id);
     const enabled=(await setting(env,"feat_referrals","0"))==="1",reward=Number(await setting(env,"points_referral_reward","200"));
-    await edit(env,chat,messageId,"تم إلغاء تعديل مكافأة الإحالة دون حفظ.\\n\\n👥 <b>إعدادات الإحالات</b>\\nالحالة: <b>"+(enabled?"مفعّلة":"متوقفة")+"</b>\\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>",{inline_keyboard:[[ {text:"🎁 تعديل المكافأة",callback_data:"adm_ref_reward_start"} ],[ {text:enabled?"🔴 إيقاف الإحالات":"🟢 تفعيل الإحالات",callback_data:"adm_ref_toggle_start"} ],[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});
+    await edit(env,chat,messageId,"تم إلغاء تعديل مكافأة الإحالة دون حفظ.\n\n👥 <b>إعدادات الإحالات</b>\nالحالة: <b>"+(enabled?"مفعّلة":"متوقفة")+"</b>\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>",{inline_keyboard:[[ {text:"🎁 تعديل المكافأة",callback_data:"adm_ref_reward_start"} ],[ {text:enabled?"🔴 إيقاف الإحالات":"🟢 تفعيل الإحالات",callback_data:"adm_ref_toggle_start"} ],[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});
     return;
   }
   if(data.startsWith("adm_ref_reward_cancel_")){
@@ -7082,7 +7082,7 @@ async function handleCallback(env, c, publicOrigin) {
     const current=(await setting(env,"feat_referrals","0"))==="1",next=current?"0":"1";
     const token=crypto.randomUUID().replace(/-/g,"");
     await setState(env,id,"admin_referral_toggle_review",{token,current,next});
-    await edit(env,chat,messageId,"⚠️ <b>مراجعة تغيير حالة الإحالات</b>\\nالحالة الحالية: <b>"+(current?"مفعّلة":"متوقفة")+"</b>\\nالحالة بعد التأكيد: <b>"+(next==="1"?"مفعّلة":"متوقفة")+"</b>\\n"+(next==="1"?"سيتم إتاحة روابط دعوة الأصدقاء واحتساب الإحالات الجديدة وفق المكافأة الحالية.":"سيتوقف قبول الإحالات الجديدة. لن تُحذف سجلات الإحالات السابقة.")+"\\n\\nهل تؤكد التغيير؟",{inline_keyboard:[
+    await edit(env,chat,messageId,"⚠️ <b>مراجعة تغيير حالة الإحالات</b>\nالحالة الحالية: <b>"+(current?"مفعّلة":"متوقفة")+"</b>\nالحالة بعد التأكيد: <b>"+(next==="1"?"مفعّلة":"متوقفة")+"</b>\n"+(next==="1"?"سيتم إتاحة روابط دعوة الأصدقاء واحتساب الإحالات الجديدة وفق المكافأة الحالية.":"سيتوقف قبول الإحالات الجديدة. لن تُحذف سجلات الإحالات السابقة.")+"\n\nهل تؤكد التغيير؟",{inline_keyboard:[
       [{text:"✅ تأكيد تغيير الحالة",callback_data:"adm_ref_toggle_confirm_"+token}],
       [{text:"❌ إلغاء",callback_data:"adm_ref_toggle_cancel_"+token}]
     ]});
