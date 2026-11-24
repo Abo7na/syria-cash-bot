@@ -5506,7 +5506,9 @@ async function createPointsRedemption(env, userId, pointsAmount, shamDetails, ra
     const current=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
     return {ok:false,error:Number(current?.cached_balance||0)<points?"رصيد النقاط غير كافٍ لإتمام الطلب.":"تعذر تسجيل طلب الاستبدال؛ لم يتم خصم النقاط."};
   }
-  const id=Number(results?.[1]?.meta?.last_row_id||0);
+  const requestRow=await database(env).prepare("SELECT id FROM points_redemptions WHERE admin_note=? AND status='pending' AND ledger_entry_id IS NOT NULL LIMIT 1").bind(internalKey).first();
+  const id=Number(requestRow?.id||0);
+  if(!id) return {ok:false,error:"تم تسجيل الحجز لكن تعذر استرجاع رقم الطلب. راجع الإدارة قبل إعادة المحاولة."};
   await log(env,"points_redemption_submitted","id="+id+";user="+uid+";points="+points+";payout="+payout+";currency=SYP");
   return {ok:true,id,points,payout};
 }
