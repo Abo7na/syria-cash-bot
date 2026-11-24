@@ -6834,7 +6834,7 @@ async function handleCallback(env, c, publicOrigin) {
   if(data==="adm_points_redemptions"){
     if(!admin)return;await clearState(env,id);const view=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
-  const redemptionOpen=data.match(/^adm_ptr_open_(\\d+)$/);
+  const redemptionOpen=data.match(/^adm_ptr_(?:open|ok|no|paid)_(\\d+)$/);
   if(redemptionOpen){
     if(!admin)return;
     const requestId=Number(redemptionOpen[1]);
