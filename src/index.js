@@ -4754,6 +4754,20 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     await send(env,chat,"🧾 <b>مراجعة إنشاء الكود الترويجي</b>\n━━━━━━━━━━━━━━━━━━\nالكود: <code>"+esc(d.code)+"</code>\nالمكافأة: <b>"+fmt(d.reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(d.max_uses)+" استخدام</b>\nالحالة بعد الإنشاء: فعال مبدئياً.\n\nلن يُنشأ الكود قبل ضغط زر التأكيد.",{inline_keyboard:[[ {text:"✅ تأكيد الإنشاء",callback_data:"adm_ppc_confirm"} ],[ {text:"⬅️ تعديل المكافأة",callback_data:"adm_ppc_back_reward"} ],[ {text:"❌ إلغاء",callback_data:"adm_ppc_cancel"} ]]});return true;
   }
 
+  if (st.state === "admin_referral_reward_input" && admin && text) {
+    const raw=normalizeDigits(String(text).trim()).replace(/[٬,]/g,"");
+    const reward=Number(raw);
+    if(!/^\\d+$/.test(raw)||!Number.isSafeInteger(reward)||reward<0||reward>100000000){
+      await send(env,chat,"⚠️ أدخل عدداً صحيحاً من 0 إلى 100,000,000 نقطة. أرسل قيمة المكافأة فقط.",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_ref_reward_cancel"} ]]});
+      return true;
+    }
+    const token=crypto.randomUUID().replace(/-/g,"");
+    await setState(env,id,"admin_referral_reward_review",{token,reward});
+    const current=Number(await setting(env,"points_referral_reward","200"));
+    await send(env,chat,"🧾 <b>مراجعة مكافأة الإحالة</b>\\n━━━━━━━━━━━━━━━━━━\\nالقيمة الحالية: <b>"+fmt(current)+" نقطة</b>\\nالقيمة الجديدة: <b>"+fmt(reward)+" نقطة</b>\\n"+(reward===0?"سيتم تسجيل الإحالات دون إضافة نقاط للمُحيل.":"سيحصل المُحيل على المكافأة المحددة عند نجاح الإحالة.")+"\\n\\nلن تُحفظ القيمة قبل التأكيد النهائي.",{inline_keyboard:[[ {text:"✅ تأكيد حفظ المكافأة",callback_data:"adm_ref_reward_confirm_"+token} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_reward_cancel_"+token} ]]});
+    return true;
+  }
+
   if (st.state === "admin_points_adjust_input" && admin && text) {
     const parts=text.split("|").map(x=>x.trim()), targetId=parts[0]||"", amountText=normalizeDigits(parts[1]||""), reason=parts.slice(2).join("|").trim(), amount=Number(amountText);
     if (!/^\d{1,20}$/.test(targetId) || !/^[+-]\d+$/.test(amountText) || !Number.isSafeInteger(amount) || amount===0 || Math.abs(amount)>1000000000 || reason.length<3 || reason.length>300) {
@@ -5672,7 +5686,7 @@ async function adminPointsView(env) {
     database(env).prepare("SELECT telegram_id,amount_signed,admin_reason,admin_id,created_at FROM points_ledger WHERE operation_type='admin_adjustment' ORDER BY id DESC LIMIT 8").all()
   ]);
   const lines = (recent.results || []).map(r => "• <code>"+esc(r.telegram_id)+"</code> | "+(Number(r.amount_signed)>0?"+":"")+fmt(Number(r.amount_signed))+" | المدير: <code>"+esc(r.admin_id)+"</code> | السبب: "+esc(r.admin_reason)+" | "+esc(r.created_at));
-  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"🎟 إدارة الأكواد الترويجية",callback_data:"adm_points_promo"}],[{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],[{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],[{text:"💸 إعدادات استبدال النقاط",callback_data:"adm_points_redemption_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],[{text:"📤 طلبات الاستبدال",callback_data:"adm_points_redemptions"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
+  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"🎟 إدارة الأكواد الترويجية",callback_data:"adm_points_promo"}],[{text:"👥 إعدادات الإحالات والمكافآت",callback_data:"adm_referral_config"}],[{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],[{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],[{text:"💸 إعدادات استبدال النقاط",callback_data:"adm_points_redemption_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],[{text:"📤 طلبات الاستبدال",callback_data:"adm_points_redemptions"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
 }
 
 async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason) {
@@ -7010,6 +7024,104 @@ async function handleCallback(env, c, publicOrigin) {
   if(promoToggle){
     if(!admin)return;const codeId=Number(promoToggle[1]);await database(env).prepare("UPDATE points_promo_codes SET is_active=CASE WHEN is_active=1 THEN 0 ELSE 1 END WHERE id=?").bind(codeId).run();const row=await database(env).prepare("SELECT code,is_active FROM points_promo_codes WHERE id=?").bind(codeId).first();if(row){await log(env,"points_promo_code_toggle","code_id="+codeId+";code="+row.code+";active="+row.is_active+";admin="+id);}const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
+  if(data==="adm_referral_config"){
+    if(!admin)return;
+    await clearState(env,id);
+    const enabled=(await setting(env,"feat_referrals","0"))==="1";
+    const reward=Number(await setting(env,"points_referral_reward","200"));
+    await edit(env,chat,messageId,"👥 <b>إعدادات الإحالات</b>\\n━━━━━━━━━━━━━━━━━━\\nحالة الخدمة: <b>"+(enabled?"مفعّلة":"متوقفة")+"</b>\\nمكافأة الإحالة الحالية: <b>"+fmt(reward)+" نقطة</b>\\n\\nاختر الإجراء المطلوب. لن يتغير أي إعداد قبل شاشة المراجعة والتأكيد.",{inline_keyboard:[
+      [{text:"🎁 تعديل مكافأة الإحالة",callback_data:"adm_ref_reward_start"}],
+      [{text:enabled?"🔴 إيقاف خدمة الإحالات":"🟢 تفعيل خدمة الإحالات",callback_data:"adm_ref_toggle_start"}],
+      [{text:"⬅️ رجوع إلى إدارة النقاط",callback_data:"adm_points_home"}]
+    ]});
+    return;
+  }
+  if(data==="adm_ref_reward_start"){
+    if(!admin)return;
+    const current=Number(await setting(env,"points_referral_reward","200"));
+    await setState(env,id,"admin_referral_reward_input",{current});
+    await edit(env,chat,messageId,"🎁 <b>تعديل مكافأة الإحالة</b>\\nالقيمة الحالية: <b>"+fmt(current)+" نقطة</b>\\nأرسل عدد النقاط الجديد فقط (من 0 إلى 100,000,000).\\nاكتب 0 لتسجيل الإحالات دون منح مكافأة.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_referral_config"} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_reward_cancel"} ]]});
+    return;
+  }
+  if(data==="adm_ref_reward_cancel"){
+    if(!admin)return;
+    await clearState(env,id);
+    const enabled=(await setting(env,"feat_referrals","0"))==="1",reward=Number(await setting(env,"points_referral_reward","200"));
+    await edit(env,chat,messageId,"تم إلغاء تعديل مكافأة الإحالة دون حفظ.\\n\\n👥 <b>إعدادات الإحالات</b>\\nالحالة: <b>"+(enabled?"مفعّلة":"متوقفة")+"</b>\\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>",{inline_keyboard:[[ {text:"🎁 تعديل المكافأة",callback_data:"adm_ref_reward_start"} ],[ {text:enabled?"🔴 إيقاف الإحالات":"🟢 تفعيل الإحالات",callback_data:"adm_ref_toggle_start"} ],[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});
+    return;
+  }
+  if(data.startsWith("adm_ref_reward_cancel_")){
+    if(!admin)return;
+    const token=data.slice("adm_ref_reward_cancel_".length),st=await getState(env,id);
+    if(!st||st.state!=="admin_referral_reward_review"||st.data?.token!==token)return;
+    await clearState(env,id);
+    await edit(env,chat,messageId,"تم إلغاء التعديل. لم تتغير مكافأة الإحالة.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
+    return;
+  }
+  if(data.startsWith("adm_ref_reward_confirm_")){
+    if(!admin)return;
+    const token=data.slice("adm_ref_reward_confirm_".length),st=await getState(env,id);
+    if(!st||st.state!=="admin_referral_reward_review"||st.data?.token!==token){
+      await edit(env,chat,messageId,"⚠️ انتهت صلاحية خطوة التأكيد أو أن الزر قديم. ابدأ من جديد.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
+      return;
+    }
+    const reward=Number(st.data?.reward);
+    if(!Number.isSafeInteger(reward)||reward<0||reward>100000000){
+      await clearState(env,id);
+      await edit(env,chat,messageId,"⚠️ قيمة المكافأة غير صالحة. لم يتم حفظ أي تغيير.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
+      return;
+    }
+    await putSetting(env,"points_referral_reward",String(reward));
+    await clearState(env,id);
+    await log(env,"referral_reward_config","reward_points="+reward+";admin="+id);
+    await edit(env,chat,messageId,"✅ تم حفظ مكافأة الإحالة: <b>"+fmt(reward)+" نقطة</b>.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
+    return;
+  }
+  if(data==="adm_ref_toggle_start"){
+    if(!admin)return;
+    const current=(await setting(env,"feat_referrals","0"))==="1",next=current?"0":"1";
+    const token=crypto.randomUUID().replace(/-/g,"");
+    await setState(env,id,"admin_referral_toggle_review",{token,current,next});
+    await edit(env,chat,messageId,"⚠️ <b>مراجعة تغيير حالة الإحالات</b>\\nالحالة الحالية: <b>"+(current?"مفعّلة":"متوقفة")+"</b>\\nالحالة بعد التأكيد: <b>"+(next==="1"?"مفعّلة":"متوقفة")+"</b>\\n"+(next==="1"?"سيتم إتاحة روابط دعوة الأصدقاء واحتساب الإحالات الجديدة وفق المكافأة الحالية.":"سيتوقف قبول الإحالات الجديدة. لن تُحذف سجلات الإحالات السابقة.")+"\\n\\nهل تؤكد التغيير؟",{inline_keyboard:[
+      [{text:"✅ تأكيد تغيير الحالة",callback_data:"adm_ref_toggle_confirm_"+token}],
+      [{text:"❌ إلغاء",callback_data:"adm_ref_toggle_cancel_"+token}]
+    ]});
+    return;
+  }
+  if(data.startsWith("adm_ref_toggle_cancel_")){
+    if(!admin)return;
+    const token=data.slice("adm_ref_toggle_cancel_".length),st=await getState(env,id);
+    if(!st||st.state!=="admin_referral_toggle_review"||st.data?.token!==token)return;
+    await clearState(env,id);
+    await edit(env,chat,messageId,"تم إلغاء تغيير حالة الإحالات. لم يتغير الإعداد.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
+    return;
+  }
+  if(data.startsWith("adm_ref_toggle_confirm_")){
+    if(!admin)return;
+    const token=data.slice("adm_ref_toggle_confirm_".length),st=await getState(env,id);
+    if(!st||st.state!=="admin_referral_toggle_review"||st.data?.token!==token){
+      await edit(env,chat,messageId,"⚠️ انتهت صلاحية التأكيد أو أن الزر قديم. ابدأ من جديد.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
+      return;
+    }
+    const current=(await setting(env,"feat_referrals","0"))==="1";
+    if((current?"1":"0")!==String(st.data?.current)){
+      await clearState(env,id);
+      await edit(env,chat,messageId,"⚠️ تغيرت حالة الإحالات منذ بدء العملية. لم يتم تطبيق التغيير؛ افتح الإعدادات مجدداً.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
+      return;
+    }
+    const next=String(st.data?.next);
+    if(!["0","1"].includes(next)||next===(current?"1":"0")){
+      await clearState(env,id);
+      await edit(env,chat,messageId,"⚠️ بيانات التغيير غير صالحة. لم يتم حفظ أي تغيير.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
+      return;
+    }
+    await putSetting(env,"feat_referrals",next);
+    await clearState(env,id);
+    await log(env,"referrals_toggle","enabled="+next+";admin="+id);
+    await edit(env,chat,messageId,(next==="1"?"🟢 تم تفعيل خدمة الإحالات.":"🔴 تم إيقاف خدمة الإحالات. لن تُحذف السجلات السابقة."),{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
+    return;
+  }
+
   if (data === "adm_points_home") {
     if (!admin) return;
     await clearState(env,id);
