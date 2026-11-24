@@ -4711,7 +4711,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     await activity(env,id,"points_topup_submitted","id="+requestId+";amount="+d.payment_amount+";points="+d.points_amount);
     const caption="💳 <b>طلب شحن نقاط جديد #"+requestId+"</b>\nالمستخدم: <code>"+esc(id)+"</code>\nالمبلغ: <b>"+fmt(d.payment_amount)+" ل.س</b>\nالنقاط: <b>"+fmt(d.points_amount)+"</b>\nرقم العملية: <code>"+esc(ref)+"</code>\nالحالة: بانتظار مراجعة الإدارة.";
     const ids=getAdminIds(env);
-    await Promise.allSettled(ids.map(aid=>tg(env,"sendPhoto",{chat_id:aid,photo:proof,caption,parse_mode:"HTML",reply_markup:styledKeyboard({inline_keyboard:[[{text:"✅ اعتماد الشحن #"+requestId,callback_data:"adm_ptu_ok_"+requestId},{text:"❌ رفض الطلب #"+requestId,callback_data:"adm_ptu_no_"+requestId}]]})})));
+    await Promise.allSettled(ids.map(aid=>tg(env,"sendPhoto",{chat_id:aid,photo:proof,caption,parse_mode:"HTML",reply_markup:styledKeyboard({inline_keyboard:[[{text:"🔎 مراجعة الطلب #"+requestId,callback_data:"adm_ptu_view_"+requestId}]]})})));
     await send(env,chat,lang==="en"?"✅ <b>Top-up request #"+requestId+" received</b>\nPayment: <b>"+fmt(d.payment_amount)+" SYP</b>\nRequested points: <b>"+fmt(d.points_amount)+"</b>\nReference: <code>"+esc(ref)+"</code>\nPoints will be added after admin review and payment approval.":"✅ <b>تم استلام طلب شحن النقاط رقم #"+requestId+"</b>\nالمبلغ: <b>"+fmt(d.payment_amount)+" ل.س</b>\nالنقاط المطلوبة: <b>"+fmt(d.points_amount)+" نقطة</b>\nرقم العملية: <code>"+esc(ref)+"</code>\nسيتم إضافة النقاط إلى محفظتك بعد مراجعة الدفع وموافقة الإدارة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
     return true;
   }
@@ -5734,9 +5734,23 @@ async function pointsTopupsAdminView(env) {
   const list = rows.results || [];
   if (!list.length) return { text: "📥 <b>طلبات شحن النقاط</b>\n━━━━━━━━━━━━━━━━━━\nلا توجد طلبات معلقة حالياً.", keyboard: { inline_keyboard: [[{text:"⬅️ رجوع",callback_data:"adm_points_home"}]] } };
   const lines = list.map(x => "• <b>طلب #"+x.id+"</b> | المستخدم: <code>"+esc(x.telegram_id)+"</code>\nالمبلغ: <b>"+fmt(x.payment_amount)+" ل.س</b> | النقاط: <b>"+fmt(x.points_amount)+"</b>\nرقم العملية: <code>"+esc(x.transaction_reference)+"</code> | "+esc(x.created_at||""));
-  const buttons = list.flatMap(x => [[{text:"✅ اعتماد #"+x.id,callback_data:"adm_ptu_ok_"+x.id},{text:"❌ رفض #"+x.id,callback_data:"adm_ptu_no_"+x.id}]]);
+  const buttons = list.map(x => [{text:"🔎 مراجعة الطلب #"+x.id,callback_data:"adm_ptu_view_"+x.id}]);
   buttons.push([{text:"⬅️ رجوع إلى إدارة النقاط",callback_data:"adm_points_home"}]);
-  return { text:"📥 <b>طلبات شحن النقاط المعلقة</b>\n━━━━━━━━━━━━━━━━━━\n"+lines.join("\n\n"), keyboard:{inline_keyboard:buttons} };
+  return { text:"📥 <b>طلبات شحن النقاط المعلقة</b>\n━━━━━━━━━━━━━━━━━━\n"+lines.join("\n\n")+"\n\nاختر طلباً لعرض إثباته ومراجعته خطوة بخطوة.", keyboard:{inline_keyboard:buttons} };
+}
+
+async function pointsTopupReviewView(env, requestId) {
+  const id=Number(requestId);
+  if(!Number.isSafeInteger(id)||id<=0)return {ok:false,error:"رقم الطلب غير صالح."};
+  const row=await database(env).prepare("SELECT id,telegram_id,points_amount,payment_amount,payment_currency,transaction_reference,proof_file_id,created_at FROM points_topups WHERE id=? AND status='pending'").bind(id).first();
+  if(!row)return {ok:false,error:"الطلب غير موجود أو تمت مراجعته مسبقاً."};
+  const text="💳 <b>مراجعة طلب شحن النقاط #"+row.id+"</b>\n━━━━━━━━━━━━━━━━━━\n👤 المستخدم: <code>"+esc(row.telegram_id)+"</code>\n💰 المبلغ المدفوع: <b>"+fmt(row.payment_amount)+" ل.س</b>\n⭐ النقاط المطلوبة: <b>"+fmt(row.points_amount)+"</b>\n🔢 رقم العملية: <code>"+esc(row.transaction_reference)+"</code>\n🕒 تاريخ الطلب: "+esc(row.created_at||"")+"\n\nاختر القرار. لن يتم اعتماد أو رفض الطلب قبل شاشة التأكيد التالية.";
+  const keyboard={inline_keyboard:[
+    [{text:"✅ اختيار اعتماد الشحن",callback_data:"adm_ptu_decide_ok_"+id}],
+    [{text:"❌ اختيار رفض الطلب",callback_data:"adm_ptu_decide_no_"+id}],
+    [{text:"⬅️ العودة إلى قائمة الطلبات",callback_data:"adm_ptu_list"}]
+  ]};
+  return {ok:true,row,text,keyboard};
 }
 
 async function reviewPointsTopup(env, adminId, requestId, decision) {
@@ -7062,27 +7076,88 @@ async function handleCallback(env, c, publicOrigin) {
         [{ text: "❌ إلغاء", callback_data: "adm_pts_service_cancel_" + token }]] });
     return;
   }
-  if (data === "adm_points_topups") {
+  if (data === "adm_points_topups" || data === "adm_ptu_list") {
     if (!admin) return;
-    const pending=await database(env).prepare("SELECT id,telegram_id,points_amount,payment_amount,transaction_reference,proof_file_id FROM points_topups WHERE status='pending' ORDER BY id ASC LIMIT 10").all();
-    await Promise.allSettled((pending.results||[]).filter(x=>x.proof_file_id).map(x=>tg(env,"sendPhoto",{chat_id:id,photo:x.proof_file_id,caption:"💳 <b>إثبات شحن النقاط #"+x.id+"</b>\nالمستخدم: <code>"+esc(x.telegram_id)+"</code>\nالمبلغ: <b>"+fmt(x.payment_amount)+" ل.س</b>\nالنقاط: <b>"+fmt(x.points_amount)+"</b>\nرقم العملية: <code>"+esc(x.transaction_reference)+"</code>",parse_mode:"HTML",reply_markup:styledKeyboard({inline_keyboard:[[{text:"✅ اعتماد #"+x.id,callback_data:"adm_ptu_ok_"+x.id},{text:"❌ رفض #"+x.id,callback_data:"adm_ptu_no_"+x.id}]]})})));
+    await clearState(env,id);
     const view=await pointsTopupsAdminView(env);
-    await edit(env,chat,messageId,view.text,view.keyboard);
-    return;
-  }
-  const topupDecision=data.match(/^adm_ptu_(ok|no)_(\d+)$/);
-  if (topupDecision) {
-    if (!admin) return;
-    const res=await reviewPointsTopup(env,id,Number(topupDecision[2]),topupDecision[1]==="ok"?"approve":"reject");
-    const view=await pointsTopupsAdminView(env);
-    const resultText=(res.ok?(res.status==="approved"?"✅ تم اعتماد الشحن وإضافة النقاط.":"❌ تم رفض طلب الشحن."):"⚠️ "+esc(res.error))+"\n\n"+view.text;
     if(c.message?.photo){
       await tg(env,"editMessageReplyMarkup",{chat_id:chat,message_id:messageId,reply_markup:{inline_keyboard:[]}}).catch(()=>{});
-      await send(env,chat,resultText,view.keyboard);
+      await send(env,chat,view.text,view.keyboard);
     } else {
-      await edit(env,chat,messageId,resultText,view.keyboard);
+      await edit(env,chat,messageId,view.text,view.keyboard);
     }
     return;
+  }
+  const topupView=data.match(/^adm_ptu_view_(\d+)$/);
+  if(topupView){
+    if(!admin)return;
+    const view=await pointsTopupReviewView(env,Number(topupView[1]));
+    if(!view.ok){await clearState(env,id);const list=await pointsTopupsAdminView(env);await edit(env,chat,messageId,"⚠️ "+esc(view.error)+"\n\n"+list.text,list.keyboard);return;}
+    await setState(env,id,"admin_points_topup_review",{request_id:Number(topupView[1]),step:"detail"});
+    if(c.message?.photo){
+      await tg(env,"editMessageReplyMarkup",{chat_id:chat,message_id:messageId,reply_markup:{inline_keyboard:[]}}).catch(()=>{});
+      await send(env,chat,view.text+(view.row.proof_file_id?"\n\n📎 ستظهر صورة إثبات الدفع في رسالة منفصلة.":"\n\n⚠️ لا توجد صورة إثبات مرفقة لهذا الطلب."),view.keyboard);
+    }else{
+      await edit(env,chat,messageId,view.text+(view.row.proof_file_id?"\n\n📎 ستظهر صورة إثبات الدفع في رسالة منفصلة.":"\n\n⚠️ لا توجد صورة إثبات مرفقة لهذا الطلب."),view.keyboard);
+    }
+    if(view.row.proof_file_id){
+      await tg(env,"sendPhoto",{chat_id:chat,photo:view.row.proof_file_id,caption:"📎 إثبات الدفع لطلب #"+view.row.id,parse_mode:"HTML"}).catch(()=>{});
+    }
+    return;
+  }
+  const topupDecision=data.match(/^adm_ptu_decide_(ok|no)_(\d+)$/);
+  if(topupDecision){
+    if(!admin)return;
+    const st=await getState(env,id),requestId=Number(topupDecision[2]);
+    if(!st||st.state!=="admin_points_topup_review"||st.data?.step!=="detail"||Number(st.data?.request_id)!==requestId){
+      const list=await pointsTopupsAdminView(env);await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت صلاحية خطوة المراجعة. افتح الطلب مجدداً من القائمة.\n\n"+list.text,list.keyboard);return;
+    }
+    const view=await pointsTopupReviewView(env,requestId);
+    if(!view.ok){await clearState(env,id);const list=await pointsTopupsAdminView(env);await edit(env,chat,messageId,"⚠️ "+esc(view.error)+"\n\n"+list.text,list.keyboard);return;}
+    const decision=topupDecision[1]==="ok"?"approve":"reject";
+    await setState(env,id,"admin_points_topup_review",{request_id:requestId,step:"confirm",decision});
+    const action=decision==="approve"?"اعتماد الشحن وإضافة "+fmt(view.row.points_amount)+" نقطة إلى محفظة المستخدم":"رفض طلب الشحن دون إضافة نقاط";
+    const keyboard={inline_keyboard:[
+      [{text:decision==="approve"?"✅ تأكيد الاعتماد":"❌ تأكيد الرفض",callback_data:"adm_ptu_confirm"}],
+      [{text:"⬅️ رجوع لتغيير القرار",callback_data:"adm_ptu_back_"+requestId}],
+      [{text:"إلغاء المراجعة",callback_data:"adm_ptu_cancel"}]
+    ]};
+    const summary="⚠️ <b>تأكيد القرار — طلب #"+requestId+"</b>\n━━━━━━━━━━━━━━━━━━\n"+esc(action)+"\nالمستخدم: <code>"+esc(view.row.telegram_id)+"</code>\nالمبلغ: <b>"+fmt(view.row.payment_amount)+" ل.س</b>\nالنقاط: <b>"+fmt(view.row.points_amount)+"</b>\nرقم العملية: <code>"+esc(view.row.transaction_reference)+"</code>\n\nلن يُنفذ القرار إلا بعد الضغط على زر التأكيد.";
+    if(c.message?.photo){await send(env,chat,summary,keyboard);}else{await edit(env,chat,messageId,summary,keyboard);}
+    return;
+  }
+  const topupBack=data.match(/^adm_ptu_back_(\d+)$/);
+  if(topupBack){
+    if(!admin)return;
+    const st=await getState(env,id),requestId=Number(topupBack[1]);
+    if(!st||st.state!=="admin_points_topup_review"||Number(st.data?.request_id)!==requestId||st.data?.step!=="confirm"){
+      await clearState(env,id);const list=await pointsTopupsAdminView(env);await edit(env,chat,messageId,"⚠️ انتهت صلاحية المراجعة.\n\n"+list.text,list.keyboard);return;
+    }
+    await setState(env,id,"admin_points_topup_review",{request_id:requestId,step:"detail"});
+    const view=await pointsTopupReviewView(env,requestId);
+    if(!view.ok){await clearState(env,id);const list=await pointsTopupsAdminView(env);await edit(env,chat,messageId,"⚠️ "+esc(view.error)+"\n\n"+list.text,list.keyboard);return;}
+    await edit(env,chat,messageId,view.text,view.keyboard);return;
+  }
+  if(data==="adm_ptu_cancel"){
+    if(!admin)return;
+    const st=await getState(env,id);
+    if(st?.state==="admin_points_topup_review")await clearState(env,id);
+    const list=await pointsTopupsAdminView(env);await edit(env,chat,messageId,"تم إلغاء المراجعة دون تغيير الطلب.\n\n"+list.text,list.keyboard);return;
+  }
+  if(data==="adm_ptu_confirm"){
+    if(!admin)return;
+    const st=await getState(env,id);
+    if(!st||st.state!=="admin_points_topup_review"||st.data?.step!=="confirm"||!["approve","reject"].includes(st.data?.decision)){
+      await clearState(env,id);const list=await pointsTopupsAdminView(env);await edit(env,chat,messageId,"⚠️ لا توجد مراجعة صالحة للتأكيد.\n\n"+list.text,list.keyboard);return;
+    }
+    const requestId=Number(st.data.request_id),decision=st.data.decision;
+    const fresh=await pointsTopupReviewView(env,requestId);
+    if(!fresh.ok){await clearState(env,id);const list=await pointsTopupsAdminView(env);await edit(env,chat,messageId,"⚠️ "+esc(fresh.error)+"\n\n"+list.text,list.keyboard);return;}
+    const res=await reviewPointsTopup(env,id,requestId,decision);
+    await clearState(env,id);
+    const list=await pointsTopupsAdminView(env);
+    const resultText=(res.ok?(res.status==="approved"?"✅ تم اعتماد الشحن وإضافة النقاط.":"❌ تم رفض طلب الشحن."):"⚠️ "+esc(res.error))+"\n\n"+list.text;
+    await edit(env,chat,messageId,resultText,list.keyboard);return;
   }
   if(data==="adm_points_promo"){
     if(!admin)return;await clearState(env,id);const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;

@@ -963,3 +963,22 @@ K.10. ADMIN POINTS ADJUSTMENT — SEQUENTIAL WIZARD
 - Do not expose the administrative reason to the customer.
 - No schema changes, migrations, cron, polling, background scans or
   external services. All steps are administrator-triggered.
+
+K.11. POINTS TOP-UP REQUEST REVIEW — STEP-BY-STEP
+- New top-up submissions and the pending queue expose a single action to
+  open one request for review; do not place direct approve/reject actions
+  on the queue or send a burst of multiple receipt images.
+- Open one selected pending request, show its details and retrieve only
+  that request's proof on demand. Then let the administrator choose
+  approve or reject, show a separate decision summary and require a
+  final confirmation.
+- Recheck administrator authorization, workflow state, request ID and
+  pending status at each transition and immediately before the existing
+  atomic approval/rejection operation.
+- Back returns to the request details and permits changing the decision;
+  cancel clears only the review state and leaves the request unchanged.
+- Keep the existing bounded pending queue (15 rows) and existing
+  points/ledger mutation logic. Proof retrieval is limited to one
+  selected request per review.
+- No schema changes, migrations, new tables, cron, polling, background
+  scans or external services.
