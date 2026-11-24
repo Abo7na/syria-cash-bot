@@ -79,8 +79,10 @@ Use integer points only unless a later approved requirement changes it.
 - Store inviter, invited user, status, reward amount, and timestamps.
 - Prevent self-referrals, duplicate referrals, repeated rewards, and
   invalid referral codes.
-- Define successful referral qualification explicitly in code and
-  settings; a raw /start click alone must not silently create a reward.
+- Successful referral qualification is the invited user's first-ever
+  /start entry carrying a valid referral deep-link code. On that first
+  entry, record the referral and credit the inviter immediately.
+  A plain /start without a valid referral code does not qualify.
 - Referral feature and referral reward setting must be independently
   configurable.
 - Keep referral records and per-user referral counts available to
