@@ -3,6 +3,18 @@
 -- intentionally fails if the new one-ticket/one-prize constraint is violated;
 -- no historical winner row is discarded or silently reassigned.
 
+-- Abort before any schema change if legacy winners assign one ticket to
+-- multiple prizes in the same campaign. This avoids silently changing history.
+CREATE TABLE raffle_phase2_preflight (ok INTEGER NOT NULL CHECK(ok = 1));
+INSERT INTO raffle_phase2_preflight(ok)
+SELECT CASE WHEN EXISTS (
+  SELECT 1 FROM raffle_winners
+  WHERE ticket_id IS NOT NULL
+  GROUP BY raffle_id, ticket_id
+  HAVING COUNT(*) > 1
+) THEN 0 ELSE 1 END;
+DROP TABLE raffle_phase2_preflight;
+
 ALTER TABLE raffles ADD COLUMN genuine_participant_count INTEGER NOT NULL DEFAULT 0 CHECK(genuine_participant_count >= 0);
 ALTER TABLE raffles ADD COLUMN genuine_tickets_sold INTEGER NOT NULL DEFAULT 0 CHECK(genuine_tickets_sold >= 0);
 ALTER TABLE raffles ADD COLUMN multi_ticket_buyer_count INTEGER NOT NULL DEFAULT 0 CHECK(multi_ticket_buyer_count >= 0);
