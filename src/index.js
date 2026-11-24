@@ -5184,7 +5184,7 @@ async function guardAccess(env, chat, id, chatType, lang, isCallback = false, kn
 async function processReferralStart(env, invitedId, referralCode, lang = "ar") {
   if ((await setting(env, "feat_referrals", "0")) !== "1") return { ok: false, reason: "disabled" };
   const inviterId = String(referralCode || "").trim();
-  if (!/^\\d{1,20}$/.test(inviterId) || inviterId === String(invitedId)) return { ok: false, reason: "invalid" };
+  if (!/^\d{1,20}$/.test(inviterId) || inviterId === String(invitedId)) return { ok: false, reason: "invalid" };
 
   const inviter = await database(env).prepare(
     "SELECT telegram_id FROM users WHERE telegram_id=?"
