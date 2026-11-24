@@ -844,80 +844,158 @@ PHASE 7 / PART 2 — SCHEMA MIGRATION PREPARED (2026-11-24)
 
 
 ================================================================
-K. ADMIN OPERATIONS — BUTTON-DRIVEN, HIERARCHICAL WORKFLOWS
-================================================================
-This is a global interaction rule for every administrative feature in
-Syria Cash. It applies to all existing and future modules, including
-points, referrals, top-ups, redemptions, promotional codes, raffles,
-prizes, ticket operations, announcements, reports, settings and data
-maintenance.
 
-- Every administrative operation must be initiated and controlled
-  through a dedicated button in the existing Telegram admin panel.
-  Administrators must not need to type slash commands, callback payloads,
-  operation names, or command-like text to execute an action.
-- Organize the admin interface hierarchically: a module/menu button opens
-  its relevant actions; an action opens the next required choice or
-  guided input step; each step leads to the next valid step until review
-  and explicit confirmation.
-- Example — create a promotional code:
-  1. Open "إدارة الأكواد".
-  2. Press "إنشاء كود".
-  3. Choose the code category/type using buttons.
-  4. Enter or select the code value through the guided step.
-  5. Set reward amount and usage limit in separate guided steps.
-  6. Review a complete summary.
-  7. Press "تأكيد الإنشاء" to commit, or "إلغاء" to stop.
-  The same pattern applies to campaign creation, prize configuration,
-  publishing, user adjustments, request reviews, resets and other
-  administrative operations.
-- Use buttons for navigation, choices, actions, confirmation, cancellation,
-  retry and return/back behavior. Where a value cannot reasonably be
-  represented by finite buttons (for example a title, description, amount,
-  Telegram ID, channel identifier or custom announcement text), collect
-  that value only after the administrator enters the corresponding
-  dedicated button-driven step. A guided text/value prompt is an input
-  step, not a command interface.
-- Do not expose a single free-form command that performs multiple
-  administrative operations. Do not require the administrator to compose
-  pipe-separated values or undocumented callback data to configure a
-  feature. Any earlier shorthand input examples in this document must be
-  implemented as separate guided fields within the button workflow.
-- Each workflow must validate the current value and administrator
-  permissions at every state-changing callback, preserve the current
-  step/context safely, and reject stale, forged, out-of-order or
-  unauthorized callbacks. Never trust hidden callback data as proof of
-  authorization or as the sole source of operation parameters.
-- Show a review/summary screen before destructive, financial, publication,
-  code-creation or other consequential actions. Require a dedicated final
-  confirmation button. Provide a clear cancel path; destructive actions
-  must state what will be permanently affected.
-- Keep the existing Syria Cash visual conventions, Arabic/English language
-  behavior, inline keyboard patterns, message-editing/navigation style and
-  permission checks. Avoid creating parallel admin panels or unnecessary
-  top-level buttons when an existing module/menu is the correct location.
-- Log completed administrative mutations using the existing audit/admin
-  log conventions, including administrator identity, action, target and
-  timestamp; keep private details out of customer-facing messages.
-- Prefer editing the current Telegram message and using bounded D1 reads
-  and writes. Do not add polling, cron, background scans or extra Telegram
-  messages for each step. A button transition should perform only the
-  minimum work needed for that step; persist workflow state only where
-  required and expire/cancel abandoned flows safely.
-- This rule governs implementation of all admin features, including
-  features already described elsewhere in this architecture. If an older
-  section describes a command-like or combined input format, this section
-  takes precedence: convert it into a sequence of dedicated admin buttons
-  and guided input/confirmation steps.
+================================================================
+K. ADMIN OPERATIONS — BUTTON-DRIVEN, STEP-BY-STEP WIZARDS
+================================================================
+This is a mandatory global interaction rule for every administrative
+feature in Syria Cash, existing and future. It applies to points,
+referrals, top-ups, redemptions, promotional codes, raffles, prizes,
+ticket operations, announcements, reports, settings and data maintenance.
+
+K.1 Button-first interaction is mandatory
+- Every administrative operation must be reachable and initiated from
+  a dedicated button in the existing Telegram admin panel.
+- The administrator must not need slash commands, manually typed
+  callback payloads, command-like text, or a large combined data string.
+- The interface is a sequence of dedicated buttons and guided input
+  prompts. A button opens one operation or one next step; it does not
+  ask the administrator to submit the entire configuration at once.
+- Use buttons for finite choices (type, mode, status, visibility,
+  channel/options where available, and yes/no decisions).
+- When free text or a number is necessary, ask for exactly the current
+  field in its own guided step. Do not combine several unrelated fields
+  in one prompt or ask for a complete configuration in one message.
+- After the current field is validated and accepted, show the next step.
+  The administrator can see which step they are on and what remains.
+
+K.2 Sequential workflow behavior
+- The standard flow is:
+  open module button → choose operation button → complete one field or
+  choice → validate and acknowledge it → continue to the next field →
+  review all collected values → explicit final confirmation.
+- Provide dedicated buttons for Back, Cancel, Continue/Next, Retry where
+  appropriate, and final Confirm. Back returns to the previous step
+  without losing already accepted draft values. Cancel abandons the
+  draft without applying the operation.
+- Keep values as an uncommitted workflow draft while the wizard is in
+  progress. Do not create the final code/campaign, publish, debit,
+  credit, reset or otherwise perform the requested mutation until the
+  final confirmation is pressed.
+- Validate each field immediately (format, allowed range, uniqueness,
+  dependencies and current permissions). Explain the error and request
+  that field again; do not silently skip it or advance with invalid data.
+- If a later choice makes an earlier value invalid, return the admin to
+  the affected step and require correction before review.
+- Expire abandoned drafts safely. A stale, forged, duplicated or
+  out-of-order callback must not advance or commit a workflow.
+- Re-check admin authorization and relevant business state at every
+  state-changing callback, especially at final confirmation. Never rely
+  on callback data alone as authorization or as the source of truth.
+- Use the existing admin message and edit/navigation patterns. Prefer
+  editing the current message instead of sending a new message at every
+  step. Keep D1 reads/writes bounded; persist draft state only where
+  needed for reliable multi-step interaction.
+
+K.3 Example — promotional code creation wizard
+The creation flow must be split into distinct screens/steps, not one
+form or one message containing every code property:
+1. Press "إدارة الأكواد".
+2. Press "إنشاء كود".
+3. Choose the code type/category using dedicated buttons.
+4. Enter the code text/value in its own prompt (or choose generated
+   code if that option is supported).
+5. Choose the reward configuration, then enter the reward amount in
+   its own prompt.
+6. Enter the maximum total successful uses in a separate prompt.
+7. Configure any additional supported rule (for example one redemption
+   per Telegram user) in its own button step.
+8. Review the completed code configuration on a summary screen.
+9. Press "تأكيد إنشاء الكود" to create it, or "رجوع" / "إلغاء".
+Each step must validate its own value before moving forward. The final
+code must not exist as an active/redeemable code before confirmation.
+
+K.4 Example — raffle/campaign creation wizard
+Campaign creation is a complex workflow and must be implemented as a
+guided multi-stage wizard. It must never be a single large form, a
+single message containing all campaign fields, or a free-form command.
+Use a clear progression such as:
+A. Basic campaign details:
+   - Enter campaign title in its own step.
+   - Enter campaign description in its own step.
+   - Configure participation rules/eligibility through separate choices
+     and, only if needed, a dedicated text prompt.
+B. Ticket and sales settings:
+   - Set ticket price in points in its own numeric step.
+   - Set maximum tickets per user in its own numeric step.
+   - Choose whether a total ticket cap applies; if yes, enter that cap
+     in a separate step.
+   - Set sales start and end separately, with guided date/time selection.
+C. Draw and winner settings:
+   - Choose the draw method using explicit buttons (random or
+     administrator-selected), with clear disclosure of the selected mode.
+   - Set the draw date/time in its own guided step.
+   - Choose the prize plan (single prize or multiple prizes).
+   - For each prize, collect its title/description, winner quantity and
+     rank through separate sequential steps. Provide buttons to add
+     another prize or finish prize configuration.
+   - Derive and validate total winner count from the configured prizes.
+D. Announcement settings:
+   - Select the publication channel through buttons/options.
+   - Configure announcement text in its own guided prompt.
+   - Configure each optional display item (participant count, tickets
+     sold, multi-ticket buyers, price and prizes) using separate
+     show/hide buttons or choices.
+E. Review and creation:
+   - Show a complete campaign summary grouped by the stages above.
+   - Allow the admin to go back directly to a stage/field and correct it.
+   - Require a separate final "تأكيد إنشاء المسابقة كمسودة" action.
+   - Creating a draft does not open sales or publish the campaign.
+     Publication and opening sales are separate button-driven workflows,
+     each with its own preview and explicit confirmation.
+The wizard may repeat a bounded sequence for each prize, but each prize
+field is still collected separately. It must not ask the admin to type
+all prizes or campaign settings as a combined string.
+
+K.5 Other operations
+- Apply the same one-step-at-a-time principle to user point adjustments,
+  top-up/redemption review, ticket operations, draw execution, winner
+  notification retries, publication, settings changes and data resets.
+- For example, a point adjustment selects the target user, then asks
+  for the amount, then asks for the private reason, then displays a
+  summary and requires confirmation. A reset selects its category,
+  displays exactly what will be affected, and requires a separate
+  destructive confirmation.
+- Use buttons for navigation, finite options, actions, confirmation,
+  cancellation, retry and return/back behavior. Free-text/number entry
+  is permitted only as the response to the current dedicated input step.
+
+K.6 Security, audit and performance
+- Validate current workflow state, value and administrator permissions
+  at every state-changing callback. Reject stale, forged, duplicated,
+  out-of-order or unauthorized callbacks.
+- Consequential operations (financial mutations, code creation,
+  campaign creation/publication, draws, winner changes and destructive
+  resets) require a review screen and a distinct final confirmation.
+- Back/cancel must not commit partial changes. A failed final operation
+  must not display success or leave a partially applied mutation.
+- Log completed administrative mutations using existing audit/admin log
+  conventions, including administrator identity, action, target and
+  timestamp. Keep private details out of customer-facing messages.
+- Do not introduce polling, cron, background scans, or unnecessary
+  Telegram messages/Cloudflare operations to implement the wizard.
+  Each button transition should do only the minimum work needed.
 
 Implementation acceptance criteria:
 1. Every admin operation has a discoverable button path from the existing
    admin panel.
-2. The operation proceeds in a clear, ordered sequence of buttons and
-   guided input steps.
-3. No slash command or manually composed command string is required.
-4. Invalid, stale, out-of-order and unauthorized actions are rejected.
-5. Consequential changes require a final explicit confirmation.
-6. Back/cancel navigation works without committing partial changes.
-7. The workflow follows existing UI conventions and introduces no
-   unnecessary scheduled or background Cloudflare work.
+2. Each field/choice is collected in its own ordered step; no combined
+   all-fields form or command string is required.
+3. The next step appears only after the current step is valid.
+4. Back, retry and cancel work without committing partial changes.
+5. A complete review and explicit final confirmation precede consequential
+   mutations.
+6. Invalid, stale, duplicated, out-of-order and unauthorized actions are
+   rejected safely.
+7. Existing Syria Cash UI conventions and bounded Cloudflare/D1 usage
+   are preserved.
