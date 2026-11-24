@@ -2542,7 +2542,7 @@ function raffleWizardView(step,draft={}){
     text+="اختر طريقة تحديد الفائز. سيظهر الاختيار بوضوح للمشاركين ولا يجوز وصف التحديد الإداري بأنه سحب عشوائي.";
   }else if(step==="prizes"){
     const prizes=draft.prizes||[];text+="تم إعداد <b>"+prizes.length+"</b> جائزة.\n";
-    for(const p of prizes)text+="• الترتيب "+p.rank+": "+esc(p.title)+" — "+fmt(p.winner_count)+" فائز"+(p.description?" — "+esc(p.description):"")+"\n";
+    for(const p of prizes)text+="• الترتيب "+p.rank+": "+esc(p.title)+" — "+fmt(p.winner_count)+" فائز"+"\n";
     text+="\nأضف جائزة أخرى أو انتقل إلى المراجعة النهائية.";
   }else if(step==="review"){
     const prizes=draft.prizes||[];text+="<b>التفاصيل الأساسية</b>\nالعنوان: "+esc(draft.title)+"\nالوصف: "+esc(draft.description||"—")+"\nسعر التذكرة: "+fmt(draft.price)+" نقطة\nالحد الإجمالي: "+fmt(draft.total)+"\nحد اللاعب: "+fmt(draft.per_user)+"\nبداية البيع: <code>"+esc(draft.starts_at)+"</code>\nنهاية البيع: <code>"+esc(draft.ends_at)+"</code>\nالقناة: <code>"+esc(draft.channel)+"</code>\nطريقة الاختيار: <b>"+(draft.mode==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي")+"</b>\n\n<b>الجوائز</b>\n";
