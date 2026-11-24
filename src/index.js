@@ -2476,7 +2476,8 @@ async function raffleCustomerListView(env, lang = "ar") {
   const en = lang === "en";
   const enabled = (await setting(env, "raffles_enabled", "0")) === "1";
   if (!enabled) return {text: en ? "🎟 Raffles are currently unavailable." : "🎟 المسابقات غير متاحة حالياً.", keyboard: actionBar(lang,{back:"home",cancel:false,includeHome:true})};
-  const rows = await database(env).prepare("SELECT id,title,description,ticket_price_points,max_tickets_total,genuine_tickets_sold,starts_at,ends_at,status FROM raffles WHERE status IN ('published','sales_open') ORDER BY id DESC LIMIT 15").all();
+  const stamp=now();
+  const rows = await database(env).prepare("SELECT id,title,description,ticket_price_points,max_tickets_total,genuine_tickets_sold,starts_at,ends_at,status FROM raffles WHERE status IN ('published','sales_open') AND starts_at<=? AND ends_at>? ORDER BY id DESC LIMIT 15").bind(stamp,stamp).all();
   const list = rows.results || [];
   const buttons = list.map(r => [{text:"🎟 "+String(r.title||"").slice(0,45),callback_data:"raffle_customer_"+r.id}]);
   buttons.push([{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]);
@@ -2488,6 +2489,7 @@ async function raffleCustomerDetailView(env, raffleId, userId, lang = "ar") {
   const en=lang==="en";
   const r=await database(env).prepare("SELECT id,title,description,ticket_price_points,max_tickets_per_user,max_tickets_total,genuine_tickets_sold,starts_at,ends_at,status FROM raffles WHERE id=? AND status IN ('published','sales_open')").bind(raffleId).first();
   if(!r) return null;
+  const salesOpen=!!r.starts_at&&!!r.ends_at&&Date.parse(r.starts_at)<=Date.now()&&Date.parse(r.ends_at)>Date.now()&&(await setting(env,"raffles_enabled","0"))==="1"&&(await setting(env,"raffle_ticket_sales_enabled","0"))==="1";
   const prizes=await database(env).prepare("SELECT prize_rank,title,description,winner_count FROM raffle_prizes WHERE raffle_id=? ORDER BY prize_rank").bind(raffleId).all();
   const mine=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_tickets WHERE raffle_id=? AND telegram_id=? AND is_test=0 AND ticket_type='paid'").bind(raffleId,String(userId)).first();
   const prizeLines=(prizes.results||[]).map(p=>"• "+esc(p.title)+" — "+fmt(p.winner_count)+(en?" winner(s)":" فائز"));
@@ -2498,7 +2500,7 @@ async function raffleCustomerDetailView(env, raffleId, userId, lang = "ar") {
     "\n\n🎁 <b>"+(en?"Prizes":"الجوائز")+"</b>\n"+(prizeLines.join("\n")||(en?"Prizes will be announced.":"سيتم إعلان الجوائز."))+
     "\n\n"+(en?"Sales: ":"البيع: ")+esc(r.starts_at||"—")+" → "+esc(r.ends_at||"—"),
     keyboard:{inline_keyboard:[
-    ...((await setting(env,"raffle_ticket_sales_enabled","0"))==="1"?[[{text:en?"🛒 Buy tickets":"🛒 شراء تذاكر",callback_data:"raffle_buy_"+r.id}]]:[]),
+    ...(salesOpen?[[{text:en?"🛒 Buy tickets":"🛒 شراء تذاكر",callback_data:"raffle_buy_"+r.id}]]:[]),
     [{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],
     [{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]
   ]}};
@@ -6543,6 +6545,7 @@ async function handleCallback(env, c, publicOrigin) {
   }
   const raffleCustomerMatch=data.match(/^raffle_customer_(\d+)$/);
   if(raffleCustomerMatch){
+    if((await setting(env,"raffles_enabled","0"))!=="1"){await clearState(env,id);await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
     await clearState(env,id);const view=await raffleCustomerDetailView(env,Number(raffleCustomerMatch[1]),id,lang);
     if(!view){await edit(env,chat,messageId,lang==="en"?"This raffle is no longer available.":"هذه المسابقة لم تعد متاحة.",(await raffleCustomerListView(env,lang)).keyboard);return;}
     await edit(env,chat,messageId,view.text,view.keyboard);return;
