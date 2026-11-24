@@ -254,3 +254,27 @@ Phase 7 — Future extension hooks for reward codes/free draws and
 At the end of each phase, report changed files, database changes,
 tests performed, remaining limitations, and Cloudflare impact.
 Do not silently move to the next phase.
+
+PHASE 3 IMPLEMENTATION NOTE — 2026-11-24
+Implemented on feature/points-referrals-raffles:
+- Customer points wallet: current balance, total earned/spent, and last 10
+  ledger entries. Customer view reads customer_description only and never
+  selects or renders admin_reason/admin_id.
+- Admin points section: aggregate account/balance summary and recent private
+  administrative adjustments.
+- Admin adjustment workflow: target Telegram ID, signed integer amount,
+  mandatory private reason, preview/confirmation, and permission checks.
+- Balance update and ledger insertion run in one D1 batch. The update is
+  conditional on the resulting balance remaining non-negative; the ledger
+  insert is conditional on that update changing exactly one row.
+- Every adjustment stores admin_id, admin_reason, customer-safe description,
+  and a unique idempotency key; the existing admin log also records the action.
+- No new tables, settings, scheduled jobs, or external requests were added.
+
+Validation status:
+- Static source inspection confirms wallet/menu/callback wiring, admin-only
+  callbacks, preview confirmation, private-field separation, integer checks,
+  non-negative balance guard, and conditional ledger insertion.
+- No configured GitHub Actions workflow/status checks were found for the
+  implementation commit. Runtime Worker and D1 tests have not been run.
+- Not deployed to Cloudflare and not merged to main.
