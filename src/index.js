@@ -2493,16 +2493,18 @@ async function raffleCampaignView(env, raffleId) {
   if(!prizes.length) text+="لم تُضف جوائز بعد.\n";
   for(const p of prizes) text+="• "+esc(p.prize_rank)+". "+esc(p.title)+" — "+fmt(p.winner_count)+" فائز\n";
   const rows=[];
-  if(raffle.status==="draft") rows.push([{text:"➕ إضافة جائزة",callback_data:"adm_raffle_prize_"+raffleId}]);
-  rows.push([{text:"👁 معاينة إعلان المسابقة",callback_data:"adm_raffle_preview_"+raffleId}]);
-  if(raffle.status==="draft"&&raffle.announcement_status==="previewed") rows.push([{text:"📢 نشر الإعلان في القناة",callback_data:"adm_raffle_publish_"+raffleId,style:"success"}]);
+  if(raffle.status==="draft") {
+    rows.push([{text:"➕ إضافة جائزة",callback_data:"adm_raffle_prize_"+raffleId}]);
+    rows.push([{text:"👁 معاينة إعلان المسابقة",callback_data:"adm_raffle_preview_"+raffleId}]);
+    if(raffle.announcement_status==="previewed") rows.push([{text:"📢 نشر الإعلان في القناة",callback_data:"adm_raffle_publish_"+raffleId,style:"success"}]);
+  }
   rows.push([{text:"⬅️ قائمة المسابقات",callback_data:"adm_raffles"}]);
   return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows},raffle,prizes};
 }
 function raffleAnnouncementText(raffle, prizes) {
   const prizeText=prizes.map((p,i)=>(i+1)+". "+p.title+" — "+p.winner_count+" فائز").join("\n");
   const template=String(raffle.announcement_template||"").trim()||"🎟 <b>{title}</b>\n{description}\n\n🎁 <b>الجوائز</b>\n{prizes}\n\n💳 سعر التذكرة: <b>{ticket_price} نقطة</b>\n👥 المشاركون: <b>{participants}</b>\n🎫 التذاكر المباعة: <b>{tickets_sold}</b>\n\nآلية الاختيار: <b>{selection_method}</b>\nتبدأ المبيعات: {starts_at}\nتنتهي: {ends_at}";
-  const v={title:esc(raffle.title),description:esc(raffle.description||""),prizes:esc(prizeText),ticket_price:fmt(raffle.ticket_price_points),participants:fmt(raffle.genuine_participant_count||0),tickets_sold:fmt(raffle.genuine_tickets_sold||0),multi_ticket_buyers:fmt(raffle.multi_ticket_buyer_count||0),selection_method:raffle.mode==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي حقيقي",starts_at:esc(raffle.starts_at||"—"),ends_at:esc(raffle.ends_at||"—")};
+  const v={title:esc(raffle.title),description:esc(raffle.description||""),prizes:raffle.show_prizes===0?"":esc(prizeText),ticket_price:raffle.show_ticket_price===0?"":fmt(raffle.ticket_price_points),participants:raffle.show_participant_count===0?"":fmt(raffle.genuine_participant_count||0),tickets_sold:raffle.show_tickets_sold===0?"":fmt(raffle.genuine_tickets_sold||0),multi_ticket_buyers:raffle.show_multi_ticket_buyers===0?"":fmt(raffle.multi_ticket_buyer_count||0),selection_method:raffle.mode==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي حقيقي",starts_at:esc(raffle.starts_at||"—"),ends_at:esc(raffle.ends_at||"—")};
   return template.replace(/\{(title|description|prizes|ticket_price|participants|tickets_sold|multi_ticket_buyers|selection_method|starts_at|ends_at)\}/g,(_,k)=>v[k]);
 }
 
@@ -6917,10 +6919,12 @@ async function handleCallback(env, c, publicOrigin) {
     const rid=Number(rpub[1]),v=await raffleCampaignView(env,Number(rpub[1]));
     if(!v||v.raffle.status!=="draft"||v.raffle.announcement_status!=="previewed"||!v.raffle.announcement_previewed_at||!v.prizes.length){await edit(env,chat,messageId,"⚠️ لا يمكن النشر قبل إضافة الجوائز وحفظ المعاينة.",v?.keyboard||(await raffleAdminView(env)).keyboard);return;}
     if(!Number.isFinite(Date.parse(v.raffle.starts_at||""))||!Number.isFinite(Date.parse(v.raffle.ends_at||""))||Date.parse(v.raffle.ends_at)<=Date.parse(v.raffle.starts_at)||!v.raffle.channel_id){await edit(env,chat,messageId,"⚠️ مواعيد المسابقة أو معرف القناة غير صالح.",v.keyboard);return;}
+    const claimed=await database(env).prepare("UPDATE raffles SET channel_message_id=-1 WHERE id=? AND status='draft' AND announcement_status='previewed' AND channel_message_id IS NULL").bind(rid).run();
+    if(!claimed.meta?.changes){await edit(env,chat,messageId,"⚠️ سبق بدء عملية نشر لهذا الإعلان أو أن حالته تغيرت. راجع القناة وسجل المسابقة قبل أي محاولة أخرى.",v.keyboard);return;}
     try{
       const post=await tg(env,"sendMessage",{chat_id:v.raffle.channel_id,text:safeHtmlSlice(raffleAnnouncementText(v.raffle,v.prizes),3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:styledKeyboard({inline_keyboard:[[{text:"🎟 فتح البوت",url:await botLink(env)}]]})});
-      const mid=Number(post?.result?.message_id||post?.message_id||0);
-      const saved=await database(env).prepare("UPDATE raffles SET status='published',published_at=?,channel_message_id=?,announcement_status='published' WHERE id=? AND status='draft' AND announcement_status='previewed' AND channel_message_id IS NULL").bind(now(),mid||null,rid).run();
+      const mid=Number(post?.message_id||0);
+      const saved=await database(env).prepare("UPDATE raffles SET status='published',published_at=?,channel_message_id=?,announcement_status='published' WHERE id=? AND status='draft' AND announcement_status='previewed' AND channel_message_id=-1").bind(now(),mid||null,rid).run();
       if(!saved.meta?.changes){await log(env,"raffle_publish_needs_review","raffle_id="+rid+";admin="+id+";message_id="+mid).catch(()=>{});await edit(env,chat,messageId,"⚠️ أُرسل الإعلان لكن تعذّر تأكيد حفظه في قاعدة البيانات. لا تعاود النشر قبل مراجعة القناة.",v.keyboard);return;}
       await log(env,"raffle_announcement_published","raffle_id="+rid+";admin="+id+";message_id="+mid);
       const updated=await raffleCampaignView(env,rid);
