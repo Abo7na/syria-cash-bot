@@ -3947,13 +3947,13 @@ async function adminFeaturesView(env) {
     rows.push(pair);
   }
   rows.push([
-    { text: "✅ تفعيل الكل", callback_data: "adm_feat_all_1" },
-    { text: "❌ تعطيل الكل", callback_data: "adm_feat_all_0" }
+    { text: "✅ تفعيل بقية الميزات", callback_data: "adm_feat_all_1" },
+    { text: "❌ تعطيل بقية الميزات", callback_data: "adm_feat_all_0" }
   ]);
   rows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
 
   return {
-    text: "🎛 <b>التحكم بتفعيل وتعطيل أزرار وميزات البوت</b>\n━━━━━━━━━━━━━━━━━━\nاضغط على أي زر لتبديل حالته فوراً (✅ مفعّل | ❌ معطّل):\n\n<i>عند تعطيل أي زر سيختفي من قوائم المستخدمين، ويمكنك إعادة تفعيله في أي وقت.</i>",
+    text: "🎛 <b>التحكم بتفعيل وتعطيل أزرار وميزات البوت</b>\n━━━━━━━━━━━━━━━━━━\nاضغط على أي زر لفتح إجراء التفعيل أو التعطيل. تغييرات الإحالات تتطلب مراجعة وتأكيداً مستقلاً.\n\n<i>التفعيل الجماعي يشمل بقية الميزات فقط، أما الإحالات فتُدار من معالجها المستقل.</i>",
     keyboard: { inline_keyboard: rows }
   };
 }
@@ -7330,7 +7330,7 @@ async function handleCallback(env, c, publicOrigin) {
     if(key==="referrals"){
       const current=(await setting(env,"feat_referrals","0"))==="1",next=current?"0":"1",token=crypto.randomUUID().replace(/-/g,"");
       await setState(env,id,"admin_referral_toggle_review",{token,current,next});
-      await edit(env,chat,messageId,"⚠️ <b>مراجعة تغيير حالة الإحالات</b>\\nالحالة الحالية: <b>"+(current?"مفعّلة":"متوقفة")+"</b>\\nالحالة بعد التأكيد: <b>"+(next==="1"?"مفعّلة":"متوقفة")+"</b>\\n\\nلن يتغير الإعداد قبل التأكيد النهائي.",{inline_keyboard:[[ {text:"✅ تأكيد",callback_data:"adm_ref_toggle_confirm_"+token} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_toggle_cancel_"+token} ]]});
+      await edit(env,chat,messageId,"⚠️ <b>مراجعة تغيير حالة الإحالات</b>\nالحالة الحالية: <b>"+(current?"مفعّلة":"متوقفة")+"</b>\nالحالة بعد التأكيد: <b>"+(next==="1"?"مفعّلة":"متوقفة")+"</b>\n\nلن يتغير الإعداد قبل التأكيد النهائي.",{inline_keyboard:[[ {text:"✅ تأكيد",callback_data:"adm_ref_toggle_confirm_"+token} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_toggle_cancel_"+token} ]]});
       return;
     }
     const cur = await isFeatureEnabled(env, key);
@@ -7345,7 +7345,7 @@ async function handleCallback(env, c, publicOrigin) {
   if (data === "adm_feat_all_1" || data === "adm_feat_all_0") {
     const next = data.endsWith("_1") ? "1" : "0";
     await database(env).batch(
-      Object.keys(FEATURES).map(k =>
+      Object.keys(FEATURES).filter(k => k !== "referrals").map(k =>
         database(env).prepare(`
           INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
           ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
