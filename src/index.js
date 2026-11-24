@@ -6347,6 +6347,8 @@ async function handleCallback(env, c, publicOrigin) {
   }
   if (data === "adm_points_topups") {
     if (!admin) return;
+    const pending=await database(env).prepare("SELECT id,telegram_id,points_amount,payment_amount,transaction_reference,proof_file_id FROM points_topups WHERE status='pending' ORDER BY id ASC LIMIT 10").all();
+    await Promise.allSettled((pending.results||[]).filter(x=>x.proof_file_id).map(x=>tg(env,"sendPhoto",{chat_id:id,photo:x.proof_file_id,caption:"💳 <b>إثبات شحن النقاط #"+x.id+"</b>\\nالمستخدم: <code>"+esc(x.telegram_id)+"</code>\\nالمبلغ: <b>"+fmt(x.payment_amount)+" ل.س</b>\\nالنقاط: <b>"+fmt(x.points_amount)+"</b>\\nرقم العملية: <code>"+esc(x.transaction_reference)+"</code>",parse_mode:"HTML",reply_markup:styledKeyboard({inline_keyboard:[[{text:"✅ اعتماد #"+x.id,callback_data:"adm_ptu_ok_"+x.id},{text:"❌ رفض #"+x.id,callback_data:"adm_ptu_no_"+x.id}]]})})));
     const view=await pointsTopupsAdminView(env);
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
