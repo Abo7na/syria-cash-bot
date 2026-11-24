@@ -5301,6 +5301,47 @@ async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason
   await log(env,"points_admin_adjustment","target="+uid+";amount="+delta+";admin="+adminId+";reason="+why);
   return {ok:true};
 }
+
+async function pointsTopupsAdminView(env) {
+  const rows = await database(env).prepare("SELECT id,telegram_id,points_amount,payment_amount,transaction_reference,created_at FROM points_topups WHERE status='pending' ORDER BY id ASC LIMIT 15").all();
+  const list = rows.results || [];
+  if (!list.length) return { text: "📥 <b>طلبات شحن النقاط</b>\\n━━━━━━━━━━━━━━━━━━\\nلا توجد طلبات معلقة حالياً.", keyboard: { inline_keyboard: [[{text:"⬅️ رجوع",callback_data:"adm_points_home"}]] } };
+  const lines = list.map(x => "• <b>طلب #"+x.id+"</b> | المستخدم: <code>"+esc(x.telegram_id)+"</code>\\nالمبلغ: <b>"+fmt(x.payment_amount)+" ل.س</b> | النقاط: <b>"+fmt(x.points_amount)+"</b>\\nرقم العملية: <code>"+esc(x.transaction_reference)+"</code> | "+esc(x.created_at||""));
+  const buttons = list.flatMap(x => [[{text:"✅ اعتماد #"+x.id,callback_data:"adm_ptu_ok_"+x.id},{text:"❌ رفض #"+x.id,callback_data:"adm_ptu_no_"+x.id}]]);
+  buttons.push([{text:"⬅️ رجوع إلى إدارة النقاط",callback_data:"adm_points_home"}]);
+  return { text:"📥 <b>طلبات شحن النقاط المعلقة</b>\\n━━━━━━━━━━━━━━━━━━\\n"+lines.join("\\n\\n"), keyboard:{inline_keyboard:buttons} };
+}
+
+async function reviewPointsTopup(env, adminId, requestId, decision) {
+  const id = Number(requestId);
+  if (!Number.isSafeInteger(id) || id <= 0 || !["approve","reject"].includes(decision)) return {ok:false,error:"بيانات الطلب غير صالحة."};
+  const row = await database(env).prepare("SELECT * FROM points_topups WHERE id=? AND status='pending'").bind(id).first();
+  if (!row) return {ok:false,error:"الطلب غير موجود أو تمت مراجعته مسبقاً."};
+  const stamp = now();
+  if (decision === "reject") {
+    const res = await database(env).prepare("UPDATE points_topups SET status='rejected',admin_id=?,reviewed_at=? WHERE id=? AND status='pending'").bind(String(adminId),stamp,id).run();
+    if (!res.meta?.changes) return {ok:false,error:"تم التعامل مع الطلب مسبقاً."};
+    await log(env,"points_topup_rejected","id="+id+";user="+row.telegram_id+";admin="+adminId);
+    try { await send(env,row.telegram_id,"❌ تم رفض طلب شحن النقاط رقم #"+id+". إذا كنت ترى أن هناك خطأ، يرجى التواصل مع الإدارة."); } catch {}
+    return {ok:true,status:"rejected"};
+  }
+  const results = await database(env).batch([
+    database(env).prepare("UPDATE points_topups SET status='approved',admin_id=?,reviewed_at=? WHERE id=? AND status='pending'").bind(String(adminId),stamp,id),
+    database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) SELECT telegram_id FROM points_topups WHERE id=? AND status='approved' AND reviewed_at=?").bind(id,stamp),
+    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+(SELECT points_amount FROM points_topups WHERE id=?),updated_at=? WHERE telegram_id=(SELECT telegram_id FROM points_topups WHERE id=?) AND EXISTS(SELECT 1 FROM points_topups WHERE id=? AND status='approved' AND reviewed_at=? AND ledger_entry_id IS NULL)").bind(id,stamp,id,id,stamp),
+    database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key,created_at) SELECT telegram_id,points_amount,'credit','sham_cash_topup',CAST(id AS TEXT),'شحن نقاط عبر شام كاش','points_topup:'||id,? FROM points_topups WHERE id=? AND status='approved' AND reviewed_at=? AND ledger_entry_id IS NULL AND changes()=1").bind(stamp,id,stamp),
+    database(env).prepare("UPDATE points_topups SET ledger_entry_id=last_insert_rowid() WHERE id=? AND status='approved' AND reviewed_at=? AND ledger_entry_id IS NULL AND changes()=1").bind(id,stamp)
+  ]);
+  const claimed = Number(results?.[0]?.meta?.changes || 0) === 1;
+  const balanceChanged = Number(results?.[2]?.meta?.changes || 0) === 1;
+  const ledgerInserted = Number(results?.[3]?.meta?.changes || 0) === 1;
+  const linked = Number(results?.[4]?.meta?.changes || 0) === 1;
+  if (!claimed || !balanceChanged || !ledgerInserted || !linked) return {ok:false,error:"تعذر اعتماد الطلب بالكامل. راجع الطلب وسجل النقاط قبل إعادة المحاولة."};
+  await log(env,"points_topup_approved","id="+id+";user="+row.telegram_id+";points="+row.points_amount+";amount="+row.payment_amount+";admin="+adminId);
+  try { await send(env,row.telegram_id,"🎉 <b>تم تأكيد شحن النقاط بنجاح!</b>\\nتمت إضافة <b>"+fmt(row.points_amount)+" نقطة</b> إلى محفظتك مقابل "+fmt(row.payment_amount)+" ل.س."); } catch {}
+  return {ok:true,status:"approved"};
+}
+
 async function referralsView(env, userId, lang = "ar") {
   const en = lang === "en";
   const enabled = (await setting(env, "feat_referrals", "0")) === "1";
