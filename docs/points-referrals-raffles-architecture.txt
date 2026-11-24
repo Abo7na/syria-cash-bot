@@ -1,0 +1,810 @@
+SYRIA CASH — POINTS, REFERRALS, TOP-UPS, REDEMPTIONS & RAFFLES
+Architecture Reference
+Version: 1.0
+Status: Approved functional scope; implementation is phased
+
+================================================================
+0. PURPOSE AND IMPLEMENTATION RULES
+================================================================
+This document is the reference architecture for adding the points,
+referrals, Sham Cash points top-up, points-to-money redemption, and
+raffle features to the existing Syria Cash Telegram bot.
+
+The existing application is a Cloudflare Worker using D1 and Telegram
+Bot API. Extend the existing architecture; do not create a parallel
+worker, database, polling loop, cron task, or external paid service.
+
+Before every implementation operation:
+1. Re-read the relevant section of this document.
+2. Inspect the current code and database schema.
+3. Check whether an equivalent feature already exists.
+4. Implement only the current phase.
+5. Run available static/syntax checks and inspect the diff.
+6. Do not proceed to the next phase if the current phase has an error.
+
+Preserve the existing Syria Cash interface: current colors, button
+styles, inline keyboard conventions, Arabic/English language behavior,
+navigation/back patterns, message editing style, and professional
+wording. Never redesign existing screens unnecessarily.
+
+Do not expose private administrative notes, adjustment reasons,
+administrator identities, internal raffle configuration, or test data
+to customers.
+
+================================================================
+1. POINTS WALLET
+================================================================
+Each Telegram user has an independent points account and transaction
+history.
+
+Points sources:
+- Referral rewards, with the reward amount controlled by an admin.
+- Sham Cash top-ups, only after admin approval.
+- Admin adjustments, with a private reason and administrator identity.
+- Future promotional/reward codes and free campaigns.
+
+Points uses:
+- Raffle tickets, when ticket purchase is enabled.
+- Points-to-money redemption through Sham Cash, when enabled.
+- Future rewards and benefits.
+
+The customer-facing wallet shows only customer-appropriate data:
+available balance, total earned/spent where appropriate, referral
+count, and visible transaction descriptions. It must never show
+internal adjustment reasons or administrator identity.
+
+The ledger is the source of truth. Do not directly overwrite balances
+as the normal accounting mechanism. Every credit/debit is an immutable
+ledger entry. Balance changes must be atomic and protected against
+duplicate processing. Administrative corrections are new compensating
+ledger entries, not edits/deletes of old entries.
+
+Suggested core tables:
+- points_accounts: telegram_id (unique), cached_balance, created_at,
+  updated_at.
+- points_ledger: id, telegram_id, amount_signed, operation_type,
+  source_type, source_id, customer_description, admin_reason,
+  admin_id, idempotency_key (unique), created_at.
+- referrals: id, inviter_telegram_id, invited_telegram_id (unique),
+  referral_code, status, reward_points, qualified_at, rewarded_at,
+  created_at.
+Use integer points only unless a later approved requirement changes it.
+
+================================================================
+2. REFERRALS
+================================================================
+- Each user can share a Telegram deep link with a unique referral code.
+- The inviter receives the admin-configured number of points for each
+  successful referral.
+- Store inviter, invited user, status, reward amount, and timestamps.
+- Prevent self-referrals, duplicate referrals, repeated rewards, and
+  invalid referral codes.
+- Successful referral qualification is the invited user's first-ever
+  /start entry carrying a valid referral deep-link code. On that first
+  entry, record the referral and credit the inviter immediately.
+  A plain /start without a valid referral code does not qualify.
+- Referral feature and referral reward setting must be independently
+  configurable.
+- Keep referral records and per-user referral counts available to
+  customer and admin views with appropriate privacy filtering.
+
+================================================================
+3. SHAM CASH POINTS TOP-UP
+================================================================
+- Top-up can be independently enabled/disabled by admin.
+- Admin sets a minimum top-up payment amount; requests below it are rejected
+  before creation. The minimum is configurable independently from redemption.
+- Admin configures packages or conversion price/rate.
+- User creates a top-up request, receives payment instructions, and
+  submits the Sham Cash transaction reference and required evidence.
+- Store request status: pending, approved, rejected, cancelled.
+- Admin reviews and approves/rejects requests from the existing admin
+  panel conventions.
+- Credit points only after successful approval.
+- Enforce unique transaction references and idempotent approval.
+- A request may never credit points twice.
+- Keep payment review notes and admin identity private.
+- Reuse existing Sham Cash configuration and receipt/payment patterns
+  where safe; do not interfere with existing currency exchange flows.
+
+Suggested table:
+- points_topups: id, telegram_id, package_id, points_amount,
+  payment_amount, payment_currency, transaction_reference,
+  proof_file_id, status, admin_id, admin_note, created_at,
+  reviewed_at, ledger_entry_id.
+
+================================================================
+4. POINTS-TO-MONEY REDEMPTION
+================================================================
+- Independently enabled/disabled by admin.
+- Admin sets a minimum redemption amount (in points) independently from
+  the minimum top-up payment amount.
+- Admin configures the points-to-money conversion rate and supported
+  payout currency/maximum values.
+- User submits a redemption request and Sham Cash receiving details.
+- Store request status: pending, approved, rejected, paid/cancelled.
+- Reserve or debit points atomically when the request is accepted into
+  review; restore them exactly once if rejected/cancelled according
+  to the approved policy.
+- A request must not be paid twice.
+- Admin confirms actual payout before marking paid.
+- Keep internal notes and administrator identity hidden from customer.
+- Clearly show customer-facing request status and amount.
+
+Suggested table:
+- points_redemptions: id, telegram_id, points_amount, payout_amount,
+  payout_currency, conversion_rate, sham_cash_details, status, admin_id,
+  admin_note, created_at, reviewed_at, paid_at, ledger_entry_id, request_key.
+  request_key is unique per submission and protected by a partial unique
+  index so retries and concurrent callbacks cannot reserve points twice.
+
+================================================================
+5. RAFFLES
+================================================================
+- Raffle feature can be enabled/disabled.
+- Ticket purchases can be enabled/disabled independently.
+- Admin sets ticket price in points, ticket limits, opening/closing
+  times, prize details, and winner count.
+- Each ticket has a unique identifier and is linked to a user and
+  raffle. Points are debited exactly once for each successful ticket.
+- Support historical raffle records, participants, tickets, winners,
+  and published results.
+- Support future free tickets, free draws, reward codes, multiple
+  prizes, and multiple winners without redesigning the points ledger.
+- Test participants are clearly isolated as test records and cannot
+  accidentally enter a production draw.
+- Support an admin-selected winner mode as a separately configured
+  draw mode. Do not describe a preselected outcome as a random draw.
+  The customer-facing published information must not falsely claim a
+  random selection when the winner was administratively selected.
+- Random draws must use secure randomness, persist the draw result,
+  and prevent a second draw from silently replacing the first result.
+- Store private configuration separately from customer-facing
+  published result data.
+
+Suggested tables:
+- raffles: id, title, description, prize_json, ticket_price_points,
+  max_tickets_per_user, max_tickets_total, winner_count, mode,
+  status, starts_at, ends_at, created_by, created_at, drawn_at,
+  published_at.
+- raffle_tickets: id, raffle_id, telegram_id, ticket_number,
+  points_cost, ticket_type, is_test, ledger_entry_id, created_at.
+- raffle_winners: id, raffle_id, telegram_id, ticket_id, prize_rank,
+  selection_method, created_at.
+- raffle_audit: id, raffle_id, admin_id, action, private_details,
+  created_at.
+
+================================================================
+6. ADMIN CONTROL MATRIX
+================================================================
+Every major feature has an independent enable/disable control:
+- Referrals.
+- Referral reward amount.
+- Points top-ups via Sham Cash.
+- Points-to-money redemption via Sham Cash.
+- Points conversion rate.
+- Raffles.
+- Ticket purchases.
+- Raffle ticket price and limits, per-user/total caps, and sales/draw dates.
+- Prize plan: one or multiple prizes, winner quantity per prize, and draw mode.
+- Ticket code generation, customer ticket history, purchase delivery status.
+- Campaign preview/publication to the configured channel and publication retries.
+- Winner-only private notifications, delivery status and retry controls.
+- Test participant management and strict test/production isolation.
+
+Admin can:
+- Search users and view their points/referral summaries.
+- Add/deduct points with mandatory private reason.
+- Review top-up and redemption requests.
+- Configure packages, conversion rates, minimum top-up payment amount,
+  minimum points redemption amount, and limits.
+- Create promotional points codes and set each code's points reward,
+  maximum total successful uses, and active/disabled status. Each Telegram
+  user may redeem a given code only once; total successful redemptions
+  must never exceed the admin-set maximum, including concurrent attempts.
+  Record each redemption and enforce both limits atomically in the database.
+- Create/manage raffles, prizes, ticket prices and participants.
+- Review previous draws and published results.
+
+Every admin operation must be logged with admin identity, action,
+target, reason/details, and timestamp. Private admin information must
+not appear in customer views.
+
+================================================================
+7. CUSTOMER EXPERIENCE
+================================================================
+Add entry points using the existing home/menu and hub patterns:
+- My points wallet.
+- Invite friends / referral link.
+- Points top-up.
+- Redeem points for money.
+- Current raffles / my tickets (with persistent ticket codes) / personal winning history.
+- A private notification containing ticket code and prize for winners only; no losing-user notification.
+- Redeem promotional points codes, when the code feature is enabled.
+
+Use the existing Arabic and English language system. All buttons,
+back/cancel actions, confirmation messages, and status wording should
+match current Syria Cash design conventions.
+
+Disabled features must be hidden or return the existing standard
+feature-disabled message. Never allow a disabled feature to be
+accessed by crafting callback data directly.
+
+================================================================
+8. SECURITY, ACCOUNTING & PERFORMANCE
+================================================================
+- Use parameterized D1 queries only.
+- Validate all numeric inputs, limits, identifiers, and state data.
+- Use unique constraints and idempotency keys for financial/points
+  mutations.
+- Use atomic conditional updates / D1 batch transactions where
+  supported to prevent double spending and double credit.
+- Never trust customer-submitted payment proof without admin review.
+- Never allow test users/tickets into production draws.
+- Never delete ledger history as part of ordinary user cleanup.
+- Restrict admin callbacks and actions using the existing admin check.
+- Add only necessary indexes.
+- No polling loops, frequent scheduled checks, or per-user background
+  scans. Process events when the user/admin performs an action.
+- Batch related D1 operations and use existing settings cache.
+- Avoid unnecessary Cloudflare Worker invocations and external APIs.
+
+================================================================
+9. PHASED IMPLEMENTATION PLAN
+================================================================
+Phase 0 — Architecture reference and feature inventory.
+Phase 1 — Database foundation: accounts, ledger, referrals, request
+          tables, raffle tables, settings/defaults, indexes. No UI yet.
+Phase 2 — Referral deep links, qualification, reward credit, user
+          referral history. Qualification is the invitee's first-ever
+          /start carrying ref_<inviter Telegram ID>. Implemented on the
+          feature branch; feature remains disabled by default.
+Phase 3 — Customer points wallet and admin point adjustments/audit.
+Phase 4 — Sham Cash points top-up requests and admin review.
+Phase 5 — Points-to-money redemption and admin payout workflow, including
+          admin-configured minimum redemption points.
+Phase 6 — Promotional points codes: admin creation, reward amount, maximum
+          total uses, one redemption per Telegram user, atomic usage limits,
+          and redemption history.
+Phase 7 — Raffle campaign creation and preview, channel announcement,
+          configurable prize plan and winner quantities, secure unique ticket
+          codes, atomic multi-ticket purchases, customer ticket history,
+          weighted-by-ticket random draws without replacement, admin-selected
+          draw mode, winner-only private prize notifications, delivery retries,
+          test data isolation, results and admin controls.
+Phase 8 — Future extension hooks for free draws and full regression review.
+
+At the end of each phase, report changed files, database changes,
+tests performed, remaining limitations, and Cloudflare impact.
+Do not silently move to the next phase.
+
+PHASE 3 IMPLEMENTATION NOTE — 2026-11-24
+Implemented on feature/points-referrals-raffles:
+- Customer points wallet: current balance, total earned/spent, and last 10
+  ledger entries. Customer view reads customer_description only and never
+  selects or renders admin_reason/admin_id.
+- Admin points section: aggregate account/balance summary and recent private
+  administrative adjustments.
+- Admin adjustment workflow: target Telegram ID, signed integer amount,
+  mandatory private reason, preview/confirmation, and permission checks.
+- Balance update and ledger insertion run in one D1 batch. The update is
+  conditional on the resulting balance remaining non-negative; the ledger
+  insert is conditional on that update changing exactly one row.
+- Every adjustment stores admin_id, admin_reason, customer-safe description,
+  and a unique idempotency key; the existing admin log also records the action.
+- No new tables, settings, scheduled jobs, or external requests were added.
+
+Validation status:
+- Static source inspection confirms wallet/menu/callback wiring, admin-only
+  callbacks, preview confirmation, private-field separation, integer checks,
+  non-negative balance guard, and conditional ledger insertion.
+- No configured GitHub Actions workflow/status checks were found for the
+  implementation commit. Runtime Worker and D1 tests have not been run.
+- Not deployed to Cloudflare and not merged to main.
+
+
+ADDITIONAL APPROVED REQUIREMENTS — 2026-11-24
+- Admin-configurable minimum top-up payment amount and minimum points
+  redemption amount are separate settings.
+- Promotional points codes are an admin-managed feature. Each code defines
+  its reward points and maximum successful redemptions. A Telegram user can
+  redeem the same code only once. The global maximum must be enforced
+  atomically under concurrent requests. Admin can enable/disable codes and
+  inspect usage. Code creation and redemption are covered in Phase 6.
+
+
+PHASE 4 IMPLEMENTATION NOTE — 2026-11-24
+Implemented on feature/points-referrals-raffles:
+- Sham Cash points top-up reuses the existing points_topups table and unique
+  transaction-reference index; no new table was added.
+- Admin-configurable integer rate: points awarded per 1,000 SYP, plus a
+  separate minimum top-up payment amount in SYP. Both settings default to
+  zero; top-ups remain disabled until configured and explicitly enabled.
+- Customer flow validates the minimum and calculates points server-side,
+  displays a confirmation, collects a normalized Sham Cash transaction
+  reference and a required Telegram photo proof, then creates a pending
+  request. No points are credited at submission.
+- Admin can enable/disable top-ups, configure the rate and minimum, review
+  pending requests, and approve/reject from the existing Telegram admin
+  panel. Admins receive the proof image with review buttons.
+- Approval claims the pending request and performs the balance update,
+  immutable ledger credit with a unique idempotency key, and ledger link
+  inside one D1 batch. Repeated approval is blocked by request status and
+  ledger uniqueness. Rejection does not change points.
+- Customer receives status notification; configuration and review actions
+  are recorded in admin logs.
+- No scheduled jobs, polling, new external services, or new database tables.
+Validation status:
+- JavaScript syntax parsing passed after the implementation changes.
+- The approval SQL sequence passed an isolated local SQLite execution check, including balance increment, one ledger insert, and ledger linking. This is not a Cloudflare D1 integration test.
+- Static inspection only; no Worker runtime or D1 integration test has run.
+- Not deployed to Cloudflare and not merged to main.
+
+
+================================================================
+10. RAFFLE TICKETS, PRIZES, WINNER NOTIFICATIONS & CHANNEL ANNOUNCEMENTS
+================================================================
+These requirements are approved for Phase 7 and are part of the raffle
+feature, not a separate points feature.
+
+A. Campaign creation and admin configuration
+- When creating each raffle, the admin configures the complete campaign:
+  title, description, participation rules/eligibility, ticket price in
+  points, maximum tickets per user, optional total ticket cap, sales
+  start/end, draw date/time, draw mode, and publication channel.
+- The admin configures the prize plan for that raffle. It supports one
+  winner with one prize, or multiple winners with distinct prizes. Each
+  prize entry has a display name/description and an explicit winner
+  quantity/rank. The total winner count is derived from the prize plan
+  and validated before publication.
+- Admin controls whether raffle sales and the raffle feature are enabled.
+  A campaign cannot accept purchases before it is published and its sales
+  window is open, nor after it is closed/cancelled/drawn.
+- Existing random and admin-preselected draw modes remain distinct.
+  A preselected winner must never be described as randomly selected.
+- All creation, edits, publication retries, draw, winner changes and
+  notification retries are admin-audited.
+
+B. Ticket purchase, identifiers and customer ticket history
+- A successful purchase creates one persistent raffle_tickets row for
+  every ticket purchased. Every ticket receives its own unique,
+  non-sequential, hard-to-guess ticket number/code within that raffle.
+- Ticket codes are generated using cryptographically secure randomness,
+  with database uniqueness enforced. A collision is retried safely.
+- The customer is notified after the purchase is committed. The message
+  confirms the number of tickets purchased and lists every ticket code.
+  The customer can later open "My tickets" to retrieve their active and
+  historical ticket codes, raffle title/status and purchase details.
+- Multiple tickets per customer are allowed within the admin-configured
+  per-user and campaign-wide limits. Every ticket is one independent
+  entry in the draw. Therefore, a customer's chance is proportional to
+  their eligible ticket count divided by all eligible tickets; no
+  artificial extra weighting is added beyond the number of tickets.
+- Purchase must debit the points wallet and create the ticket rows and
+  immutable ledger debit atomically. Validate balance, campaign status,
+  limits, and remaining total capacity inside the transaction/batch so
+  concurrent purchases cannot oversell or overdraw. Use an idempotency
+  key to prevent duplicate processing of the same purchase action.
+- Test tickets and test participants are excluded from production draws.
+- If Telegram delivery of ticket codes fails after a committed purchase,
+  the tickets remain safely stored and retrievable from "My tickets";
+  delivery status is tracked and an admin can retry the notification.
+  A delivery failure must never create a second purchase or charge.
+
+C. Draw algorithm and multiple winners
+- A random draw operates on the eligible production ticket rows, not on
+  unique users. Each eligible ticket has equal selection probability.
+- For multiple prizes, select the configured number of winning tickets
+  without replacement, so one ticket cannot win two prizes in the same
+  draw. The selected ticket is linked to its owner and a specific prize.
+- The default policy allows one person to win more than once only if
+  they own multiple distinct eligible tickets; if the admin wants a
+  one-prize-per-person restriction, that must be an explicit campaign
+  setting and enforced during selection.
+- Use a cryptographically secure random source for random selection.
+  Record the draw method, eligible ticket count, winning ticket IDs/codes,
+  prize mapping, draw timestamp and audit details. Do not claim a random
+  draw when the admin-preselected mode was used.
+- A draw is finalized atomically and idempotently. Repeated admin clicks
+  must not produce a second set of winners or overwrite finalized results.
+
+D. Winner-only notifications and prize matching
+- After the draw is finalized, match each winning ticket to its stored
+  Telegram owner and configured prize.
+- Send a private Telegram notification only to actual winner accounts.
+  Each notification includes the raffle name, winning ticket code,
+  prize name/details and any admin-provided collection instructions.
+- Do not send a "you did not win" message or draw-result notification to
+  non-winners. Do not expose winners' private Telegram IDs or account
+  details in public posts.
+- Store per-winner notification status, timestamp and failure details.
+  Admin can inspect and retry failed winner notifications without
+  redrawing or issuing duplicate prizes. The customer can also retrieve
+  their winning ticket and prize from raffle history.
+- Ticket ownership and prize allocation are authoritative database
+  records; never determine winners by comparing user-submitted codes.
+
+E. Automatic channel campaign announcement
+- After the admin completes campaign setup, the bot publishes one
+  formatted announcement to the configured official channel. It includes
+  all customer-relevant campaign details: title, description, prizes
+  and winner quantities, ticket price, eligibility/participation rules,
+  per-user and total ticket limits, sales start/end, draw date/time,
+  and a bot link/button to view the campaign and buy tickets.
+- Use the existing channel configuration/target where appropriate.
+  The bot must have permission to post in that channel. The admin must
+  be able to preview the announcement before publication.
+- The raffle must not become purchasable until the channel announcement
+  succeeds. Store the channel message ID and publication status so a
+  retry cannot accidentally publish duplicate announcements. If posting
+  fails, retain the campaign as unpublished and provide an admin retry
+  action with a clear error.
+- Campaign announcement is separate from winner notification. No
+  public winner-result post is sent by default; the approved behavior is
+  private notification to winners only.
+
+F. Required raffle data model extensions (Phase 7 implementation)
+- Add a normalized raffle_prizes table to represent multiple distinct
+  prizes and winner quantities, rather than relying only on one opaque
+  prize_json value.
+- Extend raffle_tickets with purchase/idempotency and notification
+  delivery tracking as needed, while preserving one row per ticket and
+  UNIQUE(raffle_id, ticket_number).
+- Extend raffle_winners with a unique winning ticket constraint per raffle,
+  prize mapping, and private notification status/timestamp/error fields.
+- Extend raffles with campaign publication status, channel message ID,
+  preview/publish timestamps and any missing campaign/draw configuration.
+- Add only indexes required for ticket lookup, winner matching, campaign
+  status, and notification retry. Keep test/production separation.
+- D1 schema changes must be delivered as a reviewed migration on the
+  development branch. No production migration or deployment without
+  explicit approval.
+
+G. Cloudflare and reliability constraints
+- Do not add cron jobs, polling, scheduled winner notifications or
+  periodic scans. Perform publication, purchase, draw and notification
+  work only in response to the relevant admin/customer action.
+- Batch D1 mutations and keep Telegram sends outside the database batch.
+  Commit authoritative state first, then send Telegram messages and
+  record delivery outcomes. External send failure must not roll back or
+  duplicate ticket purchases/draws.
+- Bound the number of tickets/prizes processed per action and validate
+  campaign limits to avoid excessive Worker CPU, D1 rows and Telegram
+  API calls. For large result sets, use bounded pagination in admin views.
+
+
+PHASE 5 IMPLEMENTATION NOTE — 2026-11-24
+Implemented on feature/points-referrals-raffles:
+- Points-to-money redemption now uses the existing points_redemptions table.
+  No new table was created. A request_key column was added through the existing
+  idempotent safeAlter initialization pattern, with a unique partial index.
+  This code migration has not been run against production D1.
+- The conversion setting points_per_currency_unit is explicitly defined as
+  the number of points required for 1 SYP. The payout is calculated
+  server-side as floor(points_amount / conversion_rate), in whole SYP.
+- Admin configures the conversion rate, minimum redemption points, and an
+  optional maximum redemption points. A maximum of 0 means no configured
+  ceiling. The minimum is independent of the top-up payment minimum.
+- Redemption remains disabled by default. Admin can configure and
+  independently enable/disable the service from the existing points admin
+  section. Enabling is blocked until the rate and minimum are valid.
+- Customer flow collects points amount and Sham Cash receiving details,
+  displays a final confirmation, and revalidates feature state, rate,
+  minimum/maximum, and available balance before submission.
+- On submission, points are reserved immediately by an atomic D1 batch:
+  create the request only if the balance is sufficient, conditionally debit
+  the account, insert one immutable debit ledger entry with a unique
+  request-based idempotency key, and link the ledger entry to the request.
+  A random confirmation token is retained in the dedicated request_key
+  column, protected by a unique partial database index. This prevents
+  duplicate and concurrent webhook/callback attempts from creating a second
+  request or debit. Failed reservations are cancelled without a debit.
+- Admin workflow supports pending -> approved -> paid. Approval means
+  reviewed and ready for payout; the administrator must actually transfer
+  the Sham Cash amount and then submit the transfer reference to mark it
+  paid. Paid status is conditional and cannot be applied twice.
+- Admin may reject a pending or approved request. Rejection, balance
+  restoration, and a unique compensating credit ledger entry are performed
+  in one D1 batch. Repeated rejection cannot refund twice. The original
+  debit ledger entry remains immutable.
+- Customer receives request, approval, rejection/refund, and completed
+  payout notifications. Customers can view their latest 10 redemption
+  requests and statuses. Admin sees up to 15 pending/approved requests.
+- Admin actions and payout references are written to the existing admin
+  log. Private receiving details and admin notes are not exposed to other
+  customers.
+- Arabic/English customer entry, confirmation, and history screens use the
+  existing navigation conventions.
+- No scheduled jobs, polling, new external services, or new tables were
+  added. Telegram sends occur after database state changes. Sham Cash
+  redemption currently pays in SYP; other payout currencies remain future
+  configuration work.
+
+Validation status:
+- JavaScript syntax parsing passed.
+- Isolated local SQLite tests passed for atomic debit, duplicate confirmation
+  idempotency, insufficient balance, rejection refund, and approval/payment
+  status transition. These tests do not constitute a Cloudflare D1
+  integration test.
+- Static source inspection only; Worker runtime and D1 integration tests
+  have not been run.
+- Not deployed to Cloudflare, no production D1 migration was executed, and
+  not merged to main.
+
+
+PHASE 6 IMPLEMENTATION NOTE — 2026-11-24
+Implemented on feature/points-referrals-raffles:
+- Added points_promo_codes with case-insensitive unique codes, positive reward
+  points, a required positive maximum successful-use count, used counter,
+  per-code active/disabled state, creator and creation timestamp.
+- Added points_promo_redemptions with a unique (code_id, telegram_id)
+  constraint. It records each successful use and links to its points ledger
+  entry. Indexes support admin code listing and customer redemption history.
+- The global points_promo_enabled setting defaults to disabled. Admin can
+  enable/disable the whole service, create codes, and individually
+  enable/disable existing codes. Creation accepts CODE | reward points |
+  maximum uses; code format is 4-24 uppercase letters, digits, underscore
+  or hyphen. Reward and maximum use values are bounded positive integers.
+- Admin view reports total codes, total successful uses, each code's reward,
+  usage/max count and active status, plus the latest 10 redemptions.
+- Customers see a redeem-code action only while the feature is enabled and
+  can access their own latest 10 code redemptions from the points wallet.
+- Redemption validates the code and feature state server-side. A D1 batch
+  inserts the unique user redemption only when the code is active and its
+  maximum has not been reached; increments used_count only after a new
+  redemption row; credits the points account only after that increment;
+  writes one immutable ledger credit with a unique code/user idempotency
+  key; and links the ledger row. Repeated uses do not increase the counter
+  or credit points again. The database uniqueness constraint enforces
+  one redemption per Telegram user per code.
+- Admin create/toggle operations and successful customer redemptions are
+  recorded in the existing admin log. Customer views expose only their own
+  history; admin-only global usage details are not exposed to customers.
+- No cron, polling, external services, or new D1 bindings were added.
+  The two new tables and indexes are created through the existing SCHEMA
+  initialization batch. No production migration has been executed.
+
+Validation status:
+- JavaScript syntax parsing passed.
+- Isolated local SQLite tests passed for first redemption, duplicate
+  redemption, exact maximum-use enforcement, and no extra credit after the
+  maximum is reached. The test confirms that duplicate attempts do not
+  increment used_count or create a second ledger credit.
+- Static source inspection only; Cloudflare Worker runtime and D1
+  integration tests have not been run.
+- Not deployed to Cloudflare and not merged to main.
+
+
+H. Public counters, announcement customization and genuine participation
+- The campaign announcement and in-bot campaign view may show configurable
+  public fields: genuine participant count, genuine tickets sold, the number
+  of genuine players who purchased more than one ticket, ticket price, and
+  prize information. The admin can independently show/hide each field and
+  edit the announcement text, with supported dynamic placeholders such as
+  {participants}, {tickets_sold}, {multi_ticket_buyers}, {ticket_price},
+  and {prizes}.
+- The genuine participant count is the number of distinct real Telegram
+  users who completed at least one successful genuine ticket purchase in
+  that campaign. Buying additional tickets does not increase this count.
+- The genuine tickets-sold count includes only real tickets from successful,
+  committed purchases. It increases by the number of tickets in each
+  successful purchase, not when a purchase is merely started or attempted.
+- The multi-ticket-buyer count is the number of distinct genuine players
+  who have successfully purchased at least two tickets in that campaign.
+  Count each qualifying player once, whether they bought two tickets in one
+  purchase or across multiple purchases. Do not count test users or test
+  tickets. The counter changes only when a successful genuine purchase
+  causes a player's campaign ticket total to reach two for the first time.
+- No initial, synthetic, seeded, or fabricated participant/ticket values
+  are permitted in customer-facing counters. Never inflate public figures
+  or imply that purchases or participants exist when they do not.
+- Admin reports, customer ticket history, financial calculations, audit
+  records, progress bars, and random draw inputs must use genuine database
+  records only. Test participants and test tickets remain isolated and are
+  not included in genuine public counters or production accounting.
+- A sales progress bar, if enabled, is calculated from genuine tickets sold
+  against the configured genuine campaign ticket cap. Any percentage or
+  milestone message must be derived from actual successful purchases.
+- Keep campaign counters as transactionally maintained campaign aggregates
+  (or another bounded, indexed representation) so normal views do not scan
+  every ticket row. Update participant, ticket, and multi-ticket-buyer
+  counters only as part of the successful purchase transaction, with
+  idempotency protection against retries.
+- Preview the exact customer-facing wording and dynamic values before
+  publication. Admin can independently show/hide participant count, tickets
+  sold, multi-ticket buyers, ticket price, and prizes, and can customize the
+  announcement text without changing the underlying counter definitions.
+- Do not edit the channel post after every purchase. Dynamic values may be
+  rendered from the campaign's stored counters when the player opens the
+  campaign in the bot. Channel announcement refreshes, if offered, are
+  admin-triggered or threshold/batch-triggered, not per-purchase and not
+  driven by a new cron, polling loop, or periodic scan.
+
+
+================================================================
+I. PHASE 7 — APPROVED DATABASE DESIGN (PRE-IMPLEMENTATION)
+================================================================
+Status: The database design in this section was explicitly approved by
+the project owner on 2026-11-24. This approval authorizes documenting the
+design only; it does not authorize code changes, schema migrations,
+production D1 operations, or deployment.
+
+I.1 New tables
+
+1) raffle_prizes
+- id: primary key.
+- raffle_id: required foreign/reference key to raffles.
+- prize_rank: display/order rank within the campaign.
+- title and description: customer-facing prize details.
+- winner_count: positive number of winning tickets assigned to this prize.
+- created_at.
+- Add an index on (raffle_id, prize_rank). Validate prize ranks and the
+  sum of winner_count values against the campaign's configured winner plan.
+
+2) raffle_purchases
+- id: primary key.
+- raffle_id and telegram_id: campaign and purchasing account.
+- request_key: unique idempotency key for one purchase submission.
+- ticket_count: positive integer number of tickets requested.
+- unit_price_points: immutable ticket price captured at purchase time.
+- total_points: immutable total charged for this purchase.
+- ledger_entry_id: link to the immutable points ledger debit.
+- status: explicit purchase lifecycle state; only committed/successful
+  purchases contribute to genuine counters and production ticket totals.
+- created_at.
+- Enforce uniqueness of request_key and add bounded lookup indexes for
+  campaign/account purchase history. A retry with the same request_key
+  must never charge or create tickets twice.
+
+3) raffle_participants
+- id: primary key.
+- raffle_id and telegram_id.
+- genuine_ticket_count: current number of genuine successfully purchased
+  tickets held by this user in this campaign.
+- first_purchase_at and last_purchase_at.
+- UNIQUE(raffle_id, telegram_id).
+- This is the campaign's per-user aggregate, not a separate source of
+  fabricated participation. It is created/updated only by a committed
+  genuine purchase. Test participation must be isolated and excluded.
+
+4) raffle_draws
+- id: primary key.
+- raffle_id.
+- selection_method: random or admin-selected, matching the method
+  disclosed to participants before purchase.
+- eligible_ticket_count and winner_count: immutable draw snapshot values.
+- selected_by: administrator identity for an admin-selected draw; null
+  where not applicable.
+- drawn_at.
+- result_hash or equivalent immutable result-integrity evidence.
+- Prevent multiple finalized draws from silently replacing one another.
+  Store enough data to audit the finalized draw and its prize assignments.
+
+I.2 Existing table changes
+
+raffles:
+- Add genuine_participant_count, genuine_tickets_sold, and
+  multi_ticket_buyer_count campaign aggregates.
+- Add announcement customization and visibility settings for participant
+  count, tickets sold, multi-ticket buyers, ticket price, and prizes.
+- Add announcement text/template and publication metadata, including
+  channel/message identifiers and relevant preview/publication status or
+  timestamps where not already present.
+- Add any missing draw configuration required by the approved campaign
+  rules, including an explicit one-prize-per-person policy if supported.
+- Keep all counters derived only from genuine committed purchases.
+
+raffle_tickets:
+- Add purchase_id linking each ticket to raffle_purchases.
+- Add only the required ticket lifecycle and notification-delivery fields.
+- Preserve one row per ticket, the existing raffle/user relationship,
+  ticket code uniqueness within a campaign, historical points_cost, and
+  strict test/production separation.
+- points_cost remains the historical unit price paid for that ticket;
+  never recalculate old purchases using the current campaign price.
+
+raffle_winners:
+- Add/retain the prize relationship and per-winner notification status,
+  sent timestamp, and failure details needed for safe retries.
+- Replace the unsuitable existing UNIQUE(raffle_id, prize_rank) rule:
+  it prevents multiple winners from sharing a prize rank.
+- Enforce UNIQUE(raffle_id, ticket_id), so a ticket cannot win multiple
+  prizes in the same campaign draw. Index campaign/prize rank for result
+  views. Multiple different tickets may map to the same prize rank.
+- Preserve existing winner records during the migration; do not discard
+  historical data.
+
+raffle_audit:
+- Continue using the existing audit table for private administrator
+  actions and campaign/draw lifecycle events. Extend only if a necessary
+  structured field is missing; do not expose private details to players.
+
+I.3 Genuine counters and atomic purchase accounting
+- A genuine participant is counted once, when their first genuine ticket
+  purchase in that campaign commits successfully.
+- genuine_tickets_sold increases by the committed ticket_count.
+- multi_ticket_buyer_count increases once, when a participant's
+  genuine_ticket_count first crosses from below two to two or more.
+- Update raffle_purchases, points debit/ledger linkage, ticket rows,
+  raffle_participants and campaign counters as one atomic/idempotent
+  purchase operation. Do not update counters for failed, pending,
+  duplicate, or test purchases.
+- Use conditional updates and database uniqueness/constraints to prevent
+  overselling, exceeding per-user caps, spending a balance twice, and
+  counting a retried purchase more than once.
+- Initialize/backfill counters only from existing genuine production
+  ticket/purchase evidence. Never seed initial marketing numbers.
+
+I.4 Migration and compatibility safeguards
+- Before implementation, inspect the live development-branch schema and
+  all existing raffle code again; this document is not proof that the
+  current database exactly matches the earlier inspected snapshot.
+- Prepare a reviewed, idempotent development migration. For
+  raffle_winners, preserve and migrate every existing row before applying
+  the revised uniqueness rule. If legacy data conflicts with the new
+  constraint, report and resolve the conflict explicitly; never delete or
+  silently reassign historical winners.
+- Preserve existing raffle/ticket identifiers and ticket codes.
+- Verify foreign-key/reference integrity, indexes, counter backfill and
+  rollback/recovery strategy before applying the migration.
+- Do not run a production D1 migration, deploy the Worker, or merge to
+  main without separate explicit approval.
+
+I.5 Cloudflare impact
+- No new cron, polling loop, scheduled scan, or external service.
+- Counter updates are part of the existing purchase event and should use
+  a bounded D1 batch/transaction. Normal campaign views read stored
+  aggregates instead of scanning all tickets.
+- Do not edit channel announcements on every purchase. Use existing
+  admin-triggered or threshold/batch-triggered refresh behavior only.
+- The four proposed tables and required indexes add D1 storage and a small
+  bounded number of writes per purchase/draw. Keep queries indexed and
+  avoid unnecessary reads/writes to protect Worker CPU and D1 usage.
+
+Implementation gate:
+This section records the approved target design only. The next step is
+a separate code/schema inspection and implementation proposal. No code,
+migration, production data, or deployment has been changed by this
+documentation update.
+
+J. RAFFLE DATA RESET — EXISTING ADMIN DATA-RESET MENU
+
+- Add a dedicated "تصفير المسابقات" action to the existing
+  administrator data-reset section (adminSectionKeyboard(env, "data"));
+  do not create a second reset menu or a separate top-level admin button.
+- Reuse the existing reset confirmation/execution flow and its
+  administrator authorization checks. The intended callback category is
+  "raffles", following the existing adm_data_confirm_<category> and
+  adm_data_execute_<category> pattern.
+- The reset removes raffle campaign and operational records, including
+  raffles, raffle_tickets, raffle_winners, raffle_prizes,
+  raffle_purchases, raffle_participants, raffle_draws and raffle_audit.
+  Delete dependent raffle rows before parent campaign rows, in one
+  bounded D1 batch where supported.
+- This is a true reset, not an archive: old ticket codes, participant
+  lists, campaign details and winner history in these raffle tables will
+  no longer be available after confirmation. The confirmation screen
+  must state this clearly and require an explicit second click.
+- Never delete, rewrite or recalculate points balances or financial
+  ledger entries as part of raffle reset. In particular, preserve the
+  points ledger and all historical debit/refund evidence; deleting raffle
+  purchase metadata must not reverse or repeat any points transaction.
+- Refuse the reset while any raffle purchase is pending, or while a
+  campaign is still accepting sales / otherwise active. The admin must
+  first resolve pending purchases and close or cancel active campaigns.
+- Preserve bot settings and unrelated business data. Record the reset
+  through the existing admin log after successful completion, including
+  the admin identity, reset category and timestamp. The detailed
+  raffle_audit rows are part of the reset scope and are cleared.
+- Make the operation safe to repeat: deleting already-cleared raffle
+  rows must not fail or affect unrelated tables. If the D1 batch fails,
+  report failure and do not show a success message.
+- No archive export, scheduled cleanup, cron, polling, or background
+  scan is introduced. The reset runs only after an authorized admin
+  explicitly confirms it.
+- Cloudflare/D1 impact: one administrator-triggered bounded batch plus
+  only the minimal checks needed to reject active campaigns or pending
+  purchases. No per-user or per-ticket Telegram API calls. This reduces
+  retained raffle-row storage, but is an explicit destructive action and
+  does not imply that D1 billing/storage quotas are instantly compacted.
+
