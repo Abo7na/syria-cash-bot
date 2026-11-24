@@ -2588,6 +2588,32 @@ async function executeRaffleRandomDraw(env,adminId,raffleId) {
   return {ok:true,drawId:Number(draw.id),eligible,winners:saved.results||[]};
 }
 
+
+async function sendRaffleWinnerNotifications(env,raffleId,limit=10) {
+  const rid=Number(raffleId),cap=Math.max(1,Math.min(10,Number(limit)||10)),stamp=now();
+  const stale=new Date(Date.now()-5*60*1000).toISOString();
+  const rows=await database(env).prepare("SELECT w.id,w.telegram_id,w.ticket_id,w.prize_rank,t.ticket_number,p.title AS prize_title FROM raffle_winners w LEFT JOIN raffle_tickets t ON t.id=w.ticket_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id WHERE w.raffle_id=? AND w.notification_status IN ('pending','failed') AND (w.notification_sent_at IS NULL OR w.notification_sent_at<?) ORDER BY w.prize_rank,w.id LIMIT ?").bind(rid,stale,cap).all();
+  let sent=0,failed=0,claimed=0;
+  for(const w of rows.results||[]){
+    const claim=await database(env).prepare("UPDATE raffle_winners SET notification_sent_at=? WHERE id=? AND notification_status IN ('pending','failed') AND (notification_sent_at IS NULL OR notification_sent_at<?)").bind(stamp,Number(w.id),stale).run();
+    if(Number(claim.meta?.changes||0)!==1) continue;
+    claimed++;
+    try{
+      const lang=await userLang(env,w.telegram_id);
+      const message=lang==="en"
+        ?"🏆 <b>Congratulations! You won a raffle prize!</b>\nPrize: <b>"+esc(w.prize_title||("Prize "+w.prize_rank))+"</b>\nYour winning ticket: <code>"+esc(w.ticket_number||"—")+"</code>\nThank you for participating in Syria Cash."
+        :"🏆 <b>مبارك! لقد فزت بإحدى جوائز المسابقة!</b>\nالجائزة: <b>"+esc(w.prize_title||("الجائزة "+w.prize_rank))+"</b>\nرقم تذكرتك الفائزة: <code>"+esc(w.ticket_number||"—")+"</code>\nشكراً لمشاركتك في سوريا كاش.";
+      await send(env,w.telegram_id,message);
+      await database(env).prepare("UPDATE raffle_winners SET notification_status='sent',notification_sent_at=?,notification_error='' WHERE id=? AND notification_sent_at=?").bind(now(),Number(w.id),stamp).run();
+      sent++;
+    }catch(e){
+      await database(env).prepare("UPDATE raffle_winners SET notification_status='failed',notification_sent_at=NULL,notification_error=? WHERE id=? AND notification_sent_at=?").bind(String(e?.message||e).slice(0,500),Number(w.id),stamp).run().catch(()=>{});
+      failed++;
+    }
+  }
+  const left=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_winners WHERE raffle_id=? AND notification_status IN ('pending','failed')").bind(rid).first();
+  return {sent,failed,claimed,remaining:Number(left?.n||0)};
+}
 async function raffleAdminView(env) {
   const result = await database(env).prepare("SELECT id,title,status,mode,genuine_participant_count,genuine_tickets_sold FROM raffles ORDER BY id DESC LIMIT 20").all();
   const rows = [[{text:"➕ إنشاء مسابقة جديدة",callback_data:"adm_raffle_create"}]];
@@ -2619,6 +2645,9 @@ async function raffleCampaignView(env, raffleId) {
     if(!existing) rows.push([{text:"🎲 تنفيذ السحب العشوائي",callback_data:"adm_raffle_draw_start_"+raffleId,style:"success"}]);
   }
   if(raffle.status==="drawn"){
+    const notificationStats=await database(env).prepare("SELECT SUM(CASE WHEN notification_status='sent' THEN 1 ELSE 0 END) AS sent,SUM(CASE WHEN notification_status IN ('pending','failed') THEN 1 ELSE 0 END) AS remaining FROM raffle_winners WHERE raffle_id=?").bind(raffleId).first();
+    text+="\\n📨 إشعارات الفائزين: <b>"+fmt(notificationStats?.sent||0)+" مرسلة</b> | <b>"+fmt(notificationStats?.remaining||0)+" متبقية</b>\\n";
+    if(Number(notificationStats?.remaining||0)>0) rows.push([{text:"📨 إرسال/إعادة محاولة إشعارات الفائزين",callback_data:"adm_raffle_notify_"+raffleId}]);
     const winners=await database(env).prepare("SELECT w.telegram_id,w.prize_rank,t.ticket_number,p.title AS prize_title FROM raffle_winners w LEFT JOIN raffle_tickets t ON t.id=w.ticket_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id WHERE w.raffle_id=? ORDER BY w.prize_rank,w.id").bind(raffleId).all();
     text+="\\n🏆 <b>نتيجة السحب المثبتة</b>\\n";
     for(const w of winners.results||[]) text+="\\n• الجائزة: <b>"+esc(w.prize_title||("رقم "+w.prize_rank))+"</b>\\nالفائز: <code>"+esc(w.telegram_id)+"</code>\\nالتذكرة: <code>"+esc(w.ticket_number||"—")+"</code>\\n";
@@ -7852,6 +7881,14 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
   }
+  const notifyMatch=data.match(/^adm_raffle_notify_(\d+)$/);
+  if(notifyMatch){
+    if(!admin)return;const rid=Number(notifyMatch[1]),r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();
+    if(!r||r.status!=="drawn"){await edit(env,chat,messageId,"⚠️ لا توجد نتيجة سحب مثبتة لهذه المسابقة.",await adminKeyboard(env));return;}
+    const result=await sendRaffleWinnerNotifications(env,rid,10),v=await raffleCampaignView(env,rid);
+    await log(env,"raffle_winner_notifications_batch","raffle_id="+rid+";admin="+id+";sent="+result.sent+";failed="+result.failed+";remaining="+result.remaining);
+    await edit(env,chat,messageId,"📨 <b>نتيجة دفعة الإشعارات</b>\nتم الإرسال: <b>"+fmt(result.sent)+"</b>\nفشل: <b>"+fmt(result.failed)+"</b>\nمتبقٍ: <b>"+fmt(result.remaining)+"</b>\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;
+  }
   const drawStart=data.match(/^adm_raffle_draw_start_(\d+)$/);
   if(drawStart){
     if(!admin)return;const rid=Number(drawStart[1]),r=await database(env).prepare("SELECT title,status,mode,ends_at,winner_count FROM raffles WHERE id=?").bind(rid).first();
@@ -7865,7 +7902,7 @@ async function handleCallback(env, c, publicOrigin) {
   if(drawConfirm){
     if(!admin)return;const rid=Number(drawConfirm[1]),result=await executeRaffleRandomDraw(env,id,rid);
     if(!result.ok){const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"⚠️ "+esc(result.error)+"\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;}
-    const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"🏆 <b>تم تثبيت نتيجة السحب بنجاح</b>\nرقم السحب: <code>"+result.drawId+"</code>\nالتذاكر المؤهلة: <b>"+fmt(result.eligible)+"</b>\nالفائزون: <b>"+fmt(result.winners.length)+"</b>\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;
+    const notices=await sendRaffleWinnerNotifications(env,rid,10);const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"🏆 <b>تم تثبيت نتيجة السحب بنجاح</b>\nرقم السحب: <code>"+result.drawId+"</code>\nالتذاكر المؤهلة: <b>"+fmt(result.eligible)+"</b>\nالفائزون: <b>"+fmt(result.winners.length)+"</b>\nإشعارات مرسلة: <b>"+fmt(notices.sent)+"</b> | متبقية: <b>"+fmt(notices.remaining)+"</b>\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;
   }
   const raffleToggle=data.match(/^adm_raffle_toggle_(enabled|sales)$/);
   if(raffleToggle){
