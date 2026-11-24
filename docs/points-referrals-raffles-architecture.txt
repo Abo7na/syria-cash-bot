@@ -92,6 +92,8 @@ Use integer points only unless a later approved requirement changes it.
 3. SHAM CASH POINTS TOP-UP
 ================================================================
 - Top-up can be independently enabled/disabled by admin.
+- Admin sets a minimum top-up payment amount; requests below it are rejected
+  before creation. The minimum is configurable independently from redemption.
 - Admin configures packages or conversion price/rate.
 - User creates a top-up request, receives payment instructions, and
   submits the Sham Cash transaction reference and required evidence.
@@ -115,8 +117,10 @@ Suggested table:
 4. POINTS-TO-MONEY REDEMPTION
 ================================================================
 - Independently enabled/disabled by admin.
+- Admin sets a minimum redemption amount (in points) independently from
+  the minimum top-up payment amount.
 - Admin configures the points-to-money conversion rate and supported
-  payout currency/minimum/maximum values.
+  payout currency/maximum values.
 - User submits a redemption request and Sham Cash receiving details.
 - Store request status: pending, approved, rejected, paid/cancelled.
 - Reserve or debit points atomically when the request is accepted into
@@ -188,7 +192,13 @@ Admin can:
 - Search users and view their points/referral summaries.
 - Add/deduct points with mandatory private reason.
 - Review top-up and redemption requests.
-- Configure packages, conversion rates, minimums and limits.
+- Configure packages, conversion rates, minimum top-up payment amount,
+  minimum points redemption amount, and limits.
+- Create promotional points codes and set each code's points reward,
+  maximum total successful uses, and active/disabled status. Each Telegram
+  user may redeem a given code only once; total successful redemptions
+  must never exceed the admin-set maximum, including concurrent attempts.
+  Record each redemption and enforce both limits atomically in the database.
 - Create/manage raffles, prizes, ticket prices and participants.
 - Review previous draws and published results.
 
@@ -205,6 +215,7 @@ Add entry points using the existing home/menu and hub patterns:
 - Points top-up.
 - Redeem points for money.
 - Current raffles / my tickets / results.
+- Redeem promotional points codes, when the code feature is enabled.
 
 Use the existing Arabic and English language system. All buttons,
 back/cancel actions, confirmation messages, and status wording should
@@ -245,11 +256,14 @@ Phase 2 — Referral deep links, qualification, reward credit, user
           feature branch; feature remains disabled by default.
 Phase 3 — Customer points wallet and admin point adjustments/audit.
 Phase 4 — Sham Cash points top-up requests and admin review.
-Phase 5 — Points-to-money redemption and admin payout workflow.
-Phase 6 — Raffle creation, ticket purchase, test data isolation,
+Phase 5 — Points-to-money redemption and admin payout workflow, including
+          admin-configured minimum redemption points.
+Phase 6 — Promotional points codes: admin creation, reward amount, maximum
+          total uses, one redemption per Telegram user, atomic usage limits,
+          and redemption history.
+Phase 7 — Raffle creation, ticket purchase, test data isolation,
           draw modes, results and admin controls.
-Phase 7 — Future extension hooks for reward codes/free draws and
-          full regression review.
+Phase 8 — Future extension hooks for free draws and full regression review.
 
 At the end of each phase, report changed files, database changes,
 tests performed, remaining limitations, and Cloudflare impact.
@@ -278,3 +292,13 @@ Validation status:
 - No configured GitHub Actions workflow/status checks were found for the
   implementation commit. Runtime Worker and D1 tests have not been run.
 - Not deployed to Cloudflare and not merged to main.
+
+
+ADDITIONAL APPROVED REQUIREMENTS — 2026-11-24
+- Admin-configurable minimum top-up payment amount and minimum points
+  redemption amount are separate settings.
+- Promotional points codes are an admin-managed feature. Each code defines
+  its reward points and maximum successful redemptions. A Telegram user can
+  redeem the same code only once. The global maximum must be enforced
+  atomically under concurrent requests. Admin can enable/disable codes and
+  inspect usage. Code creation and redemption are covered in Phase 6.
