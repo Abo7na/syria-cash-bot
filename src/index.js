@@ -6885,10 +6885,10 @@ async function handleCallback(env, c, publicOrigin) {
   if(topupView){
     if(!admin)return;
     const view=await pointsTopupReviewView(env,Number(topupView[1]));
-    if(!view.ok){const list=await pointsTopupsAdminView(env);await edit(env,chat,messageId,"⚠️ "+esc(view.error)+"\n\n"+list.text,list.keyboard);return;}
+    if(!view.ok){await clearState(env,id);const list=await pointsTopupsAdminView(env);await edit(env,chat,messageId,"⚠️ "+esc(view.error)+"\n\n"+list.text,list.keyboard);return;}
     await setState(env,id,"admin_points_topup_review",{request_id:Number(topupView[1]),step:"detail"});
     if(view.row.proof_file_id){
-      await send(env,chat,view.text+"\n\n📎 إثبات الدفع مرفق في هذه الرسالة.",{...view.keyboard});
+      await send(env,chat,view.text+"\n\n📎 ستظهر صورة إثبات الدفع في رسالة منفصلة.",view.keyboard);
     }else{
       await edit(env,chat,messageId,view.text+"\n\n⚠️ لا توجد صورة إثبات مرفقة لهذا الطلب.",view.keyboard);
     }
