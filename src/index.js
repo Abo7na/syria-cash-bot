@@ -2570,6 +2570,8 @@ function raffleWizardView(step,draft={}){
     if(valueMap[step]!==undefined&&valueMap[step]!==null&&valueMap[step]!=="")rows.push([{text:"➡️ الاحتفاظ بالقيمة الحالية",callback_data:"adm_rwf_keep_"+step}]);
   }
   if(step==="prizes")rows.push([{text:"⬅️ رجوع إلى طريقة الاختيار",callback_data:"adm_rwf_back_mode"}]);
+  if(step==="prize_rank"&&draft.raffle_id)rows.push([{text:"⬅️ رجوع إلى المسابقة",callback_data:"adm_rwf_back_existing"}]);
+  if(draft._return_to_review&&step!=="review")rows.push([{text:"↩️ العودة إلى المراجعة",callback_data:"adm_rwf_return_review"}]);
   if(step==="review")rows.push([{text:"⬅️ رجوع إلى الجوائز",callback_data:"adm_rwf_back_prizes"}]);
   rows.push([{text:"❌ إلغاء الإنشاء",callback_data:"adm_rwf_cancel"}]);
   return {text,keyboard:{inline_keyboard:rows}};
@@ -7084,6 +7086,14 @@ async function handleCallback(env, c, publicOrigin) {
   }
   const rv=data.match(/^adm_raffle_view_(\d+)$/);
   if(rv){if(!admin)return;await clearState(env,id);const v=await raffleCampaignView(env,Number(rv[1]));await edit(env,chat,messageId,v?v.text:"⚠️ المسابقة غير موجودة.",v?.keyboard||(await raffleAdminView(env)).keyboard);return;}
+  if(data==="adm_rwf_return_review"){
+    if(!admin)return;const st=await getState(env,id);if(!st||!st.state.startsWith("admin_raffle_wizard_")||!st.data?._return_to_review)return;
+    const d={...(st.data||{})};await setState(env,id,"admin_raffle_wizard_review",d);const v=raffleWizardView("review",d);await edit(env,chat,messageId,v.text,v.keyboard);return;
+  }
+  if(data==="adm_rwf_back_existing"){
+    if(!admin)return;const st=await getState(env,id);if(!st||st.state!=="admin_raffle_wizard_prize_rank"||!st.data?.raffle_id)return;
+    const rid=Number(st.data.raffle_id);await clearState(env,id);const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,v?v.text:"⚠️ المسابقة غير موجودة.",v?.keyboard||(await raffleAdminView(env)).keyboard);return;
+  }
   if(data==="adm_rwf_cancel"){
     if(!admin)return;const st=await getState(env,id);if(!st||!st.state.startsWith("admin_raffle_wizard_"))return;await clearState(env,id);const view=await raffleAdminView(env);await edit(env,chat,messageId,"تم إلغاء إنشاء المسابقة دون حفظ.\n\n"+view.text,view.keyboard);return;
   }
@@ -7095,7 +7105,7 @@ async function handleCallback(env, c, publicOrigin) {
   }
   const rwfEdit=data.match(/^adm_rwf_edit_(title|description|price|total|per_user|starts|ends|channel|mode|prizes)$/);
   if(rwfEdit){
-    if(!admin)return;const st=await getState(env,id);if(!st||st.state!=="admin_raffle_wizard_review")return;const target=rwfEdit[1],d=st.data||{};await setState(env,id,"admin_raffle_wizard_"+target,d);const v=raffleWizardView(target,d);await edit(env,chat,messageId,v.text,v.keyboard);return;
+    if(!admin)return;const st=await getState(env,id);if(!st||st.state!=="admin_raffle_wizard_review")return;const target=rwfEdit[1],d={...(st.data||{}),_return_to_review:true};await setState(env,id,"admin_raffle_wizard_"+target,d);const v=raffleWizardView(target,d);await edit(env,chat,messageId,v.text,v.keyboard);return;
   }
   const rwfKeep=data.match(/^adm_rwf_keep_(title|description|price|total|per_user|starts|ends|channel|prize_rank|prize_title|prize_description|prize_count)$/);
   if(rwfKeep){
@@ -7130,7 +7140,7 @@ async function handleCallback(env, c, publicOrigin) {
       rid=Number(ins.meta?.last_row_id||0);if(!rid)throw new Error("raffle id missing");
       await database(env).batch(prizes.map(p=>database(env).prepare("INSERT INTO raffle_prizes(raffle_id,prize_rank,title,description,winner_count) VALUES(?,?,?,?,?)").bind(rid,Number(p.rank),p.title,p.description||"",Number(p.winner_count))));
     }catch(e){
-      if(rid)await database(env).prepare("DELETE FROM raffles WHERE id=? AND status='draft' AND channel_message_id IS NULL").bind(rid).run().catch(()=>{});
+      if(rid){await database(env).prepare("DELETE FROM raffle_prizes WHERE raffle_id=?").bind(rid).run().catch(()=>{});await database(env).prepare("DELETE FROM raffles WHERE id=? AND status='draft' AND channel_message_id IS NULL").bind(rid).run().catch(()=>{});}
       await log(env,"raffle_draft_create_failed","admin="+id+";error="+String(e?.message||e).slice(0,180)).catch(()=>{});
       await edit(env,chat,messageId,"⚠️ تعذر حفظ المسابقة. بقيت بيانات المعالج محفوظة؛ يمكنك إعادة التأكيد أو إلغاء العملية.",raffleWizardView("review",d).keyboard);return;
     }
