@@ -767,6 +767,21 @@ a separate code/schema inspection and implementation proposal. No code,
 migration, production data, or deployment has been changed by this
 documentation update.
 
+
+Implementation status (development branch):
+- Added a dedicated raffle-reset button to the existing data-reset menu.
+- The reset is administrator-only and uses a one-time confirmation token stored
+  in the existing user_states row. Old, replayed, mismatched, or expired
+  confirmation callbacks are rejected.
+- The pending-purchase and active/published-campaign checks run both before
+  presenting confirmation and again immediately before deletion.
+- Deletes raffle child/operational rows before the parent campaigns in one
+  bounded D1 batch. The existing points accounts and points ledger are not
+  included in the reset.
+- A failed D1 batch reports failure and never reports success. The existing
+  admin log is written only after the batch succeeds.
+- No migration, new table, cron, polling, background scan, or external service.
+
 J. RAFFLE DATA RESET — EXISTING ADMIN DATA-RESET MENU
 
 - Add a dedicated "تصفير المسابقات" action to the existing
