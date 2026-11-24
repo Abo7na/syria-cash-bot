@@ -792,6 +792,10 @@ J. RAFFLE DATA RESET — EXISTING ADMIN DATA-RESET MENU
 - Refuse the reset while any raffle purchase is pending, or while a
   campaign is still accepting sales / otherwise active. The admin must
   first resolve pending purchases and close or cancel active campaigns.
+- For a published campaign, treat sales as still open when ends_at is null
+  or later than the current UTC timestamp. A published campaign whose
+  configured sales end time has passed may be included in the reset, but
+  only after all pending purchases have been resolved.
 - Preserve bot settings and unrelated business data. Record the reset
   through the existing admin log after successful completion, including
   the admin identity, reset category and timestamp. The detailed
