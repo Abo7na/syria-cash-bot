@@ -4762,8 +4762,8 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       return true;
     }
     const token=crypto.randomUUID().replace(/-/g,"");
-    await setState(env,id,"admin_referral_reward_review",{token,reward});
     const current=Number(await setting(env,"points_referral_reward","200"));
+    await setState(env,id,"admin_referral_reward_review",{token,reward,current});
     await send(env,chat,"🧾 <b>مراجعة مكافأة الإحالة</b>\n━━━━━━━━━━━━━━━━━━\nالقيمة الحالية: <b>"+fmt(current)+" نقطة</b>\nالقيمة الجديدة: <b>"+fmt(reward)+" نقطة</b>\n"+(reward===0?"سيتم تسجيل الإحالات دون إضافة نقاط للمُحيل.":"سيحصل المُحيل على المكافأة المحددة عند نجاح الإحالة.")+"\n\nلن تُحفظ القيمة قبل التأكيد النهائي.",{inline_keyboard:[[ {text:"✅ تأكيد حفظ المكافأة",callback_data:"adm_ref_reward_confirm_"+token} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_reward_cancel_"+token} ]]});
     return true;
   }
@@ -7065,10 +7065,15 @@ async function handleCallback(env, c, publicOrigin) {
       await edit(env,chat,messageId,"⚠️ انتهت صلاحية خطوة التأكيد أو أن الزر قديم. ابدأ من جديد.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
       return;
     }
-    const reward=Number(st.data?.reward);
+    const reward=Number(st.data?.reward),current=Number(await setting(env,"points_referral_reward","200"));
     if(!Number.isSafeInteger(reward)||reward<0||reward>100000000){
       await clearState(env,id);
       await edit(env,chat,messageId,"⚠️ قيمة المكافأة غير صالحة. لم يتم حفظ أي تغيير.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
+      return;
+    }
+    if(current!==Number(st.data?.current)){
+      await clearState(env,id);
+      await edit(env,chat,messageId,"⚠️ تغيرت قيمة المكافأة منذ بدء العملية. لم يتم حفظ القيمة؛ افتح الإعدادات مجدداً.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
       return;
     }
     await putSetting(env,"points_referral_reward",String(reward));
@@ -7322,6 +7327,12 @@ async function handleCallback(env, c, publicOrigin) {
   if (data.startsWith("adm_feat_tog_")) {
     const key = data.slice("adm_feat_tog_".length);
     if (!FEATURES[key]) return;
+    if(key==="referrals"){
+      const current=(await setting(env,"feat_referrals","0"))==="1",next=current?"0":"1",token=crypto.randomUUID().replace(/-/g,"");
+      await setState(env,id,"admin_referral_toggle_review",{token,current,next});
+      await edit(env,chat,messageId,"⚠️ <b>مراجعة تغيير حالة الإحالات</b>\\nالحالة الحالية: <b>"+(current?"مفعّلة":"متوقفة")+"</b>\\nالحالة بعد التأكيد: <b>"+(next==="1"?"مفعّلة":"متوقفة")+"</b>\\n\\nلن يتغير الإعداد قبل التأكيد النهائي.",{inline_keyboard:[[ {text:"✅ تأكيد",callback_data:"adm_ref_toggle_confirm_"+token} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_toggle_cancel_"+token} ]]});
+      return;
+    }
     const cur = await isFeatureEnabled(env, key);
     const next = cur ? "0" : "1";
     await putSetting(env, FEATURES[key][2], next);
