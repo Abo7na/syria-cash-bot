@@ -886,3 +886,25 @@ K.6. REFERRAL SETTINGS — BUTTON-DRIVEN ADMIN WIZARD
   and referral reward ledger flow remain unchanged. No schema migration,
   new table, cron, polling, background scan, or external service is added.
 
+K.7. FEATURE ENABLE/DISABLE — REVIEW AND CONFIRMATION
+- Every individual feature toggle opens a review screen showing the feature,
+  its current state and the requested resulting state. No feature setting is
+  written from the initial toggle button.
+- The administrator must explicitly confirm or cancel. Cancellation leaves
+  the setting unchanged and returns to the feature list.
+- Confirmation is bound to the current administrator state, feature key and
+  a one-time random token. Recheck the current feature state before writing;
+  reject stale, replayed, mismatched and out-of-order callbacks.
+- The existing bulk enable/disable controls also open a review screen. Show
+  the number of currently enabled and disabled features, then require a
+  separate confirmation before applying the batch.
+- Referral settings are excluded from bulk operations and continue through
+  their dedicated referral wizard.
+- Before a bulk write, recheck the captured state of every included feature.
+  If any setting changed since review, abort without writing and ask the
+  administrator to start again.
+- Keep the existing feature setting keys and visibility logic unchanged.
+  Use one bounded D1 batch for the final bulk write and clear the settings
+  cache only after it succeeds.
+- No schema changes, migrations, new tables, cron, polling, background
+  scans or external services. Reads and writes are administrator-triggered.
