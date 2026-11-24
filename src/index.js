@@ -139,7 +139,8 @@ const FEATURES = {
   refresh: ["تحديث الأسعار", "Update prices", "feat_refresh"],
   language: ["تغيير اللغة", "Language", "feat_language"],
   share: ["مشاركة البوت", "Share bot", "feat_share"],
-  channel: ["القناة الرسمية", "Official Channel", "feat_channel"]
+  channel: ["القناة الرسمية", "Official Channel", "feat_channel"],
+  referrals: ["دعوة الأصدقاء", "Invite friends", "feat_referrals"]
 };
 
 let DB_INITIALIZED = false;
@@ -2216,14 +2217,14 @@ async function menu(env, lang = "ar") {
   const flags = await featuresEnabled(env, [
     "rates", "gold", "calc", "goldcalc", "sham_exchange", "alerts", "ads",
     "make_bot", "my_bots", "allrates", "faq", "support", "contact",
-    "support_bot", "language", "share", "channel"
+    "support_bot", "language", "share", "channel", "referrals"
   ]);
   const {
     rates: fRates, gold: fGold, calc: fCalc, goldcalc: fGoldCalc,
     sham_exchange: fSham, alerts: fAlerts, ads: fAds,
     make_bot: fMakeBot, my_bots: fMyBots, allrates: fAllRates,
     faq: fFaq, support: fSupport, contact: fContact, support_bot: fSupportBot,
-    language: fLang, share: fShare, channel: fChannel
+    language: fLang, share: fShare, channel: fChannel, referrals: fReferrals
   } = flags;
 
   const fBotsHub = fMakeBot || fMyBots || fAllRates;
@@ -2236,6 +2237,7 @@ async function menu(env, lang = "ar") {
   if (fCalc) items.push({ text: en ? "🧮 Currency calculator" : "🧮 حاسبة العملات", callback_data: "calc" });
   if (fGoldCalc) items.push({ text: en ? "⚖️ Gold calculator" : "⚖️ حاسبة الذهب", callback_data: "goldcalc" });
   if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف عبر شام كاش", callback_data: "sham_exchange" });
+  if (fReferrals) items.push({ text: en ? "👥 Invite friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
   items.push({ text: en ? "📋 My Operations" : "📋 سجل عملياتي", callback_data: "my_operations" });
   items.push({ text: en ? "⭐ My Favorites" : "⭐ خدماتي المفضلة", callback_data: "my_favorites" });
   items.push({ text: en ? "📊 Account Summary" : "📊 ملخص حسابي", callback_data: "account_summary" });
@@ -5178,6 +5180,95 @@ async function guardAccess(env, chat, id, chatType, lang, isCallback = false, kn
   return { ok: true, admin };
 }
 
+
+async function processReferralStart(env, invitedId, referralCode, lang = "ar") {
+  if ((await setting(env, "feat_referrals", "0")) !== "1") return { ok: false, reason: "disabled" };
+  const inviterId = String(referralCode || "").trim();
+  if (!/^\\d{1,20}$/.test(inviterId) || inviterId === String(invitedId)) return { ok: false, reason: "invalid" };
+
+  const inviter = await database(env).prepare(
+    "SELECT telegram_id FROM users WHERE telegram_id=?"
+  ).bind(inviterId).first();
+  if (!inviter) return { ok: false, reason: "unknown_inviter" };
+
+  const reward = Math.max(0, Math.min(100000000, Math.floor(Number(await setting(env, "points_referral_reward", "200")) || 0)));
+  const idem = `referral_reward:${invitedId}`;
+  const ts = now();
+  const results = await database(env).batch([
+    database(env).prepare(`
+      INSERT OR IGNORE INTO referrals(
+        inviter_telegram_id, invited_telegram_id, referral_code,
+        status, reward_points, qualified_at, rewarded_at, created_at
+      ) VALUES(?,?,?,'rewarded',?,?,?,?)
+    `).bind(inviterId, invitedId, inviterId, reward, ts, reward > 0 ? ts : null, ts),
+    database(env).prepare(`
+      INSERT OR IGNORE INTO points_ledger(
+        telegram_id, amount_signed, operation_type, source_type, source_id,
+        customer_description, idempotency_key, created_at
+      )
+      SELECT ?, ?, 'credit', 'referral', ?, ?, ?, ?
+      WHERE changes() = 1 AND ? > 0
+    `).bind(inviterId, reward, invitedId,
+      lang === "en" ? "Successful referral reward" : "مكافأة إحالة ناجحة",
+      idem, ts, reward),
+    database(env).prepare(`
+      INSERT INTO points_accounts(telegram_id, cached_balance, created_at, updated_at)
+      SELECT ?, ?, ?, ?
+      WHERE changes() = 1
+      ON CONFLICT(telegram_id) DO UPDATE SET
+        cached_balance = points_accounts.cached_balance + excluded.cached_balance,
+        updated_at = excluded.updated_at
+    `).bind(inviterId, reward, ts, ts)
+  ]);
+
+  const inserted = Number(results?.[0]?.meta?.changes || 0) === 1;
+  if (!inserted) return { ok: false, reason: "already_referred" };
+
+  if (reward > 0) {
+    try {
+      await send(env, inviterId,
+        lang === "en"
+          ? `🎉 A friend joined through your referral link. You earned ${reward} points!`
+          : `🎉 انضم صديق عبر رابط دعوتك!\nتمت إضافة ${reward} نقطة إلى رصيدك.`
+      );
+    } catch (e) {
+      console.error("Referral notification failed", e);
+    }
+  }
+  return { ok: true, reward };
+}
+
+async function referralsView(env, userId, lang = "ar") {
+  const en = lang === "en";
+  const enabled = (await setting(env, "feat_referrals", "0")) === "1";
+  if (!enabled) {
+    return {
+      text: en ? "⛔ Referrals are currently unavailable." : "⛔ خدمة الإحالات غير متاحة حالياً.",
+      keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true })
+    };
+  }
+  const code = String(userId);
+  const link = `${await botLink(env)}?start=ref_${code}`;
+  const [count, balance] = await Promise.all([
+    database(env).prepare("SELECT COUNT(*) AS total FROM referrals WHERE inviter_telegram_id=?").bind(code).first(),
+    database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(code).first()
+  ]);
+  const total = Number(count?.total || 0);
+  const points = Number(balance?.cached_balance || 0);
+  const text = en
+    ? `👥 <b>Invite friends</b>\n\nShare your personal link with friends. When a new user opens the bot for the first time through your link, you receive the configured points reward.\n\n🔗 Your invitation link:\n<code>${esc(link)}</code>\n\n👤 Successful referrals: <b>${total}</b>\n⭐ Current points balance: <b>${points}</b>`
+    : `👥 <b>دعوة الأصدقاء</b>\n\nشارك رابطك الخاص مع أصدقائك، وعند دخول مستخدم جديد إلى البوت لأول مرة عبر رابطك تحصل على مكافأة النقاط المحددة.\n\n🔗 رابط دعوتك الخاص:\n<code>${esc(link)}</code>\n\n👤 عدد الإحالات الناجحة: <b>${total}</b>\n⭐ رصيد نقاطك الحالي: <b>${points}</b>`;
+  return {
+    text,
+    keyboard: {
+      inline_keyboard: [
+        [{ text: en ? "📤 Share link" : "📤 مشاركة الرابط", url: `https://t.me/share/url?url=${encodeURIComponent(link)}` }],
+        ...actionBar(lang, { back: "home", cancel: false, includeHome: true }).inline_keyboard
+      ]
+    }
+  };
+}
+
 async function handleTelegram(env, update) {
   const m = update.message;
   if (!m?.chat || !m.from) return;
@@ -5194,6 +5285,10 @@ async function handleTelegram(env, update) {
     return;
   }
 
+  const startExistingUser = txt.startsWith("/start")
+    ? await database(env).prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(String(id)).first()
+    : null;
+
   await upsertUser(env, m.from);
 
   const access = await guardAccess(env, chat, id, m.chat?.type, lang, false, preBan);
@@ -5201,6 +5296,10 @@ async function handleTelegram(env, update) {
 
   if (txt.startsWith("/start")) {
     await clearState(env, id);
+    const startMatch = txt.match(/^\/start(?:@\w+)?(?:\s+ref_(\d+))?/);
+    if (!startExistingUser && startMatch?.[1]) {
+      await processReferralStart(env, String(id), startMatch[1], lang);
+    }
     await showHome(env, chat, lang);
     return;
   }
@@ -5301,6 +5400,7 @@ async function handleCallback(env, c, publicOrigin) {
     calc: "calc",
     goldcalc: "goldcalc",
     sham_exchange: "sham_exchange",
+    my_referrals: "referrals",
     hub_alerts: "alerts",
     alert: "alerts",
     my_alerts: "alerts",
@@ -5338,6 +5438,11 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data === "my_referrals") {
+    const view = await referralsView(env, id, lang);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
   if(data==="account_summary"){
     const view=await accountSummaryView(env,id,"all",lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
