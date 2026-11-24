@@ -2237,6 +2237,7 @@ async function menu(env, lang = "ar") {
   if (fCalc) items.push({ text: en ? "🧮 Currency calculator" : "🧮 حاسبة العملات", callback_data: "calc" });
   if (fGoldCalc) items.push({ text: en ? "⚖️ Gold calculator" : "⚖️ حاسبة الذهب", callback_data: "goldcalc" });
   if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف عبر شام كاش", callback_data: "sham_exchange" });
+  items.push({ text: en ? "⭐ My points wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
   if (fReferrals) items.push({ text: en ? "👥 Invite friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
   items.push({ text: en ? "📋 My Operations" : "📋 سجل عملياتي", callback_data: "my_operations" });
   items.push({ text: en ? "⭐ My Favorites" : "⭐ خدماتي المفضلة", callback_data: "my_favorites" });
@@ -2354,6 +2355,7 @@ async function adminKeyboard(env) {
         { text: "🔔 التنبيهات ورسائل الدعم", callback_data: "adm_section_support" },
         { text: "⚙️ إعدادات البوت", callback_data: "adm_section_settings" }
       ],
+      [{ text: "⭐ إدارة النقاط", callback_data: "adm_section_points" }],
       [{ text: "🗑️ تصفير بيانات البوت", callback_data: "adm_section_data" }],
       [
         { text: "🏠 القائمة الرئيسية", callback_data: "home" }
@@ -2371,6 +2373,9 @@ async function adminSectionKeyboard(env, section) {
   const sections = {
     reports: [
       [{ text: "📊 الإحصائيات", callback_data: "adm_stats" }, { text: "🧾 السجلات", callback_data: "adm_logs" }]
+    ],
+    points: [
+      [{ text: "⭐ أرصدة النقاط والتعديلات", callback_data: "adm_points_home" }]
     ],
     users: [
       [{ text: "👤 إدارة المستخدمين (حظر/إزالة)", callback_data: "adm_users" }, { text: "📣 إذاعة رسالة", callback_data: "adm_broadcast" }]
@@ -4407,6 +4412,20 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     return true;
   }
 
+  if (st.state === "admin_points_adjust_input" && admin && text) {
+    const parts=text.split("|").map(x=>x.trim()), targetId=parts[0]||"", amountText=normalizeDigits(parts[1]||""), reason=parts.slice(2).join("|").trim(), amount=Number(amountText);
+    if (!/^\\d{1,20}$/.test(targetId) || !/^[+-]\\d+$/.test(amountText) || !Number.isSafeInteger(amount) || amount===0 || Math.abs(amount)>1000000000 || reason.length<3 || reason.length>300) {
+      await send(env,chat,"⚠️ البيانات غير صحيحة. أرسلها بهذا التنسيق:\n<code>معرف المستخدم | + أو - عدد النقاط | السبب</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]}); return true;
+    }
+    const user=await database(env).prepare("SELECT telegram_id,first_name,username FROM users WHERE telegram_id=?").bind(targetId).first();
+    if (!user) { await clearState(env,id); await send(env,chat,"⚠️ المستخدم غير موجود في قاعدة بيانات البوت.",await adminKeyboard(env)); return true; }
+    const acc=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(targetId).first(), balance=Number(acc&&acc.cached_balance||0);
+    if (balance+amount<0) { await send(env,chat,"⚠️ لا يمكن تنفيذ الخصم؛ الرصيد الحالي "+fmt(balance)+" نقطة."); return true; }
+    await setState(env,id,"admin_points_adjust_confirm",{target_id:targetId,amount,reason});
+    await send(env,chat,"🧾 <b>مراجعة تعديل النقاط</b>\nالمستخدم: <code>"+esc(targetId)+"</code>\nالاسم: "+esc(user.first_name||user.username||"—")+"\nالرصيد الحالي: <b>"+fmt(balance)+"</b>\nالتعديل: <b>"+(amount>0?"+":"")+fmt(amount)+"</b> نقطة\nالرصيد بعد التعديل: <b>"+fmt(balance+amount)+"</b>\nالسبب (داخلي للإدارة): "+esc(reason)+"\n\nهل تعتمد العملية؟",{inline_keyboard:[[ {text:"✅ اعتماد التعديل",callback_data:"adm_points_confirm"},{text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
+    return true;
+  }
+
   if (st.state === "admin_ban_user" && admin && text) {
     const parts = text.split("|").map(s => s.trim());
     const targetId = parts[0] || "";
@@ -5238,6 +5257,45 @@ async function processReferralStart(env, invitedId, referralCode, lang = "ar") {
   return { ok: true, reward };
 }
 
+async function pointsWalletView(env, userId, lang = "ar") {
+  const en = lang === "en", uid = String(userId);
+  const [account, earned, spent, rows] = await Promise.all([
+    database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first(),
+    database(env).prepare("SELECT COALESCE(SUM(amount_signed),0) AS total FROM points_ledger WHERE telegram_id=? AND amount_signed>0").bind(uid).first(),
+    database(env).prepare("SELECT COALESCE(SUM(-amount_signed),0) AS total FROM points_ledger WHERE telegram_id=? AND amount_signed<0").bind(uid).first(),
+    database(env).prepare("SELECT amount_signed,customer_description,created_at FROM points_ledger WHERE telegram_id=? ORDER BY id DESC LIMIT 10").bind(uid).all()
+  ]);
+  const history = rows.results || [];
+  const historyText = history.length ? history.map(r => (Number(r.amount_signed)>0?"+":"") + fmt(Number(r.amount_signed)) + " — " + esc(r.customer_description || (en ? "Points transaction" : "حركة نقاط")) + "\n  <i>" + esc(r.created_at || "") + "</i>").join("\n") : (en ? "No points transactions yet." : "لا توجد حركات نقاط حتى الآن.");
+  const balance = Number(account && account.cached_balance || 0);
+  const text = en ? "⭐ <b>My Points Wallet</b>\n━━━━━━━━━━━━━━━━━━\nAvailable balance: <b>"+fmt(balance)+"</b> points\nTotal earned: <b>"+fmt(Number(earned && earned.total || 0))+"</b>\nTotal spent: <b>"+fmt(Number(spent && spent.total || 0))+"</b>\n\n🧾 <b>Recent activity</b>\n"+historyText : "⭐ <b>محفظة نقاطي</b>\n━━━━━━━━━━━━━━━━━━\n💰 الرصيد المتاح: <b>"+fmt(balance)+"</b> نقطة\n📈 إجمالي المكتسب: <b>"+fmt(Number(earned && earned.total || 0))+"</b>\n📉 إجمالي المستخدم: <b>"+fmt(Number(spent && spent.total || 0))+"</b>\n\n🧾 <b>آخر الحركات</b>\n"+historyText;
+  return { text, keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true }) };
+}
+
+async function adminPointsView(env) {
+  const [summary, recent] = await Promise.all([
+    database(env).prepare("SELECT COUNT(*) AS accounts, COALESCE(SUM(cached_balance),0) AS total FROM points_accounts").first(),
+    database(env).prepare("SELECT telegram_id,amount_signed,admin_reason,admin_id,created_at FROM points_ledger WHERE operation_type='admin_adjustment' ORDER BY id DESC LIMIT 8").all()
+  ]);
+  const lines = (recent.results || []).map(r => "• <code>"+esc(r.telegram_id)+"</code> | "+(Number(r.amount_signed)>0?"+":"")+fmt(Number(r.amount_signed))+" | المدير: <code>"+esc(r.admin_id)+"</code> | السبب: "+esc(r.admin_reason)+" | "+esc(r.created_at));
+  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
+}
+
+async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason) {
+  const uid=String(targetId), delta=Number(amount), why=String(reason||"").trim();
+  if (!/^\\d{1,20}$/.test(uid) || !Number.isSafeInteger(delta) || delta===0 || Math.abs(delta)>1000000000 || why.length<3 || why.length>300) return {ok:false,error:"بيانات التعديل غير صالحة."};
+  const user=await database(env).prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(uid).first();
+  if (!user) return {ok:false,error:"المستخدم غير موجود."};
+  const key="admin_points:"+String(adminId)+":"+crypto.randomUUID();
+  const result=await database(env).batch([
+    database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid),
+    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+?,updated_at=? WHERE telegram_id=? AND cached_balance+?>=0").bind(delta,now(),uid,delta),
+    database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,admin_reason,admin_id,idempotency_key) SELECT ?,?,'admin_adjustment','admin','',?,?,?,? WHERE changes()=1").bind(uid,delta,"تعديل إداري على رصيد النقاط",why,String(adminId),key)
+  ]);
+  if (Number(result && result[1] && result[1].meta && result[1].meta.changes || 0)!==1 || Number(result && result[2] && result[2].meta && result[2].meta.changes || 0)!==1) return {ok:false,error:delta<0?"الرصيد الحالي لا يكفي لإتمام الخصم.":"تعذر تسجيل التعديل، لم يتغير الرصيد."};
+  await log(env,"points_admin_adjustment","target="+uid+";amount="+delta+";admin="+adminId+";reason="+why);
+  return {ok:true};
+}
 async function referralsView(env, userId, lang = "ar") {
   const en = lang === "en";
   const enabled = (await setting(env, "feat_referrals", "0")) === "1";
@@ -5438,6 +5496,11 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data === "my_points") {
+    const view = await pointsWalletView(env, id, lang);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
   if (data === "my_referrals") {
     const view = await referralsView(env, id, lang);
     await edit(env, chat, messageId, view.text, view.keyboard);
@@ -6130,6 +6193,36 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data === "adm_points_home") {
+    if (!admin) return;
+    const view = await adminPointsView(env);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+  if (data === "adm_points_adjust") {
+    if (!admin) return;
+    await setState(env, id, "admin_points_adjust_input");
+    await edit(env, chat, messageId, "⭐ <b>تعديل رصيد النقاط</b>\nأرسل البيانات بهذا التنسيق:\n<code>معرف المستخدم | + أو - عدد النقاط | السبب</code>\nمثال: <code>123456789 | -50 | تصحيح رصيد بطلب المستخدم</code>\n\nسيظهر ملخص للمراجعة قبل اعتماد التعديل.", { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_points_home" }]] });
+    return;
+  }
+  if (data === "adm_points_confirm") {
+    if (!admin) return;
+    const st = await getState(env, id);
+    if (!st || st.state !== "admin_points_adjust_confirm") { await edit(env, chat, messageId, "⚠️ انتهت صلاحية طلب التعديل.", await adminKeyboard(env)); return; }
+    const d = st.data || {};
+    const res = await applyAdminPointsAdjustment(env,id,d.target_id,Number(d.amount),d.reason);
+    await clearState(env,id);
+    const view = await adminPointsView(env);
+    await edit(env,chat,messageId,(res.ok?"✅ تم تحديث رصيد النقاط وتسجيل الحركة.":"⚠️ "+esc(res.error))+"\n\n"+view.text,view.keyboard);
+    return;
+  }
+  if (data === "adm_points_cancel") {
+    if (!admin) return;
+    await clearState(env,id);
+    const view = await adminPointsView(env);
+    await edit(env,chat,messageId,view.text,view.keyboard);
+    return;
+  }
   if (data === "adm_panel") {
     await clearState(env, id);
     await edit(env, chat, messageId, "🛠 <b>لوحة إدارة Syria Cash</b>\nاختر الإجراء:", await adminKeyboard(env));
@@ -6145,7 +6238,8 @@ async function handleCallback(env, c, publicOrigin) {
     adm_section_bots: ["bots", "🤖 إدارة البوتات"],
     adm_section_support: ["support", "🔔 التنبيهات ورسائل الدعم"],
     adm_section_settings: ["settings", "⚙️ إعدادات البوت"],
-    adm_section_data: ["data", "🗑️ تصفير بيانات البوت"]
+    adm_section_data: ["data", "🗑️ تصفير بيانات البوت"],
+    adm_section_points: ["points", "⭐ إدارة النقاط"]
   };
   if (adminSections[data]) {
     await clearState(env, id);
