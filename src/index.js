@@ -459,7 +459,20 @@ const SCHEMA = [
  created_by TEXT NOT NULL DEFAULT '',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  drawn_at TEXT,
- published_at TEXT
+ published_at TEXT,
+ genuine_participant_count INTEGER NOT NULL DEFAULT 0 CHECK(genuine_participant_count >= 0),
+ genuine_tickets_sold INTEGER NOT NULL DEFAULT 0 CHECK(genuine_tickets_sold >= 0),
+ multi_ticket_buyer_count INTEGER NOT NULL DEFAULT 0 CHECK(multi_ticket_buyer_count >= 0),
+ announcement_template TEXT NOT NULL DEFAULT '',
+ show_participant_count INTEGER NOT NULL DEFAULT 1 CHECK(show_participant_count IN (0,1)),
+ show_tickets_sold INTEGER NOT NULL DEFAULT 1 CHECK(show_tickets_sold IN (0,1)),
+ show_multi_ticket_buyers INTEGER NOT NULL DEFAULT 0 CHECK(show_multi_ticket_buyers IN (0,1)),
+ show_ticket_price INTEGER NOT NULL DEFAULT 1 CHECK(show_ticket_price IN (0,1)),
+ show_prizes INTEGER NOT NULL DEFAULT 1 CHECK(show_prizes IN (0,1)),
+ announcement_status TEXT NOT NULL DEFAULT 'draft' CHECK(announcement_status IN ('draft','previewed','published','failed')),
+ channel_id TEXT NOT NULL DEFAULT '',
+ channel_message_id INTEGER,
+ announcement_previewed_at TEXT
 )`,
 `CREATE TABLE IF NOT EXISTS raffle_tickets (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -470,6 +483,10 @@ const SCHEMA = [
  ticket_type TEXT NOT NULL DEFAULT 'paid',
  is_test INTEGER NOT NULL DEFAULT 0,
  ledger_entry_id INTEGER,
+ purchase_id INTEGER,
+ notification_status TEXT NOT NULL DEFAULT 'pending' CHECK(notification_status IN ('pending','sent','failed','not_required')),
+ notification_sent_at TEXT,
+ notification_error TEXT NOT NULL DEFAULT '',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  UNIQUE(raffle_id, ticket_number)
 )`,
@@ -480,8 +497,12 @@ const SCHEMA = [
  ticket_id INTEGER,
  prize_rank INTEGER NOT NULL DEFAULT 1,
  selection_method TEXT NOT NULL DEFAULT 'random',
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- UNIQUE(raffle_id, prize_rank)
+ prize_id INTEGER,
+ draw_id INTEGER,
+ notification_status TEXT NOT NULL DEFAULT 'pending' CHECK(notification_status IN ('pending','sent','failed','not_required')),
+ notification_sent_at TEXT,
+ notification_error TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )`,
 `CREATE TABLE IF NOT EXISTS raffle_prizes (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -551,7 +572,10 @@ const SCHEMA = [
 `CREATE INDEX IF NOT EXISTS idx_raffle_participants_campaign_count ON raffle_participants(raffle_id, genuine_ticket_count DESC)`,
 `CREATE INDEX IF NOT EXISTS idx_raffle_draws_campaign_date ON raffle_draws(raffle_id, drawn_at DESC)`,
 `CREATE UNIQUE INDEX IF NOT EXISTS idx_raffle_draws_one_finalized ON raffle_draws(raffle_id) WHERE status = 'finalized'`,
-`CREATE INDEX IF NOT EXISTS idx_raffle_winners_raffle ON raffle_winners(raffle_id, prize_rank)`,
+`CREATE INDEX IF NOT EXISTS idx_raffle_winners_raffle ON raffle_winners(raffle_id, prize_rank, id)`,
+`CREATE UNIQUE INDEX IF NOT EXISTS idx_raffle_winners_one_ticket_per_campaign ON raffle_winners(raffle_id, ticket_id) WHERE ticket_id IS NOT NULL`,
+`CREATE INDEX IF NOT EXISTS idx_raffle_winners_notification ON raffle_winners(notification_status, id)`,
+`CREATE INDEX IF NOT EXISTS idx_raffle_tickets_purchase ON raffle_tickets(purchase_id, id)`,
 `CREATE INDEX IF NOT EXISTS idx_users_banned ON users(is_banned)`
 ];
 
