@@ -184,9 +184,12 @@ Every major feature has an independent enable/disable control:
 - Points conversion rate.
 - Raffles.
 - Ticket purchases.
-- Raffle ticket price and limits.
-- Raffle mode and winner management.
-- Test participant management.
+- Raffle ticket price and limits, per-user/total caps, and sales/draw dates.
+- Prize plan: one or multiple prizes, winner quantity per prize, and draw mode.
+- Ticket code generation, customer ticket history, purchase delivery status.
+- Campaign preview/publication to the configured channel and publication retries.
+- Winner-only private notifications, delivery status and retry controls.
+- Test participant management and strict test/production isolation.
 
 Admin can:
 - Search users and view their points/referral summaries.
@@ -214,7 +217,8 @@ Add entry points using the existing home/menu and hub patterns:
 - Invite friends / referral link.
 - Points top-up.
 - Redeem points for money.
-- Current raffles / my tickets / results.
+- Current raffles / my tickets (with persistent ticket codes) / personal winning history.
+- A private notification containing ticket code and prize for winners only; no losing-user notification.
 - Redeem promotional points codes, when the code feature is enabled.
 
 Use the existing Arabic and English language system. All buttons,
@@ -261,8 +265,12 @@ Phase 5 — Points-to-money redemption and admin payout workflow, including
 Phase 6 — Promotional points codes: admin creation, reward amount, maximum
           total uses, one redemption per Telegram user, atomic usage limits,
           and redemption history.
-Phase 7 — Raffle creation, ticket purchase, test data isolation,
-          draw modes, results and admin controls.
+Phase 7 — Raffle campaign creation and preview, channel announcement,
+          configurable prize plan and winner quantities, secure unique ticket
+          codes, atomic multi-ticket purchases, customer ticket history,
+          weighted-by-ticket random draws without replacement, admin-selected
+          draw mode, winner-only private prize notifications, delivery retries,
+          test data isolation, results and admin controls.
 Phase 8 — Future extension hooks for free draws and full regression review.
 
 At the end of each phase, report changed files, database changes,
