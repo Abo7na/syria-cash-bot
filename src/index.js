@@ -419,7 +419,8 @@ const SCHEMA = [
  reviewed_at TEXT,
  paid_at TEXT,
  ledger_entry_id INTEGER,
- request_key TEXT NOT NULL DEFAULT ''
+ request_key TEXT NOT NULL DEFAULT '',
+ payout_reference TEXT NOT NULL DEFAULT ''
 )`,
 `CREATE TABLE IF NOT EXISTS points_promo_codes (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -893,6 +894,7 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE broadcast_jobs ADD COLUMN photo_file_id TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE broadcast_jobs ADD COLUMN extra_photos_json TEXT NOT NULL DEFAULT '[]'");
     await safeAlter(env, "ALTER TABLE points_redemptions ADD COLUMN request_key TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE points_redemptions ADD COLUMN payout_reference TEXT NOT NULL DEFAULT ''");
     await database(env).prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_points_redemptions_request_key ON points_redemptions(request_key) WHERE request_key <> ''").run();
 
     const defaults = [
@@ -5649,7 +5651,7 @@ async function reviewPointsRedemption(env, adminId, requestId, decision, payoutR
   if(decision==="paid") {
     const ref=String(payoutReference||"").trim();
     if(row.status!=="approved"||! /^[A-Za-z0-9._:/#-]{3,120}$/.test(ref)) return {ok:false,error:"مرجع التحويل غير صالح أو الطلب لم يعتمد."};
-    const r=await database(env).prepare("UPDATE points_redemptions SET status='paid',admin_id=?,admin_note=?,paid_at=? WHERE id=? AND status='approved'").bind(admin,"PAID_REF:"+ref,stamp,id).run();
+    const r=await database(env).prepare("UPDATE points_redemptions SET status='paid',admin_id=?,payout_reference=?,paid_at=? WHERE id=? AND status='approved'").bind(admin,ref,stamp,id).run();
     if(!r.meta?.changes) return {ok:false,error:"تم تأكيد الدفع مسبقاً أو تغيرت حالة الطلب."};
     await log(env,"points_redemption_paid","id="+id+";user="+row.telegram_id+";amount="+row.payout_amount+";currency="+row.payout_currency+";ref="+ref+";admin="+admin);
     try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> إلى بيانات شام كاش التي قدمتها."); } catch {}
