@@ -6323,7 +6323,7 @@ async function handleCallback(env, c, publicOrigin) {
   if(data==="raffle_my_tickets"){
     await clearState(env,id);const view=await raffleMyTicketsView(env,id,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
-  const raffleCustomerMatch=data.match(/^raffle_customer_(\\d+)$/);
+  const raffleCustomerMatch=data.match(/^raffle_customer_(\d+)$/);
   if(raffleCustomerMatch){
     await clearState(env,id);const view=await raffleCustomerDetailView(env,Number(raffleCustomerMatch[1]),id,lang);
     if(!view){await edit(env,chat,messageId,lang==="en"?"This raffle is no longer available.":"هذه المسابقة لم تعد متاحة.",(await raffleCustomerListView(env,lang)).keyboard);return;}
