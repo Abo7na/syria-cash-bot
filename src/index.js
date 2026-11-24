@@ -7607,7 +7607,7 @@ async function fetchPointsUser() {
     (Number(x.points_delta) > 0 ? "+" : "") + escHtml(x.points_delta) + " نقطة<br>" +
     "قبل: " + escHtml(x.balance_before) + " | بعد: " + escHtml(x.balance_after) + "<br>" +
     "السبب الداخلي: " + escHtml(x.admin_reason || "—") + " | المدير: " + escHtml(x.admin_id || "—") + "<br>" +
-    "<span class=\"muted\">" + escHtml(x.created_at) + "</span>"
+    '<span class="muted">' + escHtml(x.created_at) + '</span>'
   );
   show("تم تحميل محفظة المستخدم وسجلها الإداري.");
 }
