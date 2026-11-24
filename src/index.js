@@ -6353,7 +6353,7 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
   }
-  const topupDecision=data.match(/^adm_ptu_(ok|no)_(\\d+)$/);
+  const topupDecision=data.match(/^adm_ptu_(ok|no)_(\d+)$/);
   if (topupDecision) {
     if (!admin) return;
     const res=await reviewPointsTopup(env,id,Number(topupDecision[2]),topupDecision[1]==="ok"?"approve":"reject");
