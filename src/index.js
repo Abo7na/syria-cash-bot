@@ -172,7 +172,38 @@ const SCHEMA = [
  banned_at TEXT,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+),
+`CREATE TABLE IF NOT EXISTS points_wallets (
+ telegram_id TEXT PRIMARY KEY,
+ balance INTEGER NOT NULL DEFAULT 0 CHECK(balance >= 0),
+ total_earned INTEGER NOT NULL DEFAULT 0 CHECK(total_earned >= 0),
+ total_topups INTEGER NOT NULL DEFAULT 0 CHECK(total_topups >= 0),
+ total_spent INTEGER NOT NULL DEFAULT 0 CHECK(total_spent >= 0),
+ total_cashout INTEGER NOT NULL DEFAULT 0 CHECK(total_cashout >= 0),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )`,
+`CREATE TABLE IF NOT EXISTS points_ledger (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ telegram_id TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ points_delta INTEGER NOT NULL CHECK(points_delta <> 0),
+ balance_before INTEGER NOT NULL CHECK(balance_before >= 0),
+ balance_after INTEGER NOT NULL CHECK(balance_after >= 0),
+ source_type TEXT NOT NULL DEFAULT '',
+ source_id TEXT NOT NULL DEFAULT '',
+ customer_note TEXT NOT NULL DEFAULT '',
+ admin_reason TEXT NOT NULL DEFAULT '',
+ admin_id TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE INDEX IF NOT EXISTS idx_points_ledger_user_created
+ ON points_ledger(telegram_id, created_at DESC, id DESC)`,
+`CREATE INDEX IF NOT EXISTS idx_points_ledger_source
+ ON points_ledger(source_type, source_id)`,
+`CREATE UNIQUE INDEX IF NOT EXISTS idx_points_ledger_source_once
+ ON points_ledger(source_type, source_id, telegram_id, kind)
+ WHERE source_type <> '' AND source_id <> ''``,
 `CREATE TABLE IF NOT EXISTS exchange_rates (
  currency_code TEXT PRIMARY KEY,
  name_ar TEXT NOT NULL,
@@ -771,6 +802,12 @@ async function initOnce(env) {
       ["maintenance_mode", "0"],
       ["maintenance_msg", "البوت قيد الصيانة حالياً، يرجى المحاولة لاحقاً."],
       ["show_menu", "1"],
+      ["points_referrals_enabled", "0"],
+      ["points_referral_reward", "200"],
+      ["points_topup_enabled", "0"],
+      ["points_cashout_enabled", "0"],
+      ["points_raffle_enabled", "0"],
+      ["points_raffle_tickets_enabled", "0"],
       ["feat_rates", "1"],
       ["feat_gold", "1"],
       ["feat_calc", "1"],
