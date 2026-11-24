@@ -7592,25 +7592,28 @@ const banUserWeb = () => run(async () => {
   await load();
   show("تم حظر المستخدم " + target_id);
 });
+async function fetchPointsUser() {
+  const target = document.getElementById("points_target_id").value.trim();
+  if (!/^\\d{1,20}$/.test(target)) throw Error("أدخل معرف مستخدم صحيحاً");
+  const d = await apiCall("/points/user?telegram_id=" + encodeURIComponent(target));
+  const u = d.user || {};
+  const w = d.wallet || {};
+  document.getElementById("points_user_summary").innerHTML =
+    "<b>" + escHtml(u.first_name || "مستخدم") + "</b> — <code>" + escHtml(target) + "</code><br>" +
+    "الرصيد: <b>" + escHtml(w.balance || 0) + " نقطة</b> | الإحالات المكتسبة: " + escHtml(w.total_earned || 0) + " | المشحونة: " + escHtml(w.total_topups || 0) + "<br>" +
+    "المصروفة: " + escHtml(w.total_spent || 0) + " | المستبدلة بمال: " + escHtml(w.total_cashout || 0);
+  renderList(document.getElementById("points_user_history"), d.history || [], x =>
+    "<b>#" + escHtml(x.id) + " — " + escHtml(x.kind) + "</b> | " +
+    (Number(x.points_delta) > 0 ? "+" : "") + escHtml(x.points_delta) + " نقطة<br>" +
+    "قبل: " + escHtml(x.balance_before) + " | بعد: " + escHtml(x.balance_after) + "<br>" +
+    "السبب الداخلي: " + escHtml(x.admin_reason || "—") + " | المدير: " + escHtml(x.admin_id || "—") + "<br>" +
+    "<span class=\"muted\">" + escHtml(x.created_at) + "</span>"
+  );
+  show("تم تحميل محفظة المستخدم وسجلها الإداري.");
+}
+
 async function loadPointsUser() {
-  return run(async () => {
-    const target = document.getElementById("points_target_id").value.trim();
-    if (!/^\\d{1,20}$/.test(target)) throw Error("أدخل معرف مستخدم صحيحاً");
-    const d = await apiCall("/points/user?telegram_id=" + encodeURIComponent(target));
-    const u = d.user || {};
-    const w = d.wallet || {};
-    document.getElementById("points_user_summary").innerHTML =
-      `<b>${escHtml(u.first_name || "مستخدم")}</b> — <code>${escHtml(target)}</code><br>` +
-      `الرصيد: <b>${escHtml(w.balance || 0)} نقطة</b> | الإحالات المكتسبة: ${escHtml(w.total_earned || 0)} | المشحونة: ${escHtml(w.total_topups || 0)}<br>` +
-      `المصروفة: ${escHtml(w.total_spent || 0)} | المستبدلة بمال: ${escHtml(w.total_cashout || 0)}`;
-    renderList(document.getElementById("points_user_history"), d.history || [], x =>
-      `<b>#${escHtml(x.id)} — ${escHtml(x.kind)}</b> | ${Number(x.points_delta) > 0 ? "+" : ""}${escHtml(x.points_delta)} نقطة<br>` +
-      `قبل: ${escHtml(x.balance_before)} | بعد: ${escHtml(x.balance_after)}<br>` +
-      `السبب الداخلي: ${escHtml(x.admin_reason || "—")} | المدير: ${escHtml(x.admin_id || "—")}<br>` +
-      `<span class="muted">${escHtml(x.created_at)}</span>`
-    );
-    show("تم تحميل محفظة المستخدم وسجلها الإداري.");
-  });
+  return run(fetchPointsUser);
 }
 
 const togglePointsReferrals = () => run(async () => {
@@ -7637,11 +7640,11 @@ const adjustPoints = direction => run(async () => {
   if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) throw Error("أدخل عدداً صحيحاً من النقاط");
   if (!reason || reason.length > 1000) throw Error("سبب التعديل مطلوب (حتى 1000 حرف)");
   const action = direction === "add" ? "إضافة" : "خصم";
-  if (!confirm(`تأكيد ${action} ${amount} نقطة للمستخدم ${telegram_id}؟`)) return;
+  if (!confirm("تأكيد " + action + " " + amount + " نقطة للمستخدم " + telegram_id + "؟")) return;
   await apiCall("/points/adjust", { telegram_id, amount, direction, reason });
-  await loadPointsUser();
+  await fetchPointsUser();
   await load();
-  show(`تمت ${action} ${amount} نقطة للمستخدم ${telegram_id}.`);
+  show("تمت " + action + " " + amount + " نقطة للمستخدم " + telegram_id + ".");
 });
 
 const unbanUserWeb = () => run(async () => {
