@@ -619,3 +619,150 @@ H. Public counters, announcement customization and genuine participation
   campaign in the bot. Channel announcement refreshes, if offered, are
   admin-triggered or threshold/batch-triggered, not per-purchase and not
   driven by a new cron, polling loop, or periodic scan.
+
+
+================================================================
+I. PHASE 7 — APPROVED DATABASE DESIGN (PRE-IMPLEMENTATION)
+================================================================
+Status: The database design in this section was explicitly approved by
+the project owner on 2026-11-24. This approval authorizes documenting the
+design only; it does not authorize code changes, schema migrations,
+production D1 operations, or deployment.
+
+I.1 New tables
+
+1) raffle_prizes
+- id: primary key.
+- raffle_id: required foreign/reference key to raffles.
+- prize_rank: display/order rank within the campaign.
+- title and description: customer-facing prize details.
+- winner_count: positive number of winning tickets assigned to this prize.
+- created_at.
+- Add an index on (raffle_id, prize_rank). Validate prize ranks and the
+  sum of winner_count values against the campaign's configured winner plan.
+
+2) raffle_purchases
+- id: primary key.
+- raffle_id and telegram_id: campaign and purchasing account.
+- request_key: unique idempotency key for one purchase submission.
+- ticket_count: positive integer number of tickets requested.
+- unit_price_points: immutable ticket price captured at purchase time.
+- total_points: immutable total charged for this purchase.
+- ledger_entry_id: link to the immutable points ledger debit.
+- status: explicit purchase lifecycle state; only committed/successful
+  purchases contribute to genuine counters and production ticket totals.
+- created_at.
+- Enforce uniqueness of request_key and add bounded lookup indexes for
+  campaign/account purchase history. A retry with the same request_key
+  must never charge or create tickets twice.
+
+3) raffle_participants
+- id: primary key.
+- raffle_id and telegram_id.
+- genuine_ticket_count: current number of genuine successfully purchased
+  tickets held by this user in this campaign.
+- first_purchase_at and last_purchase_at.
+- UNIQUE(raffle_id, telegram_id).
+- This is the campaign's per-user aggregate, not a separate source of
+  fabricated participation. It is created/updated only by a committed
+  genuine purchase. Test participation must be isolated and excluded.
+
+4) raffle_draws
+- id: primary key.
+- raffle_id.
+- selection_method: random or admin-selected, matching the method
+  disclosed to participants before purchase.
+- eligible_ticket_count and winner_count: immutable draw snapshot values.
+- selected_by: administrator identity for an admin-selected draw; null
+  where not applicable.
+- drawn_at.
+- result_hash or equivalent immutable result-integrity evidence.
+- Prevent multiple finalized draws from silently replacing one another.
+  Store enough data to audit the finalized draw and its prize assignments.
+
+I.2 Existing table changes
+
+raffles:
+- Add genuine_participant_count, genuine_tickets_sold, and
+  multi_ticket_buyer_count campaign aggregates.
+- Add announcement customization and visibility settings for participant
+  count, tickets sold, multi-ticket buyers, ticket price, and prizes.
+- Add announcement text/template and publication metadata, including
+  channel/message identifiers and relevant preview/publication status or
+  timestamps where not already present.
+- Add any missing draw configuration required by the approved campaign
+  rules, including an explicit one-prize-per-person policy if supported.
+- Keep all counters derived only from genuine committed purchases.
+
+raffle_tickets:
+- Add purchase_id linking each ticket to raffle_purchases.
+- Add only the required ticket lifecycle and notification-delivery fields.
+- Preserve one row per ticket, the existing raffle/user relationship,
+  ticket code uniqueness within a campaign, historical points_cost, and
+  strict test/production separation.
+- points_cost remains the historical unit price paid for that ticket;
+  never recalculate old purchases using the current campaign price.
+
+raffle_winners:
+- Add/retain the prize relationship and per-winner notification status,
+  sent timestamp, and failure details needed for safe retries.
+- Replace the unsuitable existing UNIQUE(raffle_id, prize_rank) rule:
+  it prevents multiple winners from sharing a prize rank.
+- Enforce UNIQUE(raffle_id, ticket_id), so a ticket cannot win multiple
+  prizes in the same campaign draw. Index campaign/prize rank for result
+  views. Multiple different tickets may map to the same prize rank.
+- Preserve existing winner records during the migration; do not discard
+  historical data.
+
+raffle_audit:
+- Continue using the existing audit table for private administrator
+  actions and campaign/draw lifecycle events. Extend only if a necessary
+  structured field is missing; do not expose private details to players.
+
+I.3 Genuine counters and atomic purchase accounting
+- A genuine participant is counted once, when their first genuine ticket
+  purchase in that campaign commits successfully.
+- genuine_tickets_sold increases by the committed ticket_count.
+- multi_ticket_buyer_count increases once, when a participant's
+  genuine_ticket_count first crosses from below two to two or more.
+- Update raffle_purchases, points debit/ledger linkage, ticket rows,
+  raffle_participants and campaign counters as one atomic/idempotent
+  purchase operation. Do not update counters for failed, pending,
+  duplicate, or test purchases.
+- Use conditional updates and database uniqueness/constraints to prevent
+  overselling, exceeding per-user caps, spending a balance twice, and
+  counting a retried purchase more than once.
+- Initialize/backfill counters only from existing genuine production
+  ticket/purchase evidence. Never seed initial marketing numbers.
+
+I.4 Migration and compatibility safeguards
+- Before implementation, inspect the live development-branch schema and
+  all existing raffle code again; this document is not proof that the
+  current database exactly matches the earlier inspected snapshot.
+- Prepare a reviewed, idempotent development migration. For
+  raffle_winners, preserve and migrate every existing row before applying
+  the revised uniqueness rule. If legacy data conflicts with the new
+  constraint, report and resolve the conflict explicitly; never delete or
+  silently reassign historical winners.
+- Preserve existing raffle/ticket identifiers and ticket codes.
+- Verify foreign-key/reference integrity, indexes, counter backfill and
+  rollback/recovery strategy before applying the migration.
+- Do not run a production D1 migration, deploy the Worker, or merge to
+  main without separate explicit approval.
+
+I.5 Cloudflare impact
+- No new cron, polling loop, scheduled scan, or external service.
+- Counter updates are part of the existing purchase event and should use
+  a bounded D1 batch/transaction. Normal campaign views read stored
+  aggregates instead of scanning all tickets.
+- Do not edit channel announcements on every purchase. Use existing
+  admin-triggered or threshold/batch-triggered refresh behavior only.
+- The four proposed tables and required indexes add D1 storage and a small
+  bounded number of writes per purchase/draw. Keep queries indexed and
+  avoid unnecessary reads/writes to protect Worker CPU and D1 usage.
+
+Implementation gate:
+This section records the approved target design only. The next step is
+a separate code/schema inspection and implementation proposal. No code,
+migration, production data, or deployment has been changed by this
+documentation update.
