@@ -1036,6 +1036,50 @@ async function getAdminPointsHistory(env, telegramId, limit = 20) {
   return result.results || [];
 }
 
+async function pointsWalletView(env, telegramId, lang = "ar") {
+  const [walletResult, historyResult] = await database(env).batch([
+    database(env).prepare(
+      "SELECT balance, total_earned, total_topups, total_spent, total_cashout FROM points_wallets WHERE telegram_id=? LIMIT 1"
+    ).bind(String(telegramId)),
+    database(env).prepare(`
+      SELECT kind, points_delta, balance_after, customer_note, created_at
+      FROM points_ledger
+      WHERE telegram_id=?
+      ORDER BY id DESC
+      LIMIT 8
+    `).bind(String(telegramId))
+  ]);
+  const wallet = walletResult?.results?.[0] || {
+    balance: 0, total_earned: 0, total_topups: 0, total_spent: 0, total_cashout: 0
+  };
+  const history = historyResult?.results || [];
+  const en = lang === "en";
+  const labels = {
+    referral_reward: en ? "Referral reward" : "مكافأة إحالة",
+    topup_credit: en ? "Points top-up" : "شحن نقاط",
+    raffle_ticket_purchase: en ? "Raffle ticket" : "شراء تذكرة قرعة",
+    cashout: en ? "Points converted to cash" : "تبديل نقاط إلى مال",
+    admin_adjustment: en ? "Balance adjustment" : "تعديل على الرصيد",
+    reversal: en ? "Points returned" : "إعادة نقاط",
+    promo_reward: en ? "Promotional reward" : "مكافأة ترويجية"
+  };
+  const lines = history.length
+    ? history.map(item => {
+        const delta = Number(item.points_delta) || 0;
+        const sign = delta > 0 ? "+" : "";
+        const label = item.customer_note || labels[item.kind] || (en ? "Points movement" : "حركة نقاط");
+        return `• ${esc(label)}: <b>${sign}${fmt(delta, 0)}</b> — ${en ? "Balance" : "الرصيد"}: ${fmt(item.balance_after, 0)}`;
+      }).join("\n")
+    : (en ? "No points movements yet." : "لا توجد حركات نقاط حتى الآن.");
+  const text = en
+    ? `💎 <b>My Points Wallet</b>\n━━━━━━━━━━━━━━━━━━\n💰 Available balance: <b>${fmt(wallet.balance, 0)} points</b>\n\n📈 Referral rewards: <b>${fmt(wallet.total_earned, 0)}</b>\n📥 Points topped up: <b>${fmt(wallet.total_topups, 0)}</b>\n🎟 Points spent: <b>${fmt(wallet.total_spent, 0)}</b>\n💸 Points converted to cash: <b>${fmt(wallet.total_cashout, 0)}</b>\n\n📜 <b>Recent movements</b>\n${lines}`
+    : `💎 <b>محفظة نقاطي</b>\n━━━━━━━━━━━━━━━━━━\n💰 الرصيد المتاح: <b>${fmt(wallet.balance, 0)} نقطة</b>\n\n📈 مكافآت الإحالات: <b>${fmt(wallet.total_earned, 0)}</b>\n📥 النقاط المشحونة: <b>${fmt(wallet.total_topups, 0)}</b>\n🎟 النقاط المصروفة: <b>${fmt(wallet.total_spent, 0)}</b>\n💸 النقاط المستبدلة بمال: <b>${fmt(wallet.total_cashout, 0)}</b>\n\n📜 <b>آخر الحركات</b>\n${lines}`;
+  return {
+    text: safeHtmlSlice(text, 3900),
+    keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true })
+  };
+}
+
 async function applyPointsMovement(env, input = {}) {
   const telegramId = String(input.telegramId ?? "").trim();
   const delta = Number(input.pointsDelta);
@@ -2277,6 +2321,7 @@ async function menu(env, lang = "ar") {
   items.push({ text: en ? "📋 My Operations" : "📋 سجل عملياتي", callback_data: "my_operations" });
   items.push({ text: en ? "⭐ My Favorites" : "⭐ خدماتي المفضلة", callback_data: "my_favorites" });
   items.push({ text: en ? "📊 Account Summary" : "📊 ملخص حسابي", callback_data: "account_summary" });
+  items.push({ text: en ? "💎 My Points Wallet" : "💎 محفظة نقاطي", callback_data: "points_wallet" });
   items.push({ text: en ? "🔎 Find Operation" : "🔎 البحث عن عملية", callback_data: "operation_search" });
   if (fAlerts) items.push({ text: en ? "🎯 Alerts (New/Manage)" : "🎯 التنبيهات (إنشاء/إدارة)", callback_data: "hub_alerts" });
   if (fAds) items.push({ text: en ? "📣 Ads (Order/My Ads)" : "📣 الإعلانات (طلب/إعلاناتي)", callback_data: "hub_ads" });
@@ -5333,6 +5378,12 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data === "points_wallet") {
+    const view = await pointsWalletView(env, id, lang);
+    await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+
   const callbackFeatureMap = {
     rates: "rates",
     gold: "gold",
@@ -7230,6 +7281,29 @@ input,textarea{background:#0b1729;color:white;width:100%;margin:5px 0}
     </div>
 
     <div class="card">
+      <h3>💎 إدارة النقاط والإحالات</h3>
+      <div class="grid">
+        <input id="points_referral_reward" type="number" min="1" step="1" placeholder="نقاط كل إحالة ناجحة">
+        <button onclick="savePointsReferralConfig()">حفظ مكافأة الإحالة</button>
+      </div>
+      <button id="points_referrals_toggle" onclick="togglePointsReferrals()" class="secondary">تفعيل / إيقاف الإحالات</button>
+      <hr style="border:0;border-top:1px solid #385071;margin:14px 0">
+      <h4>إدارة رصيد مستخدم</h4>
+      <div class="grid">
+        <input id="points_target_id" inputmode="numeric" placeholder="معرف المستخدم Telegram ID">
+        <input id="points_adjust_amount" type="number" min="1" step="1" placeholder="عدد النقاط">
+      </div>
+      <input id="points_adjust_reason" placeholder="سبب التعديل (داخلي — لا يظهر للعميل)">
+      <div class="grid">
+        <button onclick="loadPointsUser()" class="secondary">عرض المحفظة والسجل</button>
+        <button onclick="adjustPoints('add')" class="success">إضافة نقاط</button>
+        <button onclick="adjustPoints('subtract')" class="danger">خصم نقاط</button>
+      </div>
+      <div id="points_user_summary" class="item muted">أدخل معرف المستخدم لعرض محفظته وسجل الحركات.</div>
+      <div id="points_user_history"></div>
+    </div>
+
+    <div class="card">
       <h3>إعدادات نشر تقلبات الأسعار واشتراك القناة</h3>
       <div class="grid">
         <input id="fluct_pct" placeholder="نسبة التقلب % (مثال: 1.5)">
@@ -7422,6 +7496,9 @@ async function load() {
   document.getElementById("fluct_cd").value = d.fluct_cooldown_min || "30";
   document.getElementById("fsub_ch").value = d.force_sub_channel || "@DCo_Sy";
   document.getElementById("fsub_url").value = d.force_sub_url || "";
+  document.getElementById("points_referral_reward").value = d.points_referral_reward || "200";
+  document.getElementById("points_referrals_toggle").textContent =
+    d.points_referrals_enabled ? "⏸ إيقاف الإحالات" : "▶️ تفعيل الإحالات";
 
   renderList(document.getElementById("users_list"), d.users || [], x =>
     \`<b>\${escHtml(x.telegram_id)}</b> \${x.username ? "(@" + escHtml(x.username) + ")" : ""} — \${Number(x.is_banned) === 1 ? "🚫 محظور" : "🟢 نشط"} \${x.ban_reason ? "(" + escHtml(x.ban_reason) + ")" : ""}<br>\` +
@@ -7515,6 +7592,58 @@ const banUserWeb = () => run(async () => {
   await load();
   show("تم حظر المستخدم " + target_id);
 });
+async function loadPointsUser() {
+  return run(async () => {
+    const target = document.getElementById("points_target_id").value.trim();
+    if (!/^\\d{1,20}$/.test(target)) throw Error("أدخل معرف مستخدم صحيحاً");
+    const d = await apiCall("/points/user?telegram_id=" + encodeURIComponent(target));
+    const u = d.user || {};
+    const w = d.wallet || {};
+    document.getElementById("points_user_summary").innerHTML =
+      `<b>${escHtml(u.first_name || "مستخدم")}</b> — <code>${escHtml(target)}</code><br>` +
+      `الرصيد: <b>${escHtml(w.balance || 0)} نقطة</b> | الإحالات المكتسبة: ${escHtml(w.total_earned || 0)} | المشحونة: ${escHtml(w.total_topups || 0)}<br>` +
+      `المصروفة: ${escHtml(w.total_spent || 0)} | المستبدلة بمال: ${escHtml(w.total_cashout || 0)}`;
+    renderList(document.getElementById("points_user_history"), d.history || [], x =>
+      `<b>#${escHtml(x.id)} — ${escHtml(x.kind)}</b> | ${Number(x.points_delta) > 0 ? "+" : ""}${escHtml(x.points_delta)} نقطة<br>` +
+      `قبل: ${escHtml(x.balance_before)} | بعد: ${escHtml(x.balance_after)}<br>` +
+      `السبب الداخلي: ${escHtml(x.admin_reason || "—")} | المدير: ${escHtml(x.admin_id || "—")}<br>` +
+      `<span class="muted">${escHtml(x.created_at)}</span>`
+    );
+    show("تم تحميل محفظة المستخدم وسجلها الإداري.");
+  });
+}
+
+const togglePointsReferrals = () => run(async () => {
+  const d = await apiCall("/points/referrals/toggle", {});
+  await load();
+  show(d.enabled ? "تم تفعيل الإحالات." : "تم إيقاف الإحالات.");
+});
+
+const savePointsReferralConfig = () => run(async () => {
+  const reward = Number(document.getElementById("points_referral_reward").value);
+  if (!Number.isSafeInteger(reward) || reward < 1 || reward > 1000000000) {
+    throw Error("أدخل مكافأة صحيحة بين 1 و1,000,000,000 نقطة");
+  }
+  await apiCall("/points/referrals/config", { reward });
+  await load();
+  show("تم حفظ مكافأة الإحالة.");
+});
+
+const adjustPoints = direction => run(async () => {
+  const telegram_id = document.getElementById("points_target_id").value.trim();
+  const amount = Number(document.getElementById("points_adjust_amount").value);
+  const reason = document.getElementById("points_adjust_reason").value.trim();
+  if (!/^\\d{1,20}$/.test(telegram_id)) throw Error("أدخل معرف مستخدم صحيحاً");
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) throw Error("أدخل عدداً صحيحاً من النقاط");
+  if (!reason || reason.length > 1000) throw Error("سبب التعديل مطلوب (حتى 1000 حرف)");
+  const action = direction === "add" ? "إضافة" : "خصم";
+  if (!confirm(`تأكيد ${action} ${amount} نقطة للمستخدم ${telegram_id}؟`)) return;
+  await apiCall("/points/adjust", { telegram_id, amount, direction, reason });
+  await loadPointsUser();
+  await load();
+  show(`تمت ${action} ${amount} نقطة للمستخدم ${telegram_id}.`);
+});
+
 const unbanUserWeb = () => run(async () => {
   const target_id = document.getElementById("u_target_id").value.trim();
   await apiCall("/users/unban", { target_id });
@@ -7723,6 +7852,65 @@ async function handleAdmin(env, request) {
     b = parsedBody.value;
   }
 
+  if (request.method === "GET" && sub === "/points/user") {
+    const targetId = String(url.searchParams.get("telegram_id") || "").trim();
+    if (!/^\\d{1,20}$/.test(targetId)) return json({ ok: false, error: "معرف المستخدم غير صالح" }, 400);
+    const user = await database(env).prepare(
+      "SELECT telegram_id, username, first_name FROM users WHERE telegram_id=? LIMIT 1"
+    ).bind(targetId).first();
+    if (!user) return json({ ok: false, error: "المستخدم غير موجود في قاعدة البيانات" }, 404);
+    const [wallet, history] = await Promise.all([
+      getPointsWallet(env, targetId),
+      getAdminPointsHistory(env, targetId, 30)
+    ]);
+    return json({ ok: true, user, wallet, history });
+  }
+
+  if (request.method === "POST" && sub === "/points/adjust") {
+    const targetId = String(b.telegram_id || "").trim();
+    const amount = Number(b.amount);
+    const direction = String(b.direction || "");
+    const reason = String(b.reason || "").trim();
+    if (!/^\\d{1,20}$/.test(targetId)) return json({ ok: false, error: "معرف المستخدم غير صالح" }, 400);
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) return json({ ok: false, error: "عدد النقاط غير صالح" }, 400);
+    if (!["add", "subtract"].includes(direction)) return json({ ok: false, error: "نوع التعديل غير صالح" }, 400);
+    if (!reason || reason.length > 1000) return json({ ok: false, error: "سبب التعديل مطلوب" }, 400);
+    const adminIds = getAdminIds(env);
+    const actor = adminIds.length === 1 ? adminIds[0] : `web_admin:${adminIds.join(",") || "configured"}`;
+    const movement = await applyPointsMovement(env, {
+      telegramId: targetId,
+      pointsDelta: direction === "add" ? amount : -amount,
+      kind: "admin_adjustment",
+      sourceType: "admin_adjustment",
+      sourceId: crypto.randomUUID(),
+      adminReason: reason,
+      adminId: actor
+    });
+    if (!movement.ok) {
+      const status = movement.error === "insufficient_points" ? 409 : 400;
+      return json({ ok: false, error: movement.error === "insufficient_points" ? "لا يمكن خصم نقاط أكثر من الرصيد المتاح" : "تعذر تنفيذ تعديل النقاط" }, status);
+    }
+    await log(env, "points_admin_adjustment", `target=${targetId};delta=${direction === "add" ? amount : -amount};actor=${actor};reason=${reason}`);
+    return json({ ok: true, wallet: movement.wallet });
+  }
+
+  if (request.method === "POST" && sub === "/points/referrals/toggle") {
+    const enabled = (await setting(env, "points_referrals_enabled", "0")) !== "1";
+    await putSetting(env, "points_referrals_enabled", enabled ? "1" : "0");
+    await log(env, "points_referrals_toggle", `enabled=${enabled ? 1 : 0}`);
+    return json({ ok: true, enabled });
+  }
+
+  if (request.method === "POST" && sub === "/points/referrals/config") {
+    const reward = Number(b.reward);
+    if (!Number.isSafeInteger(reward) || reward < 1 || reward > 1000000000) {
+      return json({ ok: false, error: "قيمة مكافأة الإحالة غير صالحة" }, 400);
+    }
+    await putSetting(env, "points_referral_reward", String(reward));
+    await log(env, "points_referral_reward_update", `reward=${reward}`);
+    return json({ ok: true, reward });
+  }
+
   if (request.method === "GET" && sub === "/data") {
     await recoverStaleAdApprovals(env);
     await expireSponsoredAdIfNeeded(env);
@@ -7738,6 +7926,9 @@ async function handleAdmin(env, request) {
     const activeBroadcastJobs = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_jobs WHERE status IN ('queued','running')").first();
     const uncertainDeliveries = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_deliveries WHERE status='uncertain'").first();
     const adStats = await getAdRevenueAndStats(env);
+    const pointsStats = await database(env).prepare(
+      "SELECT COUNT(*) wallets, COALESCE(SUM(balance),0) total_balance FROM points_wallets"
+    ).first();
 
     const support = await database(env).prepare("SELECT * FROM support_messages WHERE status='new' ORDER BY id DESC LIMIT 20").all();
     const logs = await database(env).prepare("SELECT * FROM admin_logs ORDER BY id DESC LIMIT 30").all();
@@ -7777,7 +7968,9 @@ async function handleAdmin(env, request) {
         show_menu: await setting(env, "show_menu", "1") === "1",
         ad_enabled: await setting(env, "ad_enabled", "0") === "1",
         force_sub_enabled: await setting(env, "force_sub_enabled", "0") === "1",
-        fluct_alert_enabled: await setting(env, "fluct_alert_enabled", "1") === "1"
+        fluct_alert_enabled: await setting(env, "fluct_alert_enabled", "1") === "1",
+        points_wallets: pointsStats?.wallets || 0,
+        points_total_balance: pointsStats?.total_balance || 0
       },
       ad_revenue_summary: revSummary,
       contact: await setting(env, "contact_text", ""),
@@ -7792,6 +7985,8 @@ async function handleAdmin(env, request) {
       fluct_cooldown_min: await setting(env, "fluct_cooldown_min", "30"),
       force_sub_channel: await setting(env, "force_sub_channel", "@DCo_Sy"),
       force_sub_url: await setting(env, "force_sub_url", CHANNEL_DEFAULT),
+      points_referrals_enabled: await setting(env, "points_referrals_enabled", "0") === "1",
+      points_referral_reward: await setting(env, "points_referral_reward", "200"),
       users: recentUsers.results || [],
       my_bots: myBots.results || [],
       ad_plans: adPlans.results || [],
