@@ -5259,16 +5259,15 @@ async function processReferralStart(env, invitedId, referralCode, lang = "ar") {
 
 async function pointsWalletView(env, userId, lang = "ar") {
   const en = lang === "en", uid = String(userId);
-  const [account, earned, spent, rows] = await Promise.all([
-    database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first(),
-    database(env).prepare("SELECT COALESCE(SUM(amount_signed),0) AS total FROM points_ledger WHERE telegram_id=? AND amount_signed>0").bind(uid).first(),
-    database(env).prepare("SELECT COALESCE(SUM(-amount_signed),0) AS total FROM points_ledger WHERE telegram_id=? AND amount_signed<0").bind(uid).first(),
+  const [summary, rows] = await Promise.all([
+    database(env).prepare("SELECT COALESCE((SELECT cached_balance FROM points_accounts WHERE telegram_id=?),0) AS balance, COALESCE(SUM(CASE WHEN amount_signed>0 THEN amount_signed ELSE 0 END),0) AS earned, COALESCE(SUM(CASE WHEN amount_signed<0 THEN -amount_signed ELSE 0 END),0) AS spent FROM points_ledger WHERE telegram_id=?").bind(uid,uid).first(),
     database(env).prepare("SELECT amount_signed,customer_description,created_at FROM points_ledger WHERE telegram_id=? ORDER BY id DESC LIMIT 10").bind(uid).all()
   ]);
   const history = rows.results || [];
   const historyText = history.length ? history.map(r => (Number(r.amount_signed)>0?"+":"") + fmt(Number(r.amount_signed)) + " — " + esc(r.customer_description || (en ? "Points transaction" : "حركة نقاط")) + "\n  <i>" + esc(r.created_at || "") + "</i>").join("\n") : (en ? "No points transactions yet." : "لا توجد حركات نقاط حتى الآن.");
-  const balance = Number(account && account.cached_balance || 0);
-  const text = en ? "⭐ <b>My Points Wallet</b>\n━━━━━━━━━━━━━━━━━━\nAvailable balance: <b>"+fmt(balance)+"</b> points\nTotal earned: <b>"+fmt(Number(earned && earned.total || 0))+"</b>\nTotal spent: <b>"+fmt(Number(spent && spent.total || 0))+"</b>\n\n🧾 <b>Recent activity</b>\n"+historyText : "⭐ <b>محفظة نقاطي</b>\n━━━━━━━━━━━━━━━━━━\n💰 الرصيد المتاح: <b>"+fmt(balance)+"</b> نقطة\n📈 إجمالي المكتسب: <b>"+fmt(Number(earned && earned.total || 0))+"</b>\n📉 إجمالي المستخدم: <b>"+fmt(Number(spent && spent.total || 0))+"</b>\n\n🧾 <b>آخر الحركات</b>\n"+historyText;
+  const balance = Number(summary && summary.balance || 0);
+  const earnedTotal = Number(summary && summary.earned || 0), spentTotal = Number(summary && summary.spent || 0);
+  const text = en ? "⭐ <b>My Points Wallet</b>\n━━━━━━━━━━━━━━━━━━\nAvailable balance: <b>"+fmt(balance)+"</b> points\nTotal earned: <b>"+fmt(earnedTotal)+"</b>\nTotal spent: <b>"+fmt(spentTotal)+"</b>\n\n🧾 <b>Recent activity</b>\n"+historyText : "⭐ <b>محفظة نقاطي</b>\n━━━━━━━━━━━━━━━━━━\n💰 الرصيد المتاح: <b>"+fmt(balance)+"</b> نقطة\n📈 إجمالي المكتسب: <b>"+fmt(earnedTotal)+"</b>\n📉 إجمالي المستخدم: <b>"+fmt(spentTotal)+"</b>\n\n🧾 <b>آخر الحركات</b>\n"+historyText;
   return { text, keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true }) };
 }
 
