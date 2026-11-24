@@ -172,7 +172,7 @@ const SCHEMA = [
  banned_at TEXT,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-),
+)`,
 `CREATE TABLE IF NOT EXISTS points_wallets (
  telegram_id TEXT PRIMARY KEY,
  balance INTEGER NOT NULL DEFAULT 0 CHECK(balance >= 0),
@@ -203,7 +203,7 @@ const SCHEMA = [
  ON points_ledger(source_type, source_id)`,
 `CREATE UNIQUE INDEX IF NOT EXISTS idx_points_ledger_source_once
  ON points_ledger(source_type, source_id, telegram_id, kind)
- WHERE source_type <> '' AND source_id <> ''``,
+ WHERE source_type <> '' AND source_id <> ''`,
 `CREATE TABLE IF NOT EXISTS exchange_rates (
  currency_code TEXT PRIMARY KEY,
  name_ar TEXT NOT NULL,
