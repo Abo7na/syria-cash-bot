@@ -808,3 +808,36 @@ J. RAFFLE DATA RESET — EXISTING ADMIN DATA-RESET MENU
   retained raffle-row storage, but is an explicit destructive action and
   does not imply that D1 billing/storage quotas are instantly compacted.
 
+
+
+================================================================
+PHASE 7 / PART 2 — SCHEMA MIGRATION PREPARED (2026-11-24)
+================================================================
+- Created migrations/0002_raffle_phase2.sql on the dedicated development
+  branch. It adds genuine campaign counters and announcement configuration,
+  purchase linkage and ticket notification state, and winner prize/draw/
+  notification fields.
+- The migration rebuilds raffle_winners by copying every existing row with
+  its original id, campaign, user, ticket, rank, selection method and date.
+  Existing winner rows are marked notification_status='sent' so historical
+  winners are not accidentally re-notified.
+- Before changing schema, the migration checks for legacy cases where one
+  ticket is assigned to multiple prizes in the same campaign. It aborts
+  rather than deleting, merging, or silently reassigning any winner.
+- Existing ticket identifiers, ticket codes, historical points_cost,
+  ledger links and purchase history are preserved. Historical purchase_id
+  remains NULL because the old ticket rows cannot be safely attributed to
+  a specific purchase without reliable evidence.
+- Counter backfill uses only existing raffle_tickets rows where is_test=0
+  and ticket_type='paid'. It creates/updates participant aggregates and
+  campaign counters from that evidence; no seeded or synthetic values.
+- Local SQLite smoke test passed for schema migration, preservation of a
+  historical winner id, and expected participant/ticket/multi-buyer counts.
+  This is not a Cloudflare D1 integration test.
+- The source SCHEMA definitions were aligned with the new table shape for
+  fresh databases. Existing databases require the numbered D1 migration.
+- No raffle purchase/draw user workflow was activated by this schema-only
+  change. The feature flags remain disabled by default.
+- No D1 database has been migrated, no Worker has been deployed, and no
+  changes have been merged to main. Cloudflare access is not connected in
+  this session; deployment remains pending.
