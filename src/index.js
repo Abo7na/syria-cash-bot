@@ -2762,7 +2762,7 @@ function raffleWizardView(step,draft={}){
     for(const p of prizes)text+="• الترتيب "+p.rank+": "+esc(p.title)+" — "+fmt(p.winner_count)+" فائز"+"\n";
     text+="\nأضف جائزة أخرى أو انتقل إلى المراجعة النهائية.";
   }else if(step==="review"){
-    const prizes=draft.prizes||[];text+="<b>التفاصيل الأساسية</b>\nالعنوان: "+esc(draft.title)+"\nالوصف: "+esc(draft.description||"—")+"\nسعر التذكرة: "+fmt(draft.price)+" نقطة\nالحد الإجمالي: "+fmt(draft.total)+"\nحد اللاعب: "+fmt(draft.per_user)+"\nبداية البيع: <code>"+esc(draft.starts_at)+"</code>\nنهاية البيع: <code>"+esc(draft.ends_at)+"</code>\nالقناة: <code>"+esc(draft.channel)+"</code>\nطريقة الاختيار: <b>"+(draft.mode==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي")+"</b>\n\n<b>الجوائز</b>\n";
+    const prizes=draft.prizes||[];text+="<b>التفاصيل الأساسية</b>\nالعنوان: "+esc(draft.title)+"\nالوصف: "+esc(draft.description||"—")+"\nسعر التذكرة: "+fmt(draft.price)+" نقطة\nالحد الإجمالي: "+fmt(draft.total)+"\nحد اللاعب: "+fmt(draft.per_user)+"\nبداية البيع: <b>"+esc(rafflePickerLabel(draft.starts_at))+"</b>\nنهاية البيع: <b>"+esc(rafflePickerLabel(draft.ends_at))+"</b>\nالقناة: <code>"+esc(draft.channel)+"</code>\nطريقة الاختيار: <b>"+(draft.mode==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي")+"</b>\n\n<b>الجوائز</b>\n";
     for(const p of prizes)text+="• "+p.rank+". "+esc(p.title)+" — "+fmt(p.winner_count)+" فائز"+(p.description?" — "+esc(p.description):"")+"\n";
     text+="\nلن تُنشأ المسابقة إلا بعد التأكيد. ستبقى مسودة ولن تُنشر ولن تُفتح المبيعات.";
   }else{
