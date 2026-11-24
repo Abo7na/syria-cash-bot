@@ -4449,7 +4449,6 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     const res=await redeemPointsPromoCode(env,id,text);
     if(res.ok){
       await send(env,chat,lang==="en"?"🎉 <b>Promo code redeemed!</b>\n⭐ <b>"+fmt(res.points)+" points</b> have been added to your wallet.":"🎉 <b>تم تفعيل الكود بنجاح!</b>\n⭐ تمت إضافة <b>"+fmt(res.points)+" نقطة</b> إلى محفظتك.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
-      try{await tg(env,"sendMessage",{chat_id:chat,text:lang==="en"?"Promo reward: +"+fmt(res.points)+" points.":"مكافأة الكود الترويجي: +"+fmt(res.points)+" نقطة."});}catch{}
     }else{
       await send(env,chat,"⚠️ "+esc(res.error),{inline_keyboard:[[ {text:lang==="en"?"Try another code":"إدخال كود آخر",callback_data:"points_promo_start"} ],[ {text:lang==="en"?"My points":"محفظة النقاط",callback_data:"my_points"} ]]});
     }
@@ -4583,7 +4582,8 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       const view=await pointsPromoAdminView(env);
       await send(env,chat,"✅ تم إنشاء الكود الترويجي <b>"+esc(code)+"</b> بنجاح.\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(maxUses)+" استخدام</b>\nالحالة: فعال مبدئياً.\n\n"+view.text,view.keyboard);
     }catch(e){
-      await send(env,chat,"⚠️ تعذر إنشاء الكود. ربما يوجد كود آخر بالاسم نفسه.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_promo"} ]]});
+      const duplicate=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE NOCASE").bind(code).first().catch(()=>null);
+      await send(env,chat,duplicate?"⚠️ يوجد كود بهذا الاسم مسبقاً. اختر كوداً مختلفاً.":"⚠️ تعذر إنشاء الكود حالياً. حاول مرة أخرى.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_promo"} ]]});
     }
     return true;
   }
@@ -5450,7 +5450,8 @@ async function pointsWalletView(env, userId, lang = "ar") {
   keyboard.inline_keyboard.unshift([{ text: en ? "📤 My redemption requests" : "📤 طلبات استبدال النقاط", callback_data: "my_redemptions" }]);
   if (redemptionEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💸 Redeem points via Sham Cash" : "💸 استبدال النقاط عبر شام كاش", callback_data: "points_redeem_start" }]);
   if (topupEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💳 Top up points via Sham Cash" : "💳 شحن النقاط عبر شام كاش", callback_data: "points_topup_start" }]);
-  if ((await setting(env,"points_promo_enabled","0"))==="1") keyboard.inline_keyboard.unshift([{text:en?"🎟 Redeem promo code":"🎟 استبدال كود ترويجي",callback_data:"points_promo_start"},{text:en?"📜 My promo history":"📜 سجل الأكواد",callback_data:"my_promo_history"}]);
+  if ((await setting(env,"points_promo_enabled","0"))==="1") keyboard.inline_keyboard.unshift([{text:en?"🎟 Redeem promo code":"🎟 استبدال كود ترويجي",callback_data:"points_promo_start"}]);
+  keyboard.inline_keyboard.unshift([{text:en?"📜 My promo history":"📜 سجل الأكواد",callback_data:"my_promo_history"}]);
   return { text, keyboard };
 }
 
@@ -5460,7 +5461,6 @@ async function pointsPromoAdminView(env) {
     database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,is_active,created_at FROM points_promo_codes ORDER BY id DESC LIMIT 12").all(),
     database(env).prepare("SELECT r.telegram_id,r.reward_points,r.created_at,c.code FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id ORDER BY r.id DESC LIMIT 10").all()
   ]);
-  const en=false;
   const codeLines=(codes.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — "+fmt(x.reward_points)+" نقطة | "+fmt(x.used_count)+"/"+fmt(x.max_uses)+" | "+(Number(x.is_active)===1?"🟢 فعال":"🔴 متوقف")+"\n"+esc(x.created_at||""));
   const usageLines=(recent.results||[]).map(x=>"• <code>"+esc(x.telegram_id)+"</code> استخدم <b>"+esc(x.code)+"</b> (+ "+fmt(x.reward_points)+") | "+esc(x.created_at||""));
   const enabled=(await setting(env,"points_promo_enabled","0"))==="1";
