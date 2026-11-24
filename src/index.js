@@ -4639,16 +4639,6 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     await send(env,chat,lang==="en"?"🧾 <b>Review points redemption</b>\n━━━━━━━━━━━━━━━━━━\n⭐ Points to redeem: <b>"+fmt(points)+"</b>\n💸 Estimated payout: <b>"+fmt(Math.floor(points/rate))+" SYP</b>\n📊 Rate: <b>"+fmt(rate)+" points per 1 SYP</b>\n📱 Receiving details: <code>"+esc(details)+"</code>\n\nPoints will be reserved when you submit. Confirm?":"🧾 <b>مراجعة طلب استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n⭐ النقاط المطلوب استبدالها: <b>"+fmt(points)+"</b>\n💸 المبلغ المتوقع: <b>"+fmt(Math.floor(points/rate))+" ل.س</b>\n📊 سعر التحويل: <b>"+fmt(rate)+" نقطة لكل 1 ل.س</b>\n📱 بيانات الاستلام: <code>"+esc(details)+"</code>\n\nسيتم حجز النقاط فور إرسال الطلب. هل تؤكد؟",{inline_keyboard:[[{text:lang==="en"?"✅ Confirm request":"✅ تأكيد الطلب",callback_data:"points_redeem_confirm"},{text:lang==="en"?"❌ Cancel":"❌ إلغاء",callback_data:"points_redeem_cancel"}]]});
     return true;
   }
-  if(st.state==="admin_points_redemption_config" && admin && text){
-    const parts=text.split("|").map(x=>normalizeDigits(x.trim()));
-    const rate=Number(parts[0]),minimum=Number(parts[1]),maximum=Number(parts[2]||"0");
-    if(parts.length!==3||!Number.isSafeInteger(rate)||rate<1||rate>100000000||!Number.isSafeInteger(minimum)||minimum<1||minimum>1000000000000||!Number.isSafeInteger(maximum)||maximum<0||maximum>1000000000000||(maximum>0&&maximum<minimum)){
-      await send(env,chat,"⚠️ أرسل ثلاث قيم صحيحة بهذا التنسيق:\n<code>عدد النقاط لكل 1 ل.س | الحد الأدنى بالنقاط | الحد الأعلى بالنقاط</code>\nاكتب 0 للحد الأعلى إذا لم ترد وضع سقف.\nمثال: <code>10 | 1000 | 50000</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});return true;
-    }
-    await putSetting(env,"points_per_currency_unit",String(rate));await putSetting(env,"points_min_redemption",String(minimum));await putSetting(env,"points_max_redemption",String(maximum));
-    await clearState(env,id);await log(env,"points_redemption_config","points_per_syp="+rate+";minimum_points="+minimum+";maximum_points="+maximum+";admin="+id);
-    await send(env,chat,"✅ تم حفظ إعدادات استبدال النقاط.\nكل 1 ل.س = <b>"+fmt(rate)+" نقطة</b>\nالحد الأدنى: <b>"+fmt(minimum)+" نقطة</b>\nالحد الأعلى: <b>"+(maximum>0?fmt(maximum):"غير محدد")+"</b>",await adminKeyboard(env));return true;
-  }
   if(st.state==="admin_points_redemption_review" && admin && text){
     const d=st.data||{};
     if(d.step!=="reference"){await send(env,chat,"استخدم أزرار شاشة المراجعة للمتابعة أو الإلغاء.");return true;}
@@ -4716,16 +4706,18 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     return true;
   }
 
-  if (st.state === "admin_points_topup_config" && admin && text) {
-    const parts=text.split("|").map(x=>normalizeDigits(x.trim()));
-    const rate=Number(parts[0]),minimum=Number(parts[1]);
-    if(parts.length!==2||!Number.isSafeInteger(rate)||rate<1||rate>100000000||!Number.isSafeInteger(minimum)||minimum<1||minimum>1000000000000){await send(env,chat,"⚠️ أرسل قيمتين صحيحتين بهذا التنسيق:\n<code>عدد النقاط لكل 1000 ل.س | الحد الأدنى للشحن بالليرة</code>\nمثال: <code>100 | 5000</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});return true;}
-    await putSetting(env,"points_topup_rate_points_per_1000",String(rate));
-    await putSetting(env,"points_min_topup_amount",String(minimum));
-    await clearState(env,id);
-    await log(env,"points_topup_config","rate_points_per_1000="+rate+";minimum_syp="+minimum+";admin="+id);
-    await send(env,chat,"✅ تم حفظ إعدادات شحن النقاط.\nكل 1,000 ل.س = <b>"+fmt(rate)+" نقطة</b>\nالحد الأدنى للشحن = <b>"+fmt(minimum)+" ل.س</b>",await adminKeyboard(env));
-    return true;
+  if (st.state === "admin_points_config_wizard" && admin && text) {
+    const d=st.data||{},value=Number(normalizeDigits(String(text).trim()).replace(/[٬,]/g,""));
+    const valid=Number.isSafeInteger(value)&&(d.step==="rate"?value>=1&&value<=100000000:d.step==="maximum"?value>=0&&value<=1000000000000:value>=1&&value<=1000000000000);
+    if(d.step==="review"){await send(env,chat,"استخدم أزرار شاشة المراجعة لتأكيد الإعدادات أو الرجوع.");return true;}
+    if(!valid){const view=await adminPointsConfigWizardView(env,d);await send(env,chat,"⚠️ أدخل رقماً صحيحاً ضمن الحدود الموضحة. لم يتم حفظ أي تغيير.\n\n"+view.text,view.keyboard);return true;}
+    if(d.kind==="topup"){if(d.step==="rate"){d.rate=value;d.step="minimum";}else if(d.step==="minimum"){d.minimum=value;d.step="review";}else{await clearState(env,id);return true;}}
+    else if(d.kind==="redemption"){if(d.step==="rate"){d.rate=value;d.step="minimum";}else if(d.step==="minimum"){d.minimum=value;if(Number(d.maximum)>0&&Number(d.maximum)<value)d.maximum=0;d.step="maximum";}else if(d.step==="maximum"){if(value>0&&value<Number(d.minimum)){await send(env,chat,"⚠️ الحد الأعلى لا يمكن أن يكون أقل من الحد الأدنى.");return true;}d.maximum=value;d.step="review";}else{await clearState(env,id);return true;}}
+    else{await clearState(env,id);return true;}
+    await setState(env,id,"admin_points_config_wizard",d);const view=await adminPointsConfigWizardView(env,d);await send(env,chat,view.text,view.keyboard);return true;
+  }
+  if ((st.state === "admin_points_topup_config" || st.state === "admin_points_redemption_config") && admin && text) {
+    await clearState(env,id);await send(env,chat,"انتهت جلسة الإعدادات القديمة. افتح الإعدادات مجدداً وابدأ المعالج المتسلسل.",await adminKeyboard(env));return true;
   }
 
   if(st.state==="admin_points_promo_code" && admin && text){
@@ -5711,6 +5703,19 @@ async function adminPointsView(env) {
   ]);
   const lines = (recent.results || []).map(r => "• <code>"+esc(r.telegram_id)+"</code> | "+(Number(r.amount_signed)>0?"+":"")+fmt(Number(r.amount_signed))+" | المدير: <code>"+esc(r.admin_id)+"</code> | السبب: "+esc(r.admin_reason)+" | "+esc(r.created_at));
   return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"🎟 إدارة الأكواد الترويجية",callback_data:"adm_points_promo"}],[{text:"👥 إعدادات الإحالات والمكافآت",callback_data:"adm_referral_config"}],[{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],[{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],[{text:"💸 إعدادات استبدال النقاط",callback_data:"adm_points_redemption_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],[{text:"📤 طلبات الاستبدال",callback_data:"adm_points_redemptions"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
+}
+
+async function adminPointsConfigWizardView(env, d) {
+  const topup=d.kind==="topup",title=topup?"إعدادات شحن النقاط":"إعدادات استبدال النقاط";
+  const steps=topup?["rate","minimum"]:["rate","minimum","maximum"];
+  const labels=topup?{rate:"عدد النقاط لكل 1,000 ل.س",minimum:"الحد الأدنى للشحن بالليرة"}:{rate:"عدد النقاط لكل 1 ل.س",minimum:"الحد الأدنى بالنقاط",maximum:"الحد الأعلى بالنقاط (0 بلا سقف)"};
+  const names={rate:"معدل التحويل",minimum:"الحد الأدنى",maximum:"الحد الأعلى"};
+  const summary=topup?"• معدل التحويل: <b>"+fmt(d.rate)+" نقطة لكل 1,000 ل.س</b>\n• الحد الأدنى: <b>"+fmt(d.minimum)+" ل.س</b>":"• معدل التحويل: <b>"+fmt(d.rate)+" نقطة لكل 1 ل.س</b>\n• الحد الأدنى: <b>"+fmt(d.minimum)+" نقطة</b>\n• الحد الأعلى: <b>"+(Number(d.maximum)>0?fmt(d.maximum):"غير محدد")+"</b>";
+  if(d.step==="review")return {text:"🧾 <b>مراجعة "+title+"</b>\n━━━━━━━━━━━━━━━━━━\n"+summary+"\n\nراجع القيم. لن يتم حفظها إلا بعد التأكيد.",keyboard:{inline_keyboard:[[{text:"✅ تأكيد وحفظ الإعدادات",callback_data:"adm_pcfg_confirm"}],[{text:"⬅️ رجوع للتعديل",callback_data:"adm_pcfg_back"}],[{text:"❌ إلغاء دون حفظ",callback_data:"adm_pcfg_cancel"}]]}};
+  const index=steps.indexOf(d.step),current=d[d.step],limit=d.step==="rate"?100000000:d.step==="maximum"?1000000000000:1000000000000,keep=Number.isSafeInteger(Number(current))&&(d.step==="maximum"?Number(current)>=0:Number(current)>0)&&Number(current)<=limit;
+  const text="⚙️ <b>"+title+"</b>\nالخطوة "+(index+1)+" من "+steps.length+" — "+names[d.step]+"\n\nأدخل قيمة واحدة فقط: <b>"+labels[d.step]+"</b>."+(keep?"\nالقيمة الحالية: <b>"+fmt(current)+"</b>":"");
+  const keyboard={inline_keyboard:[...(keep?[[{text:"➡️ الاحتفاظ بالقيمة الحالية",callback_data:"adm_pcfg_keep"}]]:[]),...(index>0?[[{text:"⬅️ رجوع للخطوة السابقة",callback_data:"adm_pcfg_back"}]]:[]),[{text:"❌ إلغاء دون حفظ",callback_data:"adm_pcfg_cancel"}]]};
+  return {text,keyboard};
 }
 
 async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason) {
@@ -6869,9 +6874,8 @@ async function handleCallback(env, c, publicOrigin) {
 
   if(data==="adm_points_redemption_config"){
     if(!admin)return;
-    const rate=await setting(env,"points_per_currency_unit","0"),minimum=await setting(env,"points_min_redemption","0"),maximum=await setting(env,"points_max_redemption","0");
-    await setState(env,id,"admin_points_redemption_config");
-    await edit(env,chat,messageId,"⚙️ <b>إعدادات استبدال النقاط</b>\nالقيم الحالية:\n• النقاط لكل 1 ل.س: <b>"+fmt(rate)+"</b>\n• الحد الأدنى بالنقاط: <b>"+fmt(minimum)+"</b>\n• الحد الأعلى بالنقاط: <b>"+(Number(maximum)>0?fmt(maximum):"غير محدد")+"</b>\n\nأرسل القيم بهذا التنسيق:\n<code>النقاط لكل 1 ل.س | الحد الأدنى | الحد الأعلى</code>\nاكتب 0 للحد الأعلى دون سقف. مثال: <code>10 | 1000 | 50000</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});return;
+    const d={kind:"redemption",step:"rate",rate:Number(await setting(env,"points_per_currency_unit","0")),minimum:Number(await setting(env,"points_min_redemption","0")),maximum:Number(await setting(env,"points_max_redemption","0"))};
+    await setState(env,id,"admin_points_config_wizard",d);const view=await adminPointsConfigWizardView(env,d);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   if(data==="adm_points_redemption_toggle"){
     if(!admin)return;
@@ -7040,11 +7044,43 @@ async function handleCallback(env, c, publicOrigin) {
 
   if (data === "adm_points_topup_config") {
     if (!admin) return;
-    const rate=await setting(env,"points_topup_rate_points_per_1000","0"), minimum=await setting(env,"points_min_topup_amount","0");
-    await setState(env,id,"admin_points_topup_config");
-    await edit(env,chat,messageId,"⚙️ <b>إعدادات شحن النقاط</b>\nالقيم الحالية:\n• النقاط لكل 1,000 ل.س: <b>"+fmt(rate)+"</b>\n• الحد الأدنى للشحن: <b>"+fmt(minimum)+" ل.س</b>\n\nأرسل القيمتين بهذا التنسيق:\n<code>عدد النقاط لكل 1000 ل.س | الحد الأدنى بالليرة</code>\nمثال: <code>100 | 5000</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]});
-    return;
+    const d={kind:"topup",step:"rate",rate:Number(await setting(env,"points_topup_rate_points_per_1000","0")),minimum:Number(await setting(env,"points_min_topup_amount","0"))};
+    await setState(env,id,"admin_points_config_wizard",d);const view=await adminPointsConfigWizardView(env,d);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
+  if(data==="adm_pcfg_keep"){
+    if(!admin)return;const st=await getState(env,id),d=st?.state==="admin_points_config_wizard"?st.data:null;
+    if(!d||!["topup","redemption"].includes(d.kind)){await clearState(env,id);const view=await adminPointsView(env);await edit(env,chat,messageId,"⚠️ انتهت جلسة الإعدادات.\n\n"+view.text,view.keyboard);return;}
+    if(d.step==="rate")d.step="minimum";else if(d.kind==="topup"&&d.step==="minimum")d.step="review";else if(d.kind==="redemption"&&d.step==="minimum")d.step="maximum";else if(d.kind==="redemption"&&d.step==="maximum")d.step="review";else return;
+    await setState(env,id,"admin_points_config_wizard",d);const view=await adminPointsConfigWizardView(env,d);await edit(env,chat,messageId,view.text,view.keyboard);return;
+  }
+  if(data==="adm_pcfg_back"){
+    if(!admin)return;const st=await getState(env,id),d=st?.state==="admin_points_config_wizard"?st.data:null;
+    if(!d||!["topup","redemption"].includes(d.kind)){await clearState(env,id);const view=await adminPointsView(env);await edit(env,chat,messageId,"⚠️ انتهت جلسة الإعدادات.\n\n"+view.text,view.keyboard);return;}
+    if(d.step==="review")d.step=d.kind==="topup"?"minimum":"maximum";else if(d.step==="maximum")d.step="minimum";else if(d.step==="minimum")d.step="rate";else return;
+    await setState(env,id,"admin_points_config_wizard",d);const view=await adminPointsConfigWizardView(env,d);await edit(env,chat,messageId,view.text,view.keyboard);return;
+  }
+  if(data==="adm_pcfg_cancel"){
+    if(!admin)return;await clearState(env,id);const view=await adminPointsView(env);await edit(env,chat,messageId,"تم إلغاء الإعدادات دون حفظ أي تغيير.\n\n"+view.text,view.keyboard);return;
+  }
+  if(data==="adm_pcfg_confirm"){
+    if(!admin)return;const st=await getState(env,id),d=st?.state==="admin_points_config_wizard"?st.data:null;
+    const valid=d&&d.step==="review"&&(d.kind==="topup"?Number.isSafeInteger(Number(d.rate))&&Number(d.rate)>=1&&Number(d.rate)<=100000000&&Number.isSafeInteger(Number(d.minimum))&&Number(d.minimum)>=1&&Number(d.minimum)<=1000000000000:d.kind==="redemption"&&Number.isSafeInteger(Number(d.rate))&&Number(d.rate)>=1&&Number(d.rate)<=100000000&&Number.isSafeInteger(Number(d.minimum))&&Number(d.minimum)>=1&&Number(d.minimum)<=1000000000000&&Number.isSafeInteger(Number(d.maximum))&&Number(d.maximum)>=0&&Number(d.maximum)<=1000000000000&&(Number(d.maximum)===0||Number(d.maximum)>=Number(d.minimum)));
+    if(!valid){await clearState(env,id);const view=await adminPointsView(env);await edit(env,chat,messageId,"⚠️ بيانات المعالج غير مكتملة أو غير صالحة؛ لم يتم الحفظ.\n\n"+view.text,view.keyboard);return;}
+    const writes=d.kind==="topup"?[
+      database(env).prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind("points_topup_rate_points_per_1000",String(d.rate)),
+      database(env).prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind("points_min_topup_amount",String(d.minimum))
+    ]:[
+      database(env).prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind("points_per_currency_unit",String(d.rate)),
+      database(env).prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind("points_min_redemption",String(d.minimum)),
+      database(env).prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind("points_max_redemption",String(d.maximum))
+    ];
+    await database(env).batch(writes);
+    await log(env,d.kind==="topup"?"points_topup_config":"points_redemption_config",d.kind==="topup"?"rate_points_per_1000="+d.rate+";minimum_syp="+d.minimum+";admin="+id:"points_per_syp="+d.rate+";minimum_points="+d.minimum+";maximum_points="+d.maximum+";admin="+id);
+    await clearState(env,id);const view=await adminPointsView(env);
+    const summary=d.kind==="topup"?"تم حفظ إعدادات الشحن.\nكل 1,000 ل.س = "+fmt(d.rate)+" نقطة\nالحد الأدنى = "+fmt(d.minimum)+" ل.س":"تم حفظ إعدادات الاستبدال.\nكل 1 ل.س = "+fmt(d.rate)+" نقطة\nالحد الأدنى = "+fmt(d.minimum)+" نقطة\nالحد الأعلى = "+(Number(d.maximum)>0?fmt(d.maximum):"غير محدد");
+    await edit(env,chat,messageId,"✅ <b>"+summary+"</b>\n\n"+view.text,view.keyboard);return;
+  }
+
   if (data === "adm_points_topup_toggle") {
     if (!admin) return;
     const current = (await setting(env, "points_topup_enabled", "0")) === "1";
