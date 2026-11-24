@@ -421,6 +421,27 @@ const SCHEMA = [
  ledger_entry_id INTEGER,
  request_key TEXT NOT NULL DEFAULT ''
 )`,
+`CREATE TABLE IF NOT EXISTS points_promo_codes (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ code TEXT NOT NULL COLLATE NOCASE UNIQUE,
+ reward_points INTEGER NOT NULL CHECK(reward_points > 0),
+ max_uses INTEGER NOT NULL CHECK(max_uses > 0),
+ used_count INTEGER NOT NULL DEFAULT 0 CHECK(used_count >= 0),
+ is_active INTEGER NOT NULL DEFAULT 1,
+ created_by TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS points_promo_redemptions (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ code_id INTEGER NOT NULL,
+ telegram_id TEXT NOT NULL,
+ reward_points INTEGER NOT NULL CHECK(reward_points > 0),
+ ledger_entry_id INTEGER,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(code_id, telegram_id)
+)`,
+`CREATE INDEX IF NOT EXISTS idx_points_promo_codes_status ON points_promo_codes(is_active, id DESC)`,
+`CREATE INDEX IF NOT EXISTS idx_points_promo_redemptions_user ON points_promo_redemptions(telegram_id, id DESC)`,
 `CREATE TABLE IF NOT EXISTS raffles (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  title TEXT NOT NULL,
@@ -923,6 +944,7 @@ async function initOnce(env) {
       ["points_per_currency_unit", "0"],
       ["points_min_redemption", "0"],
       ["points_max_redemption", "0"],
+      ["points_promo_enabled", "0"],
       ["raffles_enabled", "0"],
       ["raffle_ticket_sales_enabled", "0"],
       ["raffle_test_mode", "0"],
@@ -5399,7 +5421,54 @@ async function pointsWalletView(env, userId, lang = "ar") {
   keyboard.inline_keyboard.unshift([{ text: en ? "📤 My redemption requests" : "📤 طلبات استبدال النقاط", callback_data: "my_redemptions" }]);
   if (redemptionEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💸 Redeem points via Sham Cash" : "💸 استبدال النقاط عبر شام كاش", callback_data: "points_redeem_start" }]);
   if (topupEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💳 Top up points via Sham Cash" : "💳 شحن النقاط عبر شام كاش", callback_data: "points_topup_start" }]);
+  if ((await setting(env,"points_promo_enabled","0"))==="1") keyboard.inline_keyboard.unshift([{text:en?"🎟 Redeem promo code":"🎟 استبدال كود ترويجي",callback_data:"points_promo_start"},{text:en?"📜 My promo history":"📜 سجل الأكواد",callback_data:"my_promo_history"}]);
   return { text, keyboard };
+}
+
+async function pointsPromoAdminView(env) {
+  const [summary, codes, recent] = await Promise.all([
+    database(env).prepare("SELECT COUNT(*) AS total, COALESCE(SUM(used_count),0) AS used FROM points_promo_codes").first(),
+    database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,is_active,created_at FROM points_promo_codes ORDER BY id DESC LIMIT 12").all(),
+    database(env).prepare("SELECT r.telegram_id,r.reward_points,r.created_at,c.code FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id ORDER BY r.id DESC LIMIT 10").all()
+  ]);
+  const en=false;
+  const codeLines=(codes.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — "+fmt(x.reward_points)+" نقطة | "+fmt(x.used_count)+"/"+fmt(x.max_uses)+" | "+(Number(x.is_active)===1?"🟢 فعال":"🔴 متوقف")+"\n"+esc(x.created_at||""));
+  const usageLines=(recent.results||[]).map(x=>"• <code>"+esc(x.telegram_id)+"</code> استخدم <b>"+esc(x.code)+"</b> (+ "+fmt(x.reward_points)+") | "+esc(x.created_at||""));
+  const enabled=(await setting(env,"points_promo_enabled","0"))==="1";
+  return {text:"🎟 <b>إدارة الأكواد الترويجية</b>\n━━━━━━━━━━━━━━━━━━\nعدد الأكواد: <b>"+fmt(Number(summary?.total||0))+"</b>\nإجمالي الاستخدامات: <b>"+fmt(Number(summary?.used||0))+"</b>\nالحالة العامة: "+(enabled?"🟢 مفعّلة":"🔴 متوقفة")+"\n\n<b>الأكواد:</b>\n"+(codeLines.join("\n")||"لا توجد أكواد بعد.")+"\n\n<b>آخر عمليات الاستخدام:</b>\n"+(usageLines.join("\n")||"لا توجد عمليات استخدام بعد."),keyboard:{inline_keyboard:[
+    [{text:"➕ إنشاء كود جديد",callback_data:"adm_points_promo_create"},{text:enabled?"🔴 إيقاف الأكواد":"🟢 تفعيل الأكواد",callback_data:"adm_points_promo_toggle"}],
+    ...(codes.results||[]).map(x=>[{text:(Number(x.is_active)===1?"🔴 إيقاف ":"🟢 تفعيل ")+x.code,callback_data:"adm_ppc_toggle_"+x.id}]),
+    [{text:"⬅️ رجوع إلى إدارة النقاط",callback_data:"adm_points_home"}]
+  ]}};
+}
+
+async function redeemPointsPromoCode(env,userId,rawCode) {
+  const uid=String(userId), code=String(rawCode||"").trim().toUpperCase();
+  if(!/^[A-Z0-9_-]{4,24}$/.test(code)) return {ok:false,error:"صيغة الكود غير صحيحة. تحقق من الحروف والأرقام."};
+  if((await setting(env,"points_promo_enabled","0"))!=="1") return {ok:false,error:"خدمة الأكواد الترويجية متوقفة حالياً."};
+  const row=await database(env).prepare("SELECT id,reward_points,max_uses,used_count,is_active FROM points_promo_codes WHERE code=? COLLATE NOCASE").bind(code).first();
+  if(!row) return {ok:false,error:"الكود غير صحيح أو غير موجود."};
+  const codeId=Number(row.id);
+  const result=await database(env).batch([
+    database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid),
+    database(env).prepare("INSERT OR IGNORE INTO points_promo_redemptions(code_id,telegram_id,reward_points) SELECT id,telegram_id,reward_points FROM points_promo_codes WHERE id=? AND code=? COLLATE NOCASE AND is_active=1 AND used_count<max_uses AND NOT EXISTS(SELECT 1 FROM points_promo_redemptions WHERE code_id=? AND telegram_id=?)").bind(codeId,code,codeId,uid),
+    database(env).prepare("UPDATE points_promo_codes SET used_count=used_count+1 WHERE id=? AND is_active=1 AND used_count<max_uses AND changes()=1").bind(codeId),
+    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+(SELECT reward_points FROM points_promo_redemptions WHERE code_id=? AND telegram_id=?) ,updated_at=? WHERE telegram_id=? AND changes()=1").bind(codeId,uid,now(),uid),
+    database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key,created_at) SELECT telegram_id,reward_points,'credit','promo_code',CAST(code_id AS TEXT),'مكافأة كود ترويجي: '||?,'promo_code:'||code_id||':'||telegram_id,? FROM points_promo_redemptions WHERE code_id=? AND telegram_id=? AND changes()=1 AND ledger_entry_id IS NULL").bind(code,now(),codeId,uid),
+    database(env).prepare("UPDATE points_promo_redemptions SET ledger_entry_id=(SELECT id FROM points_ledger WHERE idempotency_key='promo_code:'||points_promo_redemptions.code_id||':'||points_promo_redemptions.telegram_id) WHERE code_id=? AND telegram_id=? AND ledger_entry_id IS NULL AND EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key='promo_code:'||points_promo_redemptions.code_id||':'||points_promo_redemptions.telegram_id)").bind(codeId,uid)
+  ]);
+  const existing=await database(env).prepare("SELECT reward_points,ledger_entry_id FROM points_promo_redemptions WHERE code_id=? AND telegram_id=?").bind(codeId,uid).first();
+  if(existing?.ledger_entry_id) {
+    const awarded=Number(result?.[1]?.meta?.changes||0)===1;
+    if(awarded) {
+      await log(env,"points_promo_redeemed","code_id="+codeId+";user="+uid+";points="+Number(existing.reward_points));
+      return {ok:true,points:Number(existing.reward_points),already:false};
+    }
+    return {ok:false,error:"لقد استخدمت هذا الكود مسبقاً. لا يمكن استخدام الكود نفسه أكثر من مرة."};
+  }
+  if(Number(row.is_active)!==1) return {ok:false,error:"هذا الكود متوقف حالياً."};
+  if(Number(row.used_count)>=Number(row.max_uses)) return {ok:false,error:"انتهى العدد المسموح لاستخدام هذا الكود."};
+  return {ok:false,error:"تعذر تفعيل الكود الآن. حاول مرة أخرى."};
 }
 
 async function adminPointsView(env) {
@@ -5408,7 +5477,7 @@ async function adminPointsView(env) {
     database(env).prepare("SELECT telegram_id,amount_signed,admin_reason,admin_id,created_at FROM points_ledger WHERE operation_type='admin_adjustment' ORDER BY id DESC LIMIT 8").all()
   ]);
   const lines = (recent.results || []).map(r => "• <code>"+esc(r.telegram_id)+"</code> | "+(Number(r.amount_signed)>0?"+":"")+fmt(Number(r.amount_signed))+" | المدير: <code>"+esc(r.admin_id)+"</code> | السبب: "+esc(r.admin_reason)+" | "+esc(r.created_at));
-  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],[{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],[{text:"💸 إعدادات استبدال النقاط",callback_data:"adm_points_redemption_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],[{text:"📤 طلبات الاستبدال",callback_data:"adm_points_redemptions"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
+  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"🎟 إدارة الأكواد الترويجية",callback_data:"adm_points_promo"}],[{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],[{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],[{text:"💸 إعدادات استبدال النقاط",callback_data:"adm_points_redemption_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],[{text:"📤 طلبات الاستبدال",callback_data:"adm_points_redemptions"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
 }
 
 async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason) {
