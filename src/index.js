@@ -484,7 +484,7 @@ const SCHEMA = [
  is_test INTEGER NOT NULL DEFAULT 0,
  ledger_entry_id INTEGER,
  purchase_id INTEGER,
- notification_status TEXT NOT NULL DEFAULT 'sent' CHECK(notification_status IN ('pending','sent','failed','not_required')),
+ notification_status TEXT NOT NULL DEFAULT 'pending' CHECK(notification_status IN ('pending','sent','failed','not_required')),
  notification_sent_at TEXT,
  notification_error TEXT NOT NULL DEFAULT '',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
