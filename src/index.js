@@ -6343,6 +6343,12 @@ async function handleCallback(env, c, publicOrigin) {
   if (data === "adm_points_topup_toggle") {
     if (!admin) return;
     const next=(await setting(env,"points_topup_enabled","0"))==="1"?"0":"1";
+    if(next==="1"){
+      const rate=Number(await setting(env,"points_topup_rate_points_per_1000","0"));
+      const minimum=Number(await setting(env,"points_min_topup_amount","0"));
+      const shamLink=String(await setting(env,"sham_cash_link","")||"").trim();
+      if(!Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||!shamLink){await edit(env,chat,messageId,"⚠️ لا يمكن تفعيل شحن النقاط قبل ضبط معدل التحويل والحد الأدنى ورابط/حساب شام كاش.",await adminPointsView(env));return;}
+    }
     await putSetting(env,"points_topup_enabled",next);
     await log(env,"points_topup_toggle","enabled="+next+";admin="+id);
     const view=await adminPointsView(env);
