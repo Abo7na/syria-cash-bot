@@ -402,8 +402,7 @@ const SCHEMA = [
  admin_note TEXT NOT NULL DEFAULT '',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  reviewed_at TEXT,
- ledger_entry_id INTEGER,
- request_key TEXT NOT NULL DEFAULT ''
+ ledger_entry_id INTEGER
 )`,
 `CREATE TABLE IF NOT EXISTS points_redemptions (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -419,7 +418,8 @@ const SCHEMA = [
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  reviewed_at TEXT,
  paid_at TEXT,
- ledger_entry_id INTEGER
+ ledger_entry_id INTEGER,
+ request_key TEXT NOT NULL DEFAULT ''
 )`,
 `CREATE TABLE IF NOT EXISTS raffles (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
