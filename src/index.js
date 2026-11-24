@@ -5472,7 +5472,7 @@ async function createPointsRedemption(env, userId, pointsAmount, shamDetails, ra
   const rate=Number(rateSnapshot), configuredRate=Number(await setting(env,"points_per_currency_unit","0")), minimum=Number(await setting(env,"points_min_redemption","0"));
   const maximum=Number(await setting(env,"points_max_redemption","0"));
   if ((await setting(env,"points_redemption_enabled","0"))!=="1") return {ok:false,error:"خدمة الاستبدال متوقفة حالياً."};
-  if (!/^\\d{1,20}$/.test(uid) || !Number.isSafeInteger(points) || points<=0 || points>1000000000000 ||
+  if (!/^\d{1,20}$/.test(uid) || !Number.isSafeInteger(points) || points<=0 || points>1000000000000 ||
       !Number.isSafeInteger(rate) || rate<=0 || rate!==configuredRate || !Number.isSafeInteger(minimum) || minimum<=0 ||
       !Number.isSafeInteger(maximum) || maximum<0 || points<minimum || (maximum>0 && points>maximum) ||
       details.length<5 || details.length>300) return {ok:false,error:"بيانات طلب الاستبدال غير صالحة أو تغيرت الإعدادات."};
@@ -6534,7 +6534,7 @@ async function handleCallback(env, c, publicOrigin) {
   if(data==="adm_points_redemptions"){
     if(!admin)return;const view=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
-  const redemptionDecision=data.match(/^adm_ptr_(ok|no|paid)_(\\d+)$/);
+  const redemptionDecision=data.match(/^adm_ptr_(ok|no|paid)_(\d+)$/);
   if(redemptionDecision){
     if(!admin)return;
     const requestId=Number(redemptionDecision[2]),decision=redemptionDecision[1];
