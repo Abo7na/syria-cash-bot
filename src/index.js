@@ -4449,6 +4449,10 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if(!Array.isArray(m.photo)||!m.photo.length){await send(env,chat,lang==="en"?"⚠️ Send the receipt as a Telegram photo, not as text or another file type.":"⚠️ أرسل صورة الإيصال كصورة عبر تيليجرام، وليس كنص أو ملف غير صوري.");return true;}
     const d=st.data||{}, proof=m.photo[m.photo.length-1]?.file_id||"";
     const ref=String(d.transaction_reference||"");
+    const currentMinimum=Number(await setting(env,"points_min_topup_amount","0"));
+    const snapshotRate=Number(d.rate_points_per_1000);
+    if(!Number.isSafeInteger(currentMinimum)||currentMinimum<=0||!Number.isSafeInteger(Number(d.payment_amount))||Number(d.payment_amount)<currentMinimum){await clearState(env,id);await send(env,chat,lang==="en"?"⚠️ The minimum top-up amount changed. Please start a new request.":"⚠️ تغير الحد الأدنى للشحن. ابدأ طلباً جديداً من محفظة النقاط.");return true;}
+    if(!Number.isSafeInteger(snapshotRate)||snapshotRate<=0||Number(d.points_amount)!==Math.floor(Number(d.payment_amount)*snapshotRate/1000)){await clearState(env,id);await send(env,chat,lang==="en"?"⚠️ The top-up calculation is no longer valid. Please start again.":"⚠️ تعذر التحقق من احتساب النقاط. ابدأ طلباً جديداً.");return true;}
     if(!proof||!ref||!Number.isSafeInteger(Number(d.payment_amount))||!Number.isSafeInteger(Number(d.points_amount))){await clearState(env,id);await send(env,chat,"⚠️ بيانات الطلب غير مكتملة. ابدأ طلباً جديداً من محفظة النقاط.");return true;}
     let inserted;
     try {
