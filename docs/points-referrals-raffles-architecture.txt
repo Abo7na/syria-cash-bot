@@ -947,3 +947,19 @@ K.9. GENERAL ADMIN SETTINGS — REVIEW AND CONFIRMATION
 - No schema changes, migrations, cron, polling, background scans or
   external services are introduced. All reads and writes are
   administrator-triggered.
+
+K.10. ADMIN POINTS ADJUSTMENT — SEQUENTIAL WIZARD
+- Collect the target Telegram user ID, signed adjustment amount, and private
+  administrative reason in three separate steps.
+- Validate the target user before proceeding; validate a non-zero signed
+  integer amount within the existing limit and ensure the balance will not
+  become negative; validate the private reason separately.
+- Show a final review with user identity, current balance, signed adjustment,
+  resulting balance and private reason. Require a distinct final approval.
+- Back navigation preserves previously accepted fields; cancellation clears
+  the pending workflow without changing the balance.
+- Revalidate the user and balance before final mutation. Keep the existing
+  atomic points account/ledger operation and its authorization checks intact.
+- Do not expose the administrative reason to the customer.
+- No schema changes, migrations, cron, polling, background scans or
+  external services. All steps are administrator-triggered.

@@ -4768,17 +4768,41 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     return true;
   }
 
-  if (st.state === "admin_points_adjust_input" && admin && text) {
-    const parts=text.split("|").map(x=>x.trim()), targetId=parts[0]||"", amountText=normalizeDigits(parts[1]||""), reason=parts.slice(2).join("|").trim(), amount=Number(amountText);
-    if (!/^\d{1,20}$/.test(targetId) || !/^[+-]\d+$/.test(amountText) || !Number.isSafeInteger(amount) || amount===0 || Math.abs(amount)>1000000000 || reason.length<3 || reason.length>300) {
-      await send(env,chat,"⚠️ البيانات غير صحيحة. أرسلها بهذا التنسيق:\n<code>معرف المستخدم | + أو - عدد النقاط | السبب</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_home"} ]]}); return true;
+  if (st.state === "admin_points_adjust_target" && admin && text) {
+    const targetId=normalizeDigits(String(text).trim());
+    if (!/^\d{1,20}$/.test(targetId)) {
+      await send(env,chat,"⚠️ معرف المستخدم غير صالح. أرسل الأرقام فقط، ثم حاول مجدداً.",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]}); return true;
     }
     const user=await database(env).prepare("SELECT telegram_id,first_name,username FROM users WHERE telegram_id=?").bind(targetId).first();
-    if (!user) { await clearState(env,id); await send(env,chat,"⚠️ المستخدم غير موجود في قاعدة بيانات البوت.",await adminKeyboard(env)); return true; }
+    if (!user) { await send(env,chat,"⚠️ لم نعثر على هذا المستخدم. تحقق من المعرف وأعد إدخاله.",{inline_keyboard:[[ {text:"🔁 إعادة إدخال المعرف",callback_data:"adm_points_adj_back_target"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]}); return true; }
+    await setState(env,id,"admin_points_adjust_amount",{target_id:targetId});
+    await send(env,chat,"👤 <b>تم تحديد المستخدم</b>\n"+esc(user.first_name||user.username||"—")+" — <code>"+esc(targetId)+"</code>\n\nالخطوة 2 من 3: أرسل مقدار التعديل فقط.\nمثال إضافة: <code>250</code>\nمثال خصم: <code>-50</code>",{inline_keyboard:[[ {text:"⬅️ تغيير المستخدم",callback_data:"adm_points_adj_back_target"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
+    return true;
+  }
+  if (st.state === "admin_points_adjust_amount" && admin && text) {
+    const amountText=normalizeDigits(String(text).trim()), amount=Number(amountText);
+    if (!/^-?\d+$/.test(amountText) || !Number.isSafeInteger(amount) || amount===0 || Math.abs(amount)>1000000000) {
+      await send(env,chat,"⚠️ أدخل عدداً صحيحاً غير صفري، مع إشارة سالبة للخصم، وبحد أقصى 1,000,000,000.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_adj_back_target"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]}); return true;
+    }
+    const targetId=String(st.data?.target_id||"");
     const acc=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(targetId).first(), balance=Number(acc&&acc.cached_balance||0);
-    if (balance+amount<0) { await send(env,chat,"⚠️ لا يمكن تنفيذ الخصم؛ الرصيد الحالي "+fmt(balance)+" نقطة."); return true; }
+    if (balance+amount<0) { await send(env,chat,"⚠️ لا يمكن تنفيذ الخصم؛ الرصيد الحالي "+fmt(balance)+" نقطة. أدخل مبلغاً أقل."); return true; }
+    await setState(env,id,"admin_points_adjust_reason",{target_id:targetId,amount});
+    await send(env,chat,"🔢 <b>تم قبول مقدار التعديل</b>\n"+(amount>0?"إضافة ":"خصم ")+"<b>"+fmt(Math.abs(amount))+"</b> نقطة.\n\nالخطوة 3 من 3: أرسل سبب التعديل (3–300 حرف). هذا السبب داخلي للإدارة فقط.",{inline_keyboard:[[ {text:"⬅️ تعديل المبلغ",callback_data:"adm_points_adj_back_amount"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
+    return true;
+  }
+  if (st.state === "admin_points_adjust_reason" && admin && text) {
+    const reason=String(text).trim();
+    if (reason.length<3 || reason.length>300) {
+      await send(env,chat,"⚠️ السبب يجب أن يكون بين 3 و300 حرف. أعد إدخال السبب فقط.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_adj_back_amount"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]}); return true;
+    }
+    const targetId=String(st.data?.target_id||""), amount=Number(st.data?.amount);
+    const user=await database(env).prepare("SELECT telegram_id,first_name,username FROM users WHERE telegram_id=?").bind(targetId).first();
+    if (!user) { await clearState(env,id); await send(env,chat,"⚠️ المستخدم لم يعد موجوداً. أعد بدء العملية.",await adminKeyboard(env)); return true; }
+    const acc=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(targetId).first(), balance=Number(acc&&acc.cached_balance||0);
+    if (balance+amount<0) { await setState(env,id,"admin_points_adjust_amount",{target_id:targetId}); await send(env,chat,"⚠️ تغير الرصيد ولم يعد يكفي للخصم. أدخل مبلغاً جديداً."); return true; }
     await setState(env,id,"admin_points_adjust_confirm",{target_id:targetId,amount,reason});
-    await send(env,chat,"🧾 <b>مراجعة تعديل النقاط</b>\nالمستخدم: <code>"+esc(targetId)+"</code>\nالاسم: "+esc(user.first_name||user.username||"—")+"\nالرصيد الحالي: <b>"+fmt(balance)+"</b>\nالتعديل: <b>"+(amount>0?"+":"")+fmt(amount)+"</b> نقطة\nالرصيد بعد التعديل: <b>"+fmt(balance+amount)+"</b>\nالسبب (داخلي للإدارة): "+esc(reason)+"\n\nهل تعتمد العملية؟",{inline_keyboard:[[ {text:"✅ اعتماد التعديل",callback_data:"adm_points_confirm"},{text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
+    await send(env,chat,"🧾 <b>مراجعة تعديل النقاط</b>\n━━━━━━━━━━━━━━━━━━\nالمستخدم: <code>"+esc(targetId)+"</code>\nالاسم: "+esc(user.first_name||user.username||"—")+"\nالرصيد الحالي: <b>"+fmt(balance)+"</b>\nالتعديل: <b>"+(amount>0?"+":"")+fmt(amount)+"</b> نقطة\nالرصيد بعد التعديل: <b>"+fmt(balance+amount)+"</b>\nالسبب (داخلي للإدارة): "+esc(reason)+"\n\nلن يتغير الرصيد قبل ضغط زر الاعتماد.",{inline_keyboard:[[ {text:"✅ اعتماد التعديل",callback_data:"adm_points_confirm"} ],[ {text:"⬅️ تعديل السبب",callback_data:"adm_points_adj_back_reason"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
     return true;
   }
 
@@ -7316,8 +7340,69 @@ async function handleCallback(env, c, publicOrigin) {
   }
   if (data === "adm_points_adjust") {
     if (!admin) return;
-    await setState(env, id, "admin_points_adjust_input");
-    await edit(env, chat, messageId, "⭐ <b>تعديل رصيد النقاط</b>\nأرسل البيانات بهذا التنسيق:\n<code>معرف المستخدم | + أو - عدد النقاط | السبب</code>\nمثال: <code>123456789 | -50 | تصحيح رصيد بطلب المستخدم</code>\n\nسيظهر ملخص للمراجعة قبل اعتماد التعديل.", { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_points_home" }]] });
+    await setState(env,id,"admin_points_adjust_target",{});
+    await edit(env,chat,messageId,"⭐ <b>تعديل رصيد النقاط</b>\nالخطوة 1 من 3: أرسل معرف المستخدم فقط (Telegram ID).\nلن يتم تعديل أي رصيد قبل المراجعة والتأكيد النهائي.",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
+    return;
+  }
+  if (data === "adm_points_adj_back_target") {
+    if (!admin) return;
+    const st=await getState(env,id), targetId=String(st?.data?.target_id||""), amount=Number(st?.data?.amount);
+    await setState(env,id,"admin_points_adjust_target",{target_id:targetId,amount});
+    await edit(env,chat,messageId,"الخطوة 1 من 3: أرسل معرف المستخدم فقط."+(targetId?"\nالمعرف المحفوظ: <code>"+esc(targetId)+"</code>":""),{inline_keyboard:[
+      ...(targetId?[[{text:"➡️ الاحتفاظ بالمستخدم الحالي",callback_data:"adm_points_adj_keep_target"}]]:[]),
+      [{text:"❌ إلغاء",callback_data:"adm_points_cancel"}]
+    ]});
+    return;
+  }
+  if (data === "adm_points_adj_keep_target") {
+    if (!admin) return;
+    const st=await getState(env,id);
+    if(!st||st.state!=="admin_points_adjust_target"||!/^\d{1,20}$/.test(String(st.data?.target_id||"")))return;
+    const targetId=String(st.data.target_id);
+    const amount=Number(st.data?.amount);
+    await setState(env,id,"admin_points_adjust_amount",{target_id:targetId,amount});
+    await edit(env,chat,messageId,"تم الاحتفاظ بالمستخدم <code>"+esc(targetId)+"</code>.\nالخطوة 2 من 3: أرسل مقدار التعديل فقط."+
+      (Number.isSafeInteger(amount)&&amount!==0?"\nالمبلغ المحفوظ: <b>"+fmt(amount)+"</b> نقطة":""),
+      {inline_keyboard:[
+        ...(Number.isSafeInteger(amount)&&amount!==0?[[{text:"➡️ الاحتفاظ بالمبلغ الحالي",callback_data:"adm_points_adj_keep_amount"}]]:[]),
+        [{text:"⬅️ تغيير المستخدم",callback_data:"adm_points_adj_back_target"}],
+        [{text:"❌ إلغاء",callback_data:"adm_points_cancel"}]
+      ]});
+    return;
+  }
+  if (data === "adm_points_adj_back_amount") {
+    if (!admin) return;
+    const st=await getState(env,id), d=st?.data||{};
+    const amount=Number(d.amount);
+    await setState(env,id,"admin_points_adjust_amount",{target_id:String(d.target_id||""),amount});
+    await edit(env,chat,messageId,"الخطوة 2 من 3: أرسل مقدار التعديل فقط. استخدم رقماً موجباً للإضافة وسالباً للخصم."+
+      (Number.isSafeInteger(amount)&&amount!==0?"\nالمبلغ المحفوظ: <b>"+fmt(amount)+"</b> نقطة":""),
+      {inline_keyboard:[
+        ...(Number.isSafeInteger(amount)&&amount!==0?[[{text:"➡️ الاحتفاظ بالمبلغ الحالي",callback_data:"adm_points_adj_keep_amount"}]]:[]),
+        [{text:"⬅️ تغيير المستخدم",callback_data:"adm_points_adj_back_target"}],
+        [{text:"❌ إلغاء",callback_data:"adm_points_cancel"}]
+      ]});
+    return;
+  }
+  if (data === "adm_points_adj_keep_amount") {
+    if (!admin) return;
+    const st=await getState(env,id),d=st?.data||{};
+    const amount=Number(d.amount),targetId=String(d.target_id||"");
+    if(!st||st.state!=="admin_points_adjust_amount"||!/^\d{1,20}$/.test(targetId)||
+       !Number.isSafeInteger(amount)||amount===0||Math.abs(amount)>1000000000)return;
+    await setState(env,id,"admin_points_adjust_reason",{target_id:targetId,amount});
+    await edit(env,chat,messageId,"تم الاحتفاظ بمقدار التعديل <b>"+fmt(amount)+"</b> نقطة.\nالخطوة 3 من 3: أرسل سبب التعديل فقط (3–300 حرف).",
+      {inline_keyboard:[
+        [{text:"⬅️ تعديل المبلغ",callback_data:"adm_points_adj_back_amount"}],
+        [{text:"❌ إلغاء",callback_data:"adm_points_cancel"}]
+      ]});
+    return;
+  }
+  if (data === "adm_points_adj_back_reason") {
+    if (!admin) return;
+    const st=await getState(env,id), d=st?.data||{};
+    await setState(env,id,"admin_points_adjust_reason",{target_id:d.target_id||"",amount:Number(d.amount)});
+    await edit(env,chat,messageId,"الخطوة 3 من 3: أرسل سبب التعديل فقط (3–300 حرف).",{inline_keyboard:[[ {text:"⬅️ تعديل المبلغ",callback_data:"adm_points_adj_back_amount"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
     return;
   }
   if (data === "adm_points_confirm") {
