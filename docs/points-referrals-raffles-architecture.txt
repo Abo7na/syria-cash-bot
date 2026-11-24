@@ -133,9 +133,10 @@ Suggested table:
 
 Suggested table:
 - points_redemptions: id, telegram_id, points_amount, payout_amount,
-  payout_currency, conversion_rate_snapshot, sham_cash_details,
-  status, admin_id, admin_note, created_at, reviewed_at, paid_at,
-  ledger_entry_id.
+  payout_currency, conversion_rate, sham_cash_details, status, admin_id,
+  admin_note, created_at, reviewed_at, paid_at, ledger_entry_id, request_key.
+  request_key is unique per submission and protected by a partial unique
+  index so retries and concurrent callbacks cannot reserve points twice.
 
 ================================================================
 5. RAFFLES
