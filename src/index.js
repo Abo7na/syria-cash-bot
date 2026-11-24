@@ -2493,7 +2493,7 @@ async function raffleCustomerDetailView(env, raffleId, userId, lang = "ar") {
   const prizes=await database(env).prepare("SELECT prize_rank,title,description,winner_count FROM raffle_prizes WHERE raffle_id=? ORDER BY prize_rank").bind(raffleId).all();
   const mine=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_tickets WHERE raffle_id=? AND telegram_id=? AND is_test=0 AND ticket_type='paid'").bind(raffleId,String(userId)).first();
   const prizeLines=(prizes.results||[]).map(p=>"• "+esc(p.title)+" — "+fmt(p.winner_count)+(en?" winner(s)":" فائز"));
-  return {raffle:r,text:"🎟 <b>"+esc(r.title)+"</b>\n━━━━━━━━━━━━━━━━━━\n"+esc(r.description||"")+
+  return {raffle:r,salesOpen,text:"🎟 <b>"+esc(r.title)+"</b>\n━━━━━━━━━━━━━━━━━━\n"+esc(r.description||"")+
     "\n\n💳 "+(en?"Ticket price: ":"سعر التذكرة: ")+"<b>"+fmt(r.ticket_price_points)+" "+(en?"points":"نقطة")+"</b>"+
     "\n🎫 "+(en?"Sold: ":"المباع: ")+fmt(r.genuine_tickets_sold)+"/"+fmt(r.max_tickets_total)+
     "\n👤 "+(en?"Your tickets: ":"تذاكرك: ")+fmt(mine?.n||0)+"/"+fmt(r.max_tickets_per_user)+
@@ -4901,7 +4901,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
   if(st.state==="raffle_buy_quantity" && text){
     const rid=Number(st.data?.raffle_id),qty=Number(normalizeDigits(String(text).trim()));
     const r=await database(env).prepare("SELECT title,ticket_price_points,max_tickets_per_user,max_tickets_total,genuine_tickets_sold,status,starts_at,ends_at FROM raffles WHERE id=?").bind(rid).first();
-    if(!r||r.status!=="published"||(await setting(env,"raffles_enabled","0"))!=="1"||(await setting(env,"raffle_ticket_sales_enabled","0"))!=="1"){await clearState(env,id);await send(env,chat,"⚠️ لم تعد المبيعات متاحة لهذه المسابقة.",actionBar(lang,{back:"raffles_list",cancel:false,includeHome:true}));return true;}
+    if(!r||r.status!=="published"||!r.starts_at||!r.ends_at||Date.parse(r.starts_at)>Date.now()||Date.parse(r.ends_at)<=Date.now()||(await setting(env,"raffles_enabled","0"))!=="1"||(await setting(env,"raffle_ticket_sales_enabled","0"))!=="1"){await clearState(env,id);await send(env,chat,"⚠️ لم تعد المبيعات متاحة لهذه المسابقة.",actionBar(lang,{back:"raffles_list",cancel:false,includeHome:true}));return true;}
     if(!Number.isSafeInteger(qty)||qty<1||qty>100){await send(env,chat,"⚠️ أدخل عدداً صحيحاً من 1 إلى 100.",actionBar(lang,{back:"raffles_list",cancel:true,includeHome:true}));return true;}
     const mine=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_tickets WHERE raffle_id=? AND telegram_id=? AND is_test=0 AND ticket_type='paid'").bind(rid,String(id)).first();
     const balance=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(String(id)).first();
@@ -6518,7 +6518,7 @@ async function handleCallback(env, c, publicOrigin) {
   if(buyStart){
     if((await setting(env,"raffles_enabled","0"))!=="1"||(await setting(env,"raffle_ticket_sales_enabled","0"))!=="1"){await edit(env,chat,messageId,"⚠️ شراء التذاكر متوقف حالياً.",actionBar(lang,{back:"raffles_list",cancel:false,includeHome:true}));return;}
     const rid=Number(buyStart[1]),v=await raffleCustomerDetailView(env,rid,id,lang);
-    if(!v){await edit(env,chat,messageId,"⚠️ المسابقة غير متاحة للبيع.",(await raffleCustomerListView(env,lang)).keyboard);return;}
+    if(!v||!v.salesOpen){await edit(env,chat,messageId,"⚠️ المبيعات غير مفتوحة لهذه المسابقة حالياً.",(await raffleCustomerListView(env,lang)).keyboard);return;}
     await setState(env,id,"raffle_buy_quantity",{raffle_id:rid});
     await edit(env,chat,messageId,"🎟 <b>شراء تذاكر</b>\nالمسابقة: <b>"+esc(v.raffle.title)+"</b>\nسعر التذكرة: <b>"+fmt(v.raffle.ticket_price_points)+" نقطة</b>\nأرسل عدد التذاكر التي تريد شراءها (1–100).",actionBar(lang,{back:"raffle_customer_"+rid,cancel:true,includeHome:true}));return;
   }
