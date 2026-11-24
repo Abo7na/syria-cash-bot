@@ -5469,11 +5469,11 @@ async function reviewPointsTopup(env, adminId, requestId, decision) {
 
 async function createPointsRedemption(env, userId, pointsAmount, shamDetails, rateSnapshot, requestToken) {
   const uid=String(userId), points=Number(pointsAmount), details=String(shamDetails||"").trim();
-  const rate=Number(rateSnapshot), minimum=Number(await setting(env,"points_min_redemption","0"));
+  const rate=Number(rateSnapshot), configuredRate=Number(await setting(env,"points_per_currency_unit","0")), minimum=Number(await setting(env,"points_min_redemption","0"));
   const maximum=Number(await setting(env,"points_max_redemption","0"));
   if ((await setting(env,"points_redemption_enabled","0"))!=="1") return {ok:false,error:"خدمة الاستبدال متوقفة حالياً."};
   if (!/^\\d{1,20}$/.test(uid) || !Number.isSafeInteger(points) || points<=0 || points>1000000000000 ||
-      !Number.isSafeInteger(rate) || rate<=0 || !Number.isSafeInteger(minimum) || minimum<=0 ||
+      !Number.isSafeInteger(rate) || rate<=0 || rate!==configuredRate || !Number.isSafeInteger(minimum) || minimum<=0 ||
       !Number.isSafeInteger(maximum) || maximum<0 || points<minimum || (maximum>0 && points>maximum) ||
       details.length<5 || details.length>300) return {ok:false,error:"بيانات طلب الاستبدال غير صالحة أو تغيرت الإعدادات."};
   const payout=Math.floor(points/rate);
@@ -5481,7 +5481,8 @@ async function createPointsRedemption(env, userId, pointsAmount, shamDetails, ra
   const requestKey=String(requestToken||"");
   if(!/^[a-f0-9-]{36}$/i.test(requestKey)) return {ok:false,error:"رمز الطلب غير صالح."};
   const internalKey="REQ:"+requestKey;
-  const existing=await database(env).prepare("SELECT id,points_amount,payout_amount FROM points_redemptions WHERE instr(admin_note,?)>0 LIMIT 1").bind(internalKey).first();
+  const existing=await database(env).prepare("SELECT id,points_amount,payout_amount,status FROM points_redemptions WHERE instr(admin_note,?)>0 LIMIT 1").bind(internalKey).first();
+  if(existing?.status==="cancelled") return {ok:false,error:"لم يكتمل الطلب السابق ولم تُخصم نقاط. أعد المحاولة من المحفظة."};
   if(existing) return {ok:true,id:Number(existing.id),points:Number(existing.points_amount),payout:Number(existing.payout_amount),already:true};
   const stamp=now();
   const results=await database(env).batch([
