@@ -928,3 +928,22 @@ K.8. POINTS SERVICE ACTIVATION — REVIEW AND CONFIRMATION
 - Preserve existing setting keys, validation rules and customer flows.
   No schema changes, migrations, cron, polling, background scans or
   external services are introduced.
+
+K.9. GENERAL ADMIN SETTINGS — REVIEW AND CONFIRMATION
+- The following switches require a review screen and a separate confirmation:
+  points promotional-code service, exchange-rate fluctuation publishing,
+  forced channel subscription, maintenance mode, sponsored ads, and the
+  user main-menu visibility.
+- The review must show the setting label, current state and requested state.
+  No setting is written from the initial switch button.
+- Bind each review to the administrator, original callback, setting key,
+  captured current state and a one-time random token. Recheck the current
+  value before writing and reject stale, replayed, mismatched and
+  out-of-order callbacks.
+- Cancellation clears only the pending review and leaves the setting intact.
+- Preserve each setting's existing key, default value, logging event and
+  downstream behavior. Do not couple unrelated settings or change their
+  business rules.
+- No schema changes, migrations, cron, polling, background scans or
+  external services are introduced. All reads and writes are
+  administrator-triggered.
