@@ -982,3 +982,18 @@ K.11. POINTS TOP-UP REQUEST REVIEW — STEP-BY-STEP
   selected request per review.
 - No schema changes, migrations, new tables, cron, polling, background
   scans or external services.
+
+K.12. POINTS CONFIGURATION WIZARDS — FINAL GUARDS
+- Top-up configuration collects conversion rate and minimum payment in
+  separate steps. Redemption configuration collects conversion rate,
+  minimum points and maximum points in separate steps; zero means no cap.
+- Keep-current, Back and Cancel must preserve the in-progress draft. A
+  maximum below the selected minimum is invalid and cannot be kept or saved.
+- Capture the original settings when the wizard starts. At final confirmation,
+  re-read the persisted values and abort if another admin action changed them
+  during the wizard; do not overwrite a newer configuration silently.
+- Revalidate all numeric bounds at confirmation and write the complete
+  configuration in one D1 batch, updating the existing updated_at field.
+  Clear the settings cache only after the batch succeeds.
+- Preserve existing setting keys, conversion formulas, activation prerequisites
+  and customer-facing behavior. No schema changes or migrations.
