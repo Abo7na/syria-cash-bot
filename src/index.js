@@ -979,6 +979,137 @@ async function activity(env, id, action, details = "") {
   `).bind(String(id), action, String(details).slice(0, 300), now()).run();
 }
 
+const POINTS_MOVEMENT_KINDS = new Set([
+  "referral_reward",
+  "topup_credit",
+  "raffle_ticket_purchase",
+  "cashout",
+  "admin_adjustment",
+  "reversal",
+  "promo_reward"
+]);
+
+async function getPointsWallet(env, telegramId) {
+  const id = String(telegramId ?? "").trim();
+  if (!id) return null;
+  return await database(env).prepare(
+    "SELECT telegram_id, balance, total_earned, total_topups, total_spent, total_cashout, created_at, updated_at FROM points_wallets WHERE telegram_id=? LIMIT 1"
+  ).bind(id).first() || {
+    telegram_id: id,
+    balance: 0,
+    total_earned: 0,
+    total_topups: 0,
+    total_spent: 0,
+    total_cashout: 0,
+    created_at: null,
+    updated_at: null
+  };
+}
+
+async function getUserPointsHistory(env, telegramId, limit = 10) {
+  const id = String(telegramId ?? "").trim();
+  const safeLimit = Math.min(50, Math.max(1, Math.floor(Number(limit) || 10)));
+  if (!id) return [];
+  const result = await database(env).prepare(`
+    SELECT id, kind, points_delta, balance_before, balance_after,
+           customer_note, created_at
+    FROM points_ledger
+    WHERE telegram_id=?
+    ORDER BY id DESC
+    LIMIT ?
+  `).bind(id, safeLimit).all();
+  return result.results || [];
+}
+
+async function getAdminPointsHistory(env, telegramId, limit = 20) {
+  const id = String(telegramId ?? "").trim();
+  const safeLimit = Math.min(100, Math.max(1, Math.floor(Number(limit) || 20)));
+  if (!id) return [];
+  const result = await database(env).prepare(`
+    SELECT id, kind, points_delta, balance_before, balance_after,
+           source_type, source_id, customer_note, admin_reason, admin_id, created_at
+    FROM points_ledger
+    WHERE telegram_id=?
+    ORDER BY id DESC
+    LIMIT ?
+  `).bind(id, safeLimit).all();
+  return result.results || [];
+}
+
+async function applyPointsMovement(env, input = {}) {
+  const telegramId = String(input.telegramId ?? "").trim();
+  const delta = Number(input.pointsDelta);
+  const kind = String(input.kind ?? "").trim();
+  const sourceType = String(input.sourceType ?? "").trim();
+  const sourceId = String(input.sourceId ?? "").trim();
+  const customerNote = String(input.customerNote ?? "").trim().slice(0, 300);
+  const adminReason = String(input.adminReason ?? "").trim().slice(0, 1000);
+  const adminId = String(input.adminId ?? "").trim().slice(0, 128);
+  const createdAt = now();
+
+  if (!telegramId || !Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > 1000000000) {
+    return { ok: false, error: "invalid_points_movement" };
+  }
+  if (!POINTS_MOVEMENT_KINDS.has(kind)) {
+    return { ok: false, error: "invalid_points_movement_kind" };
+  }
+  if ((sourceType && !sourceId) || (!sourceType && sourceId)) {
+    return { ok: false, error: "invalid_points_source" };
+  }
+
+  try {
+    const results = await database(env).batch([
+      database(env).prepare(
+        "INSERT OR IGNORE INTO points_wallets(telegram_id) VALUES(?)"
+      ).bind(telegramId),
+      database(env).prepare(`
+        UPDATE points_wallets
+        SET balance=balance+?,
+            total_earned=total_earned+CASE WHEN ?='referral_reward' AND ?>0 THEN ? ELSE 0 END,
+            total_topups=total_topups+CASE WHEN ?='topup_credit' AND ?>0 THEN ? ELSE 0 END,
+            total_spent=total_spent+CASE WHEN ?='raffle_ticket_purchase' AND ?<0 THEN -? ELSE 0 END,
+            total_cashout=total_cashout+CASE WHEN ?='cashout' AND ?<0 THEN -? ELSE 0 END,
+            updated_at=?
+        WHERE telegram_id=? AND balance+?>=0
+      `).bind(
+        delta,
+        kind, delta, delta,
+        kind, delta, delta,
+        kind, delta, delta,
+        kind, delta, delta,
+        createdAt, telegramId, delta
+      ),
+      database(env).prepare(`
+        INSERT INTO points_ledger(
+          telegram_id, kind, points_delta, balance_before, balance_after,
+          source_type, source_id, customer_note, admin_reason, admin_id, created_at
+        )
+        SELECT telegram_id, ?, ?, balance-?, balance, ?, ?, ?, ?, ?, ?
+        FROM points_wallets
+        WHERE telegram_id=? AND changes()=1
+      `).bind(
+        kind, delta, delta, sourceType, sourceId, customerNote,
+        adminReason, adminId, createdAt, telegramId
+      ),
+      database(env).prepare(
+        "SELECT telegram_id, balance, total_earned, total_topups, total_spent, total_cashout, created_at, updated_at FROM points_wallets WHERE telegram_id=? LIMIT 1"
+      ).bind(telegramId)
+    ]);
+
+    const changed = Number(results?.[1]?.meta?.changes || 0);
+    if (changed !== 1) {
+      return { ok: false, error: "insufficient_points", wallet: results?.[3]?.results?.[0] || null };
+    }
+    return { ok: true, wallet: results?.[3]?.results?.[0] || null, ledgerId: results?.[2]?.meta?.last_row_id || null };
+  } catch (error) {
+    const message = String(error?.message || error || "").toLowerCase();
+    if (message.includes("unique constraint failed")) {
+      return { ok: false, error: "duplicate_points_movement" };
+    }
+    throw error;
+  }
+}
+
 async function userOperationsView(env, userId, lang = "ar") {
   const en = lang === "en";
   const [shamRes, adRes, supportRes, alertRes] = await Promise.all([
