@@ -4646,11 +4646,13 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       d.channel=value;await next("mode");return true;
     }
     if(step==="prize_rank"){
-      const n=Number(normalizeDigits(value)),usedDraft=(d.prizes||[]).some(p=>Number(p.rank)===n);
+      const n=Number(normalizeDigits(value));
+      if(!Number.isSafeInteger(n)||n<1||n>100){await bad("ترتيب الجائزة يجب أن يكون رقماً صحيحاً من 1 إلى 100.");return true;}
+      const usedDraft=(d.prizes||[]).some(p=>Number(p.rank)===n);
       const existingPrize=d.raffle_id?await database(env).prepare("SELECT id FROM raffle_prizes WHERE raffle_id=? AND prize_rank=?").bind(Number(d.raffle_id),n).first():null;
       const existingCount=d.raffle_id?await database(env).prepare("SELECT COUNT(*) AS count FROM raffle_prizes WHERE raffle_id=?").bind(Number(d.raffle_id)).first():null;
       if((d.prizes||[]).length>=20||Number(existingCount?.count||0)>=20){await bad("يمكن إضافة 20 جائزة كحد أقصى للمسابقة الواحدة.");return true;}
-      if(!Number.isSafeInteger(n)||n<1||n>100||usedDraft||existingPrize){await bad("ترتيب الجائزة يجب أن يكون من 1 إلى 100 وغير مستخدم في هذه المسابقة.");return true;}
+      if(usedDraft||existingPrize){await bad("ترتيب الجائزة مستخدم بالفعل في هذه المسابقة. اختر ترتيباً آخر.");return true;}
       d.current_prize={rank:n};await next("prize_title");return true;
     }
     if(step==="prize_title"){if(!value||value.length>120){await bad("اسم الجائزة مطلوب وبحد أقصى 120 حرفاً.");return true;}d.current_prize={...(d.current_prize||{}),title:value};await next("prize_description");return true;}
@@ -4663,8 +4665,10 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
         const current=await database(env).prepare("SELECT COALESCE(SUM(winner_count),0) AS total FROM raffle_prizes WHERE raffle_id=?").bind(Number(d.raffle_id)).first();
         if(Number(current?.total||0)+n>Number(campaign.max_tickets_total)){await bad("مجموع الفائزين لا يمكن أن يتجاوز الحد الإجمالي لتذاكر المسابقة.");return true;}
         try{
-          await database(env).prepare("INSERT INTO raffle_prizes(raffle_id,prize_rank,title,description,winner_count) VALUES(?,?,?,?,?)").bind(Number(d.raffle_id),Number(d.current_prize.rank),d.current_prize.title,d.current_prize.description||"",n).run();
-          await database(env).prepare("UPDATE raffles SET winner_count=(SELECT COALESCE(SUM(winner_count),0) FROM raffle_prizes WHERE raffle_id=?) WHERE id=? AND status='draft'").bind(Number(d.raffle_id),Number(d.raffle_id)).run();
+          await database(env).batch([
+            database(env).prepare("INSERT INTO raffle_prizes(raffle_id,prize_rank,title,description,winner_count) VALUES(?,?,?,?,?)").bind(Number(d.raffle_id),Number(d.current_prize.rank),d.current_prize.title,d.current_prize.description||"",n),
+            database(env).prepare("UPDATE raffles SET winner_count=(SELECT COALESCE(SUM(winner_count),0) FROM raffle_prizes WHERE raffle_id=?) WHERE id=? AND status='draft'").bind(Number(d.raffle_id),Number(d.raffle_id))
+          ]);
         }catch{await bad("تعذرت إضافة الجائزة. تأكد أن ترتيبها غير مستخدم.");return true;}
         const rid=Number(d.raffle_id);await clearState(env,id);await log(env,"raffle_prize_added","raffle_id="+rid+";rank="+d.current_prize.rank+";count="+n+";admin="+id);
         const view=await raffleCampaignView(env,rid);await send(env,chat,"✅ تمت إضافة الجائزة خطوة بخطوة.\\n\\n"+view.text,view.keyboard);return true;
