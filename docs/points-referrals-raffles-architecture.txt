@@ -470,3 +470,57 @@ G. Cloudflare and reliability constraints
 - Bound the number of tickets/prizes processed per action and validate
   campaign limits to avoid excessive Worker CPU, D1 rows and Telegram
   API calls. For large result sets, use bounded pagination in admin views.
+
+
+PHASE 5 IMPLEMENTATION NOTE — 2026-11-24
+Implemented on feature/points-referrals-raffles:
+- Points-to-money redemption now uses the existing points_redemptions table.
+  No new database table or ALTER TABLE migration was required.
+- The conversion setting points_per_currency_unit is explicitly defined as
+  the number of points required for 1 SYP. The payout is calculated
+  server-side as floor(points_amount / conversion_rate), in whole SYP.
+- Admin configures the conversion rate, minimum redemption points, and an
+  optional maximum redemption points. A maximum of 0 means no configured
+  ceiling. The minimum is independent of the top-up payment minimum.
+- Redemption remains disabled by default. Admin can configure and
+  independently enable/disable the service from the existing points admin
+  section. Enabling is blocked until the rate and minimum are valid.
+- Customer flow collects points amount and Sham Cash receiving details,
+  displays a final confirmation, and revalidates feature state, rate,
+  minimum/maximum, and available balance before submission.
+- On submission, points are reserved immediately by an atomic D1 batch:
+  create the request only if the balance is sufficient, conditionally debit
+  the account, insert one immutable debit ledger entry with a unique
+  request-based idempotency key, and link the ledger entry to the request.
+  A random confirmation token retained in the private admin_note field
+  prevents duplicate webhook/callback processing from creating a second
+  request or debit. Failed reservations are cancelled without a debit.
+- Admin workflow supports pending -> approved -> paid. Approval means
+  reviewed and ready for payout; the administrator must actually transfer
+  the Sham Cash amount and then submit the transfer reference to mark it
+  paid. Paid status is conditional and cannot be applied twice.
+- Admin may reject a pending or approved request. Rejection, balance
+  restoration, and a unique compensating credit ledger entry are performed
+  in one D1 batch. Repeated rejection cannot refund twice. The original
+  debit ledger entry remains immutable.
+- Customer receives request, approval, rejection/refund, and completed
+  payout notifications. Customers can view their latest 10 redemption
+  requests and statuses. Admin sees up to 15 pending/approved requests.
+- Admin actions and payout references are written to the existing admin
+  log. Private receiving details and admin notes are not exposed to other
+  customers.
+- Arabic/English customer entry, confirmation, and history screens use the
+  existing navigation conventions.
+- No scheduled jobs, polling, new external services, or new tables were
+  added. Telegram sends occur after database state changes.
+
+Validation status:
+- JavaScript syntax parsing passed.
+- Isolated local SQLite tests passed for atomic debit, duplicate confirmation
+  idempotency, insufficient balance, rejection refund, and approval/payment
+  status transition. These tests do not constitute a Cloudflare D1
+  integration test.
+- Static source inspection only; Worker runtime and D1 integration tests
+  have not been run.
+- Not deployed to Cloudflare, no production D1 migration was executed, and
+  not merged to main.
