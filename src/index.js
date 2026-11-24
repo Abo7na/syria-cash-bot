@@ -1241,7 +1241,7 @@ async function searchOperationView(env,userId,query,lang="ar"){
   const en=lang==="en", raw=String(query||"").trim(), value=normalizeDigits(raw);
   const idMatch=/^\d+$/.test(value)?Number(value):0;
   const amount=Number(value), hasAmount=value!==""&&Number.isFinite(amount)&&amount>0;
-  if(!raw||raw.length>80)return {text:en?"Enter a valid operation number or amount.":"أدخل رقم عملية أو مبلغاً صحيحاً.",keyboard:{inline_keyboard:[[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}],[{text:en?"🏆 My wins":"🏆 سجل فوزي",callback_data:"raffle_my_wins"}]]}};
+  if(!raw||raw.length>80)return {text:en?"Enter a valid operation number or amount.":"أدخل رقم عملية أو مبلغاً صحيحاً.",keyboard:{inline_keyboard:[[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
   const specs=[["sham","sham_exchanges","id,sent_amount,currency_code,status,created_at"],["ad","ad_requests","id,price_amount,price_currency,price_text,status,created_at"],["support","support_messages","id,status,created_at"],["alert","price_alerts","id,currency_code,target_price,active,triggered_at,created_at"]];
   const found=[];
   for(const spec of specs){
@@ -2514,7 +2514,7 @@ async function raffleMyTicketsView(env,userId,lang="ar") {
   const en=lang==="en";
   const rows=await database(env).prepare("SELECT t.ticket_number,t.created_at,r.title,r.id AS raffle_id FROM raffle_tickets t JOIN raffles r ON r.id=t.raffle_id WHERE t.telegram_id=? AND t.is_test=0 AND t.ticket_type='paid' ORDER BY t.id DESC LIMIT 30").bind(String(userId)).all();
   const lines=(rows.results||[]).map(t=>"• <b>"+esc(t.title)+"</b> — <code>"+esc(t.ticket_number)+"</code>\n  "+esc(t.created_at||""));
-  return {text:(en?"🎫 <b>My raffle tickets</b>":"🎫 <b>تذاكري</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(en?"You have no tickets yet.":"لا تملك تذاكر حتى الآن.")),keyboard:{inline_keyboard:[[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+  return {text:(en?"🎫 <b>My raffle tickets</b>":"🎫 <b>تذاكري</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(en?"You have no tickets yet.":"لا تملك تذاكر حتى الآن.")),keyboard:{inline_keyboard:[[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🏆 My wins":"🏆 سجل فوزي",callback_data:"raffle_my_wins"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
 }
 
 async function createRaffleTicketPurchase(env,userId,raffleId,count,requestKey) {
