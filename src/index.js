@@ -4436,7 +4436,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     const payout=Math.floor(points/rate);
     if(!Number.isSafeInteger(payout)||payout<=0){await send(env,chat,"⚠️ عدد النقاط لا ينتج عنه مبلغ تحويل صالح وفق سعر التحويل الحالي.");return true;}
     await setState(env,id,"points_redeem_details",{points_amount:points,rate_snapshot:rate,payout_amount:payout});
-    await send(env,chat,"💳 <b>بيانات استلام شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nأرسل رقم الهاتف أو بيانات حساب شام كاش الذي تريد استلام المبلغ عليه.\n\nسيتم حجز النقاط عند إرسال الطلب، وتُعاد كاملة إذا رفضت الإدارة الطلب.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
+    await send(env,chat,lang==="en"?"💳 <b>Sham Cash receiving details</b>\n━━━━━━━━━━━━━━━━━━\nSend the phone number or Sham Cash account details where you want to receive the payout.\n\nPoints are reserved when you submit the request and fully returned if the request is rejected.":"💳 <b>بيانات استلام شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nأرسل رقم الهاتف أو بيانات حساب شام كاش الذي تريد استلام المبلغ عليه.\n\nسيتم حجز النقاط عند إرسال الطلب، وتُعاد كاملة إذا رفضت الإدارة الطلب.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
     return true;
   }
   if (st.state === "points_redeem_details" && text) {
@@ -4449,7 +4449,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       await clearState(env,id);await send(env,chat,"⚠️ تغيرت إعدادات الاستبدال أو لم يعد رصيدك كافياً. ابدأ طلباً جديداً من محفظة النقاط.");return true;
     }
     await setState(env,id,"points_redeem_confirm",{...d,sham_cash_details:details,request_token:crypto.randomUUID()});
-    await send(env,chat,"🧾 <b>مراجعة طلب استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n⭐ النقاط المطلوب استبدالها: <b>"+fmt(points)+"</b>\n💸 المبلغ المتوقع: <b>"+fmt(Math.floor(points/rate))+" ل.س</b>\n📊 سعر التحويل: <b>"+fmt(rate)+" نقطة لكل 1 ل.س</b>\n📱 بيانات الاستلام: <code>"+esc(details)+"</code>\n\nسيتم حجز النقاط فور إرسال الطلب. هل تؤكد؟",{inline_keyboard:[[{text:"✅ تأكيد الطلب",callback_data:"points_redeem_confirm"},{text:"❌ إلغاء",callback_data:"points_redeem_cancel"}]]});
+    await send(env,chat,lang==="en"?"🧾 <b>Review points redemption</b>\n━━━━━━━━━━━━━━━━━━\n⭐ Points to redeem: <b>"+fmt(points)+"</b>\n💸 Estimated payout: <b>"+fmt(Math.floor(points/rate))+" SYP</b>\n📊 Rate: <b>"+fmt(rate)+" points per 1 SYP</b>\n📱 Receiving details: <code>"+esc(details)+"</code>\n\nPoints will be reserved when you submit. Confirm?":"🧾 <b>مراجعة طلب استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n⭐ النقاط المطلوب استبدالها: <b>"+fmt(points)+"</b>\n💸 المبلغ المتوقع: <b>"+fmt(Math.floor(points/rate))+" ل.س</b>\n📊 سعر التحويل: <b>"+fmt(rate)+" نقطة لكل 1 ل.س</b>\n📱 بيانات الاستلام: <code>"+esc(details)+"</code>\n\nسيتم حجز النقاط فور إرسال الطلب. هل تؤكد؟",{inline_keyboard:[[{text:lang==="en"?"✅ Confirm request":"✅ تأكيد الطلب",callback_data:"points_redeem_confirm"},{text:lang==="en"?"❌ Cancel":"❌ إلغاء",callback_data:"points_redeem_cancel"}]]});
     return true;
   }
   if(st.state==="admin_points_redemption_config" && admin && text){
@@ -5393,10 +5393,8 @@ async function pointsWalletView(env, userId, lang = "ar") {
   const topupEnabled = (await setting(env, "points_topup_enabled", "0")) === "1";
   const redemptionEnabled = (await setting(env, "points_redemption_enabled", "0")) === "1";
   const keyboard = actionBar(lang, { back: "home", cancel: false, includeHome: true });
-  if (redemptionEnabled) {
-    keyboard.inline_keyboard.unshift([{ text: en ? "📤 My redemption requests" : "📤 طلبات استبدال النقاط", callback_data: "my_redemptions" }]);
-    keyboard.inline_keyboard.unshift([{ text: en ? "💸 Redeem points via Sham Cash" : "💸 استبدال النقاط عبر شام كاش", callback_data: "points_redeem_start" }]);
-  }
+  keyboard.inline_keyboard.unshift([{ text: en ? "📤 My redemption requests" : "📤 طلبات استبدال النقاط", callback_data: "my_redemptions" }]);
+  if (redemptionEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💸 Redeem points via Sham Cash" : "💸 استبدال النقاط عبر شام كاش", callback_data: "points_redeem_start" }]);
   if (topupEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💳 Top up points via Sham Cash" : "💳 شحن النقاط عبر شام كاش", callback_data: "points_topup_start" }]);
   return { text, keyboard };
 }
@@ -5767,7 +5765,7 @@ async function handleCallback(env, c, publicOrigin) {
     const rate=Number(await setting(env,"points_per_currency_unit","0")),minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
     if(!enabled||!Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||!Number.isSafeInteger(maximum)||maximum<0){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
     await setState(env,id,"points_redeem_amount");
-    await edit(env,chat,messageId,"💸 <b>استبدال النقاط عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nسعر التحويل: كل <b>"+fmt(rate)+" نقطة = 1 ل.س</b>\nالحد الأدنى: <b>"+fmt(minimum)+" نقطة</b>"+(maximum>0?"\nالحد الأعلى: <b>"+fmt(maximum)+" نقطة</b>":"")+"\n\nأرسل عدد النقاط التي تريد استبدالها:",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return;
+    await edit(env,chat,messageId,lang==="en"?"💸 <b>Redeem points via Sham Cash</b>\n━━━━━━━━━━━━━━━━━━\nRate: <b>"+fmt(rate)+" points = 1 SYP</b>\nMinimum: <b>"+fmt(minimum)+" points</b>"+(maximum>0?"\nMaximum: <b>"+fmt(maximum)+" points</b>":"")+"\n\nSend the number of points to redeem:":"💸 <b>استبدال النقاط عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nسعر التحويل: كل <b>"+fmt(rate)+" نقطة = 1 ل.س</b>\nالحد الأدنى: <b>"+fmt(minimum)+" نقطة</b>"+(maximum>0?"\nالحد الأعلى: <b>"+fmt(maximum)+" نقطة</b>":"")+"\n\nأرسل عدد النقاط التي تريد استبدالها:",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return;
   }
   if(data==="points_redeem_confirm"){
     const st=await getState(env,id),d=st?.data||{};
@@ -5777,7 +5775,7 @@ async function handleCallback(env, c, publicOrigin) {
     if(!res.ok){await edit(env,chat,messageId,"⚠️ "+esc(res.error),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
     const adminText="💸 <b>طلب استبدال نقاط جديد #"+res.id+"</b>\nالمستخدم: <code>"+esc(id)+"</code>\nالنقاط المحجوزة: <b>"+fmt(res.points)+"</b>\nالمبلغ: <b>"+fmt(res.payout)+" ل.س</b>\nبيانات الاستلام: <code>"+esc(d.sham_cash_details)+"</code>\nالحالة: بانتظار المراجعة.";
     if(!res.already) await sendToAdmins(env,adminText,{inline_keyboard:[[{text:"✅ اعتماد للدفع #"+res.id,callback_data:"adm_ptr_ok_"+res.id},{text:"❌ رفض وإعادة النقاط #"+res.id,callback_data:"adm_ptr_no_"+res.id}]]});
-    await edit(env,chat,messageId,"✅ <b>تم استلام طلب الاستبدال #"+res.id+"</b>\nتم حجز <b>"+fmt(res.points)+" نقطة</b> من رصيدك.\nالمبلغ المتوقع: <b>"+fmt(res.payout)+" ل.س</b>\nستتم إعادة النقاط كاملة إذا رُفض الطلب، وسنبلغك عند إتمام التحويل.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;
+    await edit(env,chat,messageId,lang==="en"?"✅ <b>Redemption request #"+res.id+" received</b>\n<b>"+fmt(res.points)+" points</b> have been reserved.\nEstimated payout: <b>"+fmt(res.payout)+" SYP</b>\nPoints will be fully returned if rejected. We will notify you when the transfer is completed.":"✅ <b>تم استلام طلب الاستبدال #"+res.id+"</b>\nتم حجز <b>"+fmt(res.points)+" نقطة</b> من رصيدك.\nالمبلغ المتوقع: <b>"+fmt(res.payout)+" ل.س</b>\nستتم إعادة النقاط كاملة إذا رُفض الطلب، وسنبلغك عند إتمام التحويل.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;
   }
   if(data==="points_redeem_cancel"){
     await clearState(env,id);const view=await pointsWalletView(env,id,lang);
@@ -5788,7 +5786,7 @@ async function handleCallback(env, c, publicOrigin) {
     const list=rows.results||[];
     const statusText={pending:"بانتظار المراجعة",approved:"معتمد — بانتظار الدفع",paid:"مدفوع",rejected:"مرفوض — أُعيدت النقاط",cancelled:"ملغى"};
     const lines=list.map(x=>"• <b>#"+x.id+"</b> — "+fmt(x.points_amount)+" نقطة ← "+fmt(x.payout_amount)+" "+esc(x.payout_currency)+"\nالحالة: <b>"+esc(statusText[x.status]||x.status)+"</b> | "+esc(x.created_at||""));
-    await edit(env,chat,messageId,"📤 <b>طلبات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد طلبات استبدال سابقة."),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;
+    await edit(env,chat,messageId,lang==="en"?"📤 <b>My redemption requests</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.length?lines.join("\n\n"):"No previous redemption requests."):"📤 <b>طلبات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد طلبات استبدال سابقة."),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;
   }
 
   if (data === "points_topup_start") {
