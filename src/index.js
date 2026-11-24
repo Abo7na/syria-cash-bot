@@ -7346,8 +7346,8 @@ async function handleCallback(env, c, publicOrigin) {
   }
   if (data === "adm_points_adj_back_target") {
     if (!admin) return;
-    const st=await getState(env,id), targetId=String(st?.data?.target_id||"");
-    await setState(env,id,"admin_points_adjust_target",{target_id:targetId});
+    const st=await getState(env,id), targetId=String(st?.data?.target_id||""), amount=Number(st?.data?.amount);
+    await setState(env,id,"admin_points_adjust_target",{target_id:targetId,amount});
     await edit(env,chat,messageId,"الخطوة 1 من 3: أرسل معرف المستخدم فقط."+(targetId?"\nالمعرف المحفوظ: <code>"+esc(targetId)+"</code>":""),{inline_keyboard:[
       ...(targetId?[[{text:"➡️ الاحتفاظ بالمستخدم الحالي",callback_data:"adm_points_adj_keep_target"}]]:[]),
       [{text:"❌ إلغاء",callback_data:"adm_points_cancel"}]
@@ -7359,11 +7359,15 @@ async function handleCallback(env, c, publicOrigin) {
     const st=await getState(env,id);
     if(!st||st.state!=="admin_points_adjust_target"||!/^\d{1,20}$/.test(String(st.data?.target_id||"")))return;
     const targetId=String(st.data.target_id);
-    await setState(env,id,"admin_points_adjust_amount",{target_id:targetId});
-    await edit(env,chat,messageId,"تم الاحتفاظ بالمستخدم <code>"+esc(targetId)+"</code>.\nالخطوة 2 من 3: أرسل مقدار التعديل فقط.",{inline_keyboard:[
-      [{text:"⬅️ تغيير المستخدم",callback_data:"adm_points_adj_back_target"}],
-      [{text:"❌ إلغاء",callback_data:"adm_points_cancel"}]
-    ]});
+    const amount=Number(st.data?.amount);
+    await setState(env,id,"admin_points_adjust_amount",{target_id:targetId,amount});
+    await edit(env,chat,messageId,"تم الاحتفاظ بالمستخدم <code>"+esc(targetId)+"</code>.\nالخطوة 2 من 3: أرسل مقدار التعديل فقط."+
+      (Number.isSafeInteger(amount)&&amount!==0?"\nالمبلغ المحفوظ: <b>"+fmt(amount)+"</b> نقطة":""),
+      {inline_keyboard:[
+        ...(Number.isSafeInteger(amount)&&amount!==0?[[{text:"➡️ الاحتفاظ بالمبلغ الحالي",callback_data:"adm_points_adj_keep_amount"}]]:[]),
+        [{text:"⬅️ تغيير المستخدم",callback_data:"adm_points_adj_back_target"}],
+        [{text:"❌ إلغاء",callback_data:"adm_points_cancel"}]
+      ]});
     return;
   }
   if (data === "adm_points_adj_back_amount") {
