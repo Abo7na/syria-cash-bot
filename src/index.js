@@ -6837,13 +6837,104 @@ async function handleCallback(env, c, publicOrigin) {
   }
   if(data==="adm_points_redemption_toggle"){
     if(!admin)return;
-    const next=(await setting(env,"points_redemption_enabled","0"))==="1"?"0":"1";
+    const current=(await setting(env,"points_redemption_enabled","0"))==="1";
+    const next=current?"0":"1";
+    const snapshot={
+      rate:String(await setting(env,"points_per_currency_unit","0")),
+      minimum:String(await setting(env,"points_min_redemption","0")),
+      maximum:String(await setting(env,"points_max_redemption","0"))
+    };
     if(next==="1"){
-      const rate=Number(await setting(env,"points_per_currency_unit","0")),minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
-      if(!Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||!Number.isSafeInteger(maximum)||maximum<0||(maximum>0&&maximum<minimum)){await edit(env,chat,messageId,"⚠️ لا يمكن تفعيل الاستبدال قبل ضبط سعر التحويل والحد الأدنى والحد الأعلى بشكل صحيح.",await adminPointsView(env));return;}
+      const rate=Number(snapshot.rate),minimum=Number(snapshot.minimum),maximum=Number(snapshot.maximum);
+      if(!Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||
+         !Number.isSafeInteger(maximum)||maximum<0||(maximum>0&&maximum<minimum)){
+        await edit(env,chat,messageId,"⚠️ لا يمكن تفعيل الاستبدال قبل ضبط سعر التحويل والحد الأدنى والحد الأعلى بشكل صحيح.",await adminPointsView(env));
+        return;
+      }
     }
-    await putSetting(env,"points_redemption_enabled",next);await log(env,"points_redemption_toggle","enabled="+next+";admin="+id);
-    const view=await adminPointsView(env);await edit(env,chat,messageId,(next==="1"?"🟢 تم تفعيل استبدال النقاط.":"🔴 تم إيقاف استبدال النقاط.")+"\n\n"+view.text,view.keyboard);return;
+    const token=crypto.randomUUID().replace(/-/g,"");
+    await setState(env,id,"admin_points_service_toggle_review",{token,service:"redemption",current,next,snapshot});
+    await edit(env,chat,messageId,
+      "⚠️ <b>مراجعة تغيير خدمة استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\nالحالة الحالية: <b>"+(current?"مفعّلة":"متوقفة")+
+      "</b>\nالحالة بعد التأكيد: <b>"+(next==="1"?"مفعّلة":"متوقفة")+"</b>\n"+
+      (next==="1"?"سيتم إتاحة طلبات استبدال النقاط وفق سعر التحويل والحدود الحالية.":"سيتوقف استقبال طلبات الاستبدال الجديدة، ولن تتأثر الطلبات السابقة.")+
+      "\n\nلن يتغير الإعداد قبل التأكيد النهائي.",
+      {inline_keyboard:[[ {text:"✅ تأكيد التغيير",callback_data:"adm_pts_service_confirm_"+token} ],
+        [ {text:"❌ إلغاء",callback_data:"adm_pts_service_cancel_"+token} ]]});
+    return;
+  }
+
+  if(data.startsWith("adm_pts_service_cancel_")){
+    if(!admin)return;
+    const token=data.slice("adm_pts_service_cancel_".length),st=await getState(env,id);
+    if(!st||st.state!=="admin_points_service_toggle_review"||st.data?.token!==token)return;
+    await clearState(env,id);
+    const view=await adminPointsView(env);
+    await edit(env,chat,messageId,"تم إلغاء تغيير الخدمة دون حفظ أي إعداد.\n\n"+view.text,view.keyboard);
+    return;
+  }
+
+  if(data.startsWith("adm_pts_service_confirm_")){
+    if(!admin)return;
+    const token=data.slice("adm_pts_service_confirm_".length),st=await getState(env,id);
+    if(!st||st.state!=="admin_points_service_toggle_review"||st.data?.token!==token||
+       !["topup","redemption"].includes(st.data?.service)){
+      await edit(env,chat,messageId,"⚠️ انتهت صلاحية التأكيد أو أن الزر قديم. افتح إدارة النقاط وابدأ من جديد.",
+        {inline_keyboard:[[ {text:"⬅️ إدارة النقاط",callback_data:"adm_points_home"} ]]});
+      return;
+    }
+    const service=st.data.service;
+    const settingKey=service==="topup"?"points_topup_enabled":"points_redemption_enabled";
+    const current=(await setting(env,settingKey,"0"))==="1";
+    const next=String(st.data.next);
+    if(current!==Boolean(st.data.current)||!["0","1"].includes(next)||next===(current?"1":"0")){
+      await clearState(env,id);
+      await edit(env,chat,messageId,"⚠️ تغيرت حالة الخدمة منذ بدء المراجعة. لم يتم تطبيق التغيير.",
+        {inline_keyboard:[[ {text:"⬅️ إدارة النقاط",callback_data:"adm_points_home"} ]]});
+      return;
+    }
+    if(next==="1"){
+      let latest={};
+      if(service==="topup"){
+        latest={
+          rate:String(await setting(env,"points_topup_rate_points_per_1000","0")),
+          minimum:String(await setting(env,"points_min_topup_amount","0")),
+          shamLink:String(await setting(env,"sham_cash_link","")||"").trim()
+        };
+        if(latest.rate!==st.data.snapshot?.rate||latest.minimum!==st.data.snapshot?.minimum||
+           latest.shamLink!==st.data.snapshot?.shamLink||
+           !Number.isSafeInteger(Number(latest.rate))||Number(latest.rate)<=0||
+           !Number.isSafeInteger(Number(latest.minimum))||Number(latest.minimum)<=0||!latest.shamLink){
+          await clearState(env,id);
+          await edit(env,chat,messageId,"⚠️ تغيرت إعدادات شحن النقاط أو لم تعد مكتملة. لم يتم التفعيل؛ راجع الإعدادات وابدأ من جديد.",
+            {inline_keyboard:[[ {text:"⚙️ إعدادات شحن النقاط",callback_data:"adm_points_topup_config"} ]]});
+          return;
+        }
+      }else{
+        latest={
+          rate:String(await setting(env,"points_per_currency_unit","0")),
+          minimum:String(await setting(env,"points_min_redemption","0")),
+          maximum:String(await setting(env,"points_max_redemption","0"))
+        };
+        const rate=Number(latest.rate),minimum=Number(latest.minimum),maximum=Number(latest.maximum);
+        if(latest.rate!==st.data.snapshot?.rate||latest.minimum!==st.data.snapshot?.minimum||
+           latest.maximum!==st.data.snapshot?.maximum||!Number.isSafeInteger(rate)||rate<=0||
+           !Number.isSafeInteger(minimum)||minimum<=0||!Number.isSafeInteger(maximum)||maximum<0||
+           (maximum>0&&maximum<minimum)){
+          await clearState(env,id);
+          await edit(env,chat,messageId,"⚠️ تغيرت إعدادات الاستبدال أو لم تعد مكتملة. لم يتم التفعيل؛ راجع الإعدادات وابدأ من جديد.",
+            {inline_keyboard:[[ {text:"⚙️ إعدادات استبدال النقاط",callback_data:"adm_points_redemption_config"} ]]});
+          return;
+        }
+      }
+    }
+    await putSetting(env,settingKey,next);
+    await clearState(env,id);
+    await log(env,service==="topup"?"points_topup_toggle":"points_redemption_toggle","enabled="+next+";admin="+id);
+    const view=await adminPointsView(env);
+    const label=service==="topup"?"شحن النقاط":"استبدال النقاط";
+    await edit(env,chat,messageId,(next==="1"?"🟢 تم تفعيل ":"🔴 تم إيقاف ")+label+".\n\n"+view.text,view.keyboard);
+    return;
   }
   if(data==="adm_points_redemptions"){
     if(!admin)return;await clearState(env,id);const view=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
@@ -6918,17 +7009,33 @@ async function handleCallback(env, c, publicOrigin) {
   }
   if (data === "adm_points_topup_toggle") {
     if (!admin) return;
-    const next=(await setting(env,"points_topup_enabled","0"))==="1"?"0":"1";
-    if(next==="1"){
-      const rate=Number(await setting(env,"points_topup_rate_points_per_1000","0"));
-      const minimum=Number(await setting(env,"points_min_topup_amount","0"));
-      const shamLink=String(await setting(env,"sham_cash_link","")||"").trim();
-      if(!Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||!shamLink){await edit(env,chat,messageId,"⚠️ لا يمكن تفعيل شحن النقاط قبل ضبط معدل التحويل والحد الأدنى ورابط/حساب شام كاش.",await adminPointsView(env));return;}
+    const current = (await setting(env, "points_topup_enabled", "0")) === "1";
+    const next = current ? "0" : "1";
+    const snapshot = {
+      rate: String(await setting(env, "points_topup_rate_points_per_1000", "0")),
+      minimum: String(await setting(env, "points_min_topup_amount", "0")),
+      shamLink: String(await setting(env, "sham_cash_link", "") || "").trim()
+    };
+    if (next === "1" &&
+        (!Number.isSafeInteger(Number(snapshot.rate)) || Number(snapshot.rate) <= 0 ||
+         !Number.isSafeInteger(Number(snapshot.minimum)) || Number(snapshot.minimum) <= 0 || !snapshot.shamLink)) {
+      await edit(env, chat, messageId,
+        "⚠️ لا يمكن تفعيل شحن النقاط قبل ضبط معدل التحويل والحد الأدنى ورابط/حساب شام كاش.",
+        await adminPointsView(env));
+      return;
     }
-    await putSetting(env,"points_topup_enabled",next);
-    await log(env,"points_topup_toggle","enabled="+next+";admin="+id);
-    const view=await adminPointsView(env);
-    await edit(env,chat,messageId,(next==="1"?"🟢 تم تفعيل شحن النقاط.":"🔴 تم إيقاف شحن النقاط.")+"\n\n"+view.text,view.keyboard);
+    const token = crypto.randomUUID().replace(/-/g, "");
+    await setState(env, id, "admin_points_service_toggle_review",
+      { token, service: "topup", current, next, snapshot });
+    await edit(env, chat, messageId,
+      "⚠️ <b>مراجعة تغيير خدمة شحن النقاط</b>\n━━━━━━━━━━━━━━━━━━\nالحالة الحالية: <b>" +
+      (current ? "مفعّلة" : "متوقفة") + "</b>\nالحالة بعد التأكيد: <b>" +
+      (next === "1" ? "مفعّلة" : "متوقفة") + "</b>\n" +
+      (next === "1" ? "سيتم إتاحة استقبال طلبات شحن النقاط وفق الإعدادات الحالية." :
+        "سيتوقف استقبال طلبات الشحن الجديدة، ولن تُحذف الطلبات السابقة.") +
+      "\n\nلن يتغير الإعداد قبل التأكيد النهائي.",
+      { inline_keyboard: [[{ text: "✅ تأكيد التغيير", callback_data: "adm_pts_service_confirm_" + token }],
+        [{ text: "❌ إلغاء", callback_data: "adm_pts_service_cancel_" + token }]] });
     return;
   }
   if (data === "adm_points_topups") {
