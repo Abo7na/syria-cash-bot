@@ -4445,6 +4445,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
   }
 
   if (st.state === "points_topup_proof") {
+    if ((await setting(env,"points_topup_enabled","0"))!=="1") { await clearState(env,id); await send(env,chat,"⚠️ تم إيقاف خدمة شحن النقاط قبل إرسال الطلب. لم يتم إنشاء طلب أو إضافة نقاط."); return true; }
     if(!Array.isArray(m.photo)||!m.photo.length){await send(env,chat,"⚠️ أرسل صورة الإيصال كصورة عبر تيليجرام، وليس كنص أو ملف غير صوري.");return true;}
     const d=st.data||{}, proof=m.photo[m.photo.length-1]?.file_id||"";
     const ref=String(d.transaction_reference||"");
