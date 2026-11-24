@@ -2497,13 +2497,50 @@ async function raffleCustomerDetailView(env, raffleId, userId, lang = "ar") {
     "\n👤 "+(en?"Your tickets: ":"تذاكرك: ")+fmt(mine?.n||0)+"/"+fmt(r.max_tickets_per_user)+
     "\n\n🎁 <b>"+(en?"Prizes":"الجوائز")+"</b>\n"+(prizeLines.join("\n")||(en?"Prizes will be announced.":"سيتم إعلان الجوائز."))+
     "\n\n"+(en?"Sales: ":"البيع: ")+esc(r.starts_at||"—")+" → "+esc(r.ends_at||"—"),
-    keyboard:{inline_keyboard:[[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]]}};
+    keyboard:{inline_keyboard:[
+    ...((await setting(env,"raffle_ticket_sales_enabled","0"))==="1"?[[{text:en?"🛒 Buy tickets":"🛒 شراء تذاكر",callback_data:"raffle_buy_"+r.id}]]:[]),
+    [{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],
+    [{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]
+  ]}};
 }
 async function raffleMyTicketsView(env,userId,lang="ar") {
   const en=lang==="en";
   const rows=await database(env).prepare("SELECT t.ticket_number,t.created_at,r.title,r.id AS raffle_id FROM raffle_tickets t JOIN raffles r ON r.id=t.raffle_id WHERE t.telegram_id=? AND t.is_test=0 AND t.ticket_type='paid' ORDER BY t.id DESC LIMIT 30").bind(String(userId)).all();
   const lines=(rows.results||[]).map(t=>"• <b>"+esc(t.title)+"</b> — <code>"+esc(t.ticket_number)+"</code>\n  "+esc(t.created_at||""));
   return {text:(en?"🎫 <b>My raffle tickets</b>":"🎫 <b>تذاكري</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(en?"You have no tickets yet.":"لا تملك تذاكر حتى الآن.")),keyboard:{inline_keyboard:[[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+}
+
+async function createRaffleTicketPurchase(env,userId,raffleId,count,requestKey) {
+  const uid=String(userId),rid=Number(raffleId),qty=Number(count),key=String(requestKey||"");
+  if(!/^\d{1,20}$/.test(uid)||!Number.isSafeInteger(rid)||rid<=0||!Number.isSafeInteger(qty)||qty<1||qty>100||!/^[a-f0-9-]{36}$/i.test(key)) return {ok:false,error:"بيانات شراء التذاكر غير صالحة."};
+  if((await setting(env,"raffles_enabled","0"))!=="1"||(await setting(env,"raffle_ticket_sales_enabled","0"))!=="1") return {ok:false,error:"شراء التذاكر متوقف حالياً."};
+  const prior=await database(env).prepare("SELECT id,ticket_count,total_points,status FROM raffle_purchases WHERE request_key=?").bind(key).first();
+  if(prior?.status==="completed") return {ok:true,already:true,purchaseId:Number(prior.id),count:Number(prior.ticket_count),total:Number(prior.total_points)};
+  if(prior) return {ok:false,error:"هذا الطلب قيد المعالجة أو لم يكتمل. تواصل مع الدعم قبل إعادة المحاولة."};
+  const raffle=await database(env).prepare("SELECT ticket_price_points,max_tickets_per_user,max_tickets_total,ends_at,status FROM raffles WHERE id=?").bind(rid).first();
+  if(!raffle||raffle.status!=="published"||!Number.isSafeInteger(Number(raffle.ticket_price_points))||Number(raffle.ticket_price_points)<=0) return {ok:false,error:"المسابقة غير متاحة للبيع."};
+  const unit=Number(raffle.ticket_price_points),total=unit*qty;
+  if(!Number.isSafeInteger(total)||total<=0||total>1e12) return {ok:false,error:"إجمالي النقاط المطلوب غير صالح."};
+  const bal=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
+  if(Number(bal?.cached_balance||0)<total) return {ok:false,error:"رصيد النقاط لا يكفي. المطلوب "+fmt(total)+" نقطة."};
+  const stamp=now(),tickets=[];
+  for(let i=0;i<qty;i++) tickets.push("SC-"+crypto.randomUUID().replace(/-/g,"").slice(0,20).toUpperCase());
+  const stmts=[
+    database(env).prepare("INSERT INTO raffle_purchases(raffle_id,telegram_id,request_key,ticket_count,unit_price_points,total_points,status,created_at) SELECT ?,?,?,?,?,?,'pending',? WHERE EXISTS(SELECT 1 FROM raffles r WHERE r.id=? AND r.status='published' AND r.ticket_price_points=? AND r.ends_at>? AND r.starts_at<=? AND r.genuine_tickets_sold+?<=r.max_tickets_total AND (SELECT COUNT(*) FROM raffle_tickets t WHERE t.raffle_id=r.id AND t.telegram_id=? AND t.is_test=0 AND t.ticket_type='paid')+?<=r.max_tickets_per_user AND EXISTS(SELECT 1 FROM points_accounts a WHERE a.telegram_id=? AND a.cached_balance>=?))").bind(rid,uid,key,qty,unit,total,stamp,rid,unit,stamp,stamp,qty,uid,qty,uid,total),
+    database(env).prepare("UPDATE raffles SET genuine_tickets_sold=genuine_tickets_sold+? WHERE id=? AND status='published' AND genuine_tickets_sold+?<=max_tickets_total AND EXISTS(SELECT 1 FROM raffle_purchases p WHERE p.request_key=? AND p.status='pending')").bind(qty,rid,qty,key),
+    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance-?,updated_at=? WHERE telegram_id=? AND cached_balance>=? AND changes()=1").bind(total,stamp,uid,total),
+    database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key,created_at) SELECT ?,?,'debit','raffle_purchase',?,'شراء تذاكر مسابقة','raffle_purchase:'||?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM raffle_purchases WHERE request_key=? AND status='pending')").bind(uid,-total,key,key,stamp,key)
+  ];
+  for(const ticket of tickets) stmts.push(database(env).prepare("INSERT INTO raffle_tickets(raffle_id,telegram_id,ticket_number,points_cost,ticket_type,is_test,ledger_entry_id,purchase_id,notification_status,created_at) SELECT ?,?,?,?,'paid',0,(SELECT id FROM points_ledger WHERE idempotency_key=?),(SELECT id FROM raffle_purchases WHERE request_key=?),'sent',? WHERE EXISTS(SELECT 1 FROM raffle_purchases p JOIN points_ledger l ON l.idempotency_key='raffle_purchase:'||p.request_key WHERE p.request_key=? AND p.status='pending')").bind(rid,uid,ticket,unit,"raffle_purchase:"+key,key,stamp,key));
+  stmts.push(database(env).prepare("INSERT INTO raffle_participants(raffle_id,telegram_id,genuine_ticket_count,first_purchase_at,last_purchase_at) SELECT ?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM raffle_purchases WHERE request_key=? AND status='pending') ON CONFLICT(raffle_id,telegram_id) DO UPDATE SET genuine_ticket_count=raffle_participants.genuine_ticket_count+excluded.genuine_ticket_count,last_purchase_at=excluded.last_purchase_at").bind(rid,uid,qty,stamp,stamp,key));
+  stmts.push(database(env).prepare("UPDATE raffles SET genuine_participant_count=(SELECT COUNT(*) FROM raffle_participants WHERE raffle_id=? AND genuine_ticket_count>0),multi_ticket_buyer_count=(SELECT COUNT(*) FROM raffle_participants WHERE raffle_id=? AND genuine_ticket_count>=2) WHERE id=? AND changes()=1").bind(rid,rid,rid));
+  stmts.push(database(env).prepare("UPDATE raffle_purchases SET status='completed',ledger_entry_id=(SELECT id FROM points_ledger WHERE idempotency_key='raffle_purchase:'||?) WHERE request_key=? AND status='pending' AND changes()=1").bind(key,key));
+  try { await database(env).batch(stmts); } catch(e) { await log(env,"raffle_purchase_failed","raffle_id="+rid+";user="+uid+";request="+key+";error="+String(e?.message||e).slice(0,160)).catch(()=>{}); return {ok:false,error:"تعذر إتمام الشراء ولم تُعتمد العملية. تحقق من سجل تذاكرك قبل إعادة المحاولة."}; }
+  const done=await database(env).prepare("SELECT id,ticket_count,total_points,status FROM raffle_purchases WHERE request_key=?").bind(key).first();
+  const actual=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_tickets WHERE purchase_id=?").bind(Number(done?.id||0)).first();
+  if(done?.status!=="completed"||Number(actual?.n||0)!==qty) return {ok:false,error:"لم يكتمل تسجيل جميع التذاكر. لا تعاود الدفع؛ يرجى مراجعة الدعم."};
+  await log(env,"raffle_tickets_purchased","raffle_id="+rid+";user="+uid+";count="+qty+";points="+total+";purchase="+done.id);
+  return {ok:true,purchaseId:Number(done.id),count:qty,total};
 }
 
 async function raffleAdminView(env) {
@@ -4715,6 +4752,20 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     }
     return false;
   }
+  if(st.state==="raffle_buy_quantity" && text){
+    const rid=Number(st.data?.raffle_id),qty=Number(normalizeDigits(String(text).trim()));
+    const r=await database(env).prepare("SELECT title,ticket_price_points,max_tickets_per_user,max_tickets_total,genuine_tickets_sold,status,starts_at,ends_at FROM raffles WHERE id=?").bind(rid).first();
+    if(!r||r.status!=="published"||(await setting(env,"raffles_enabled","0"))!=="1"||(await setting(env,"raffle_ticket_sales_enabled","0"))!=="1"){await clearState(env,id);await send(env,chat,"⚠️ لم تعد المبيعات متاحة لهذه المسابقة.",actionBar(lang,{back:"raffles_list",cancel:false,includeHome:true}));return true;}
+    if(!Number.isSafeInteger(qty)||qty<1||qty>100){await send(env,chat,"⚠️ أدخل عدداً صحيحاً من 1 إلى 100.",actionBar(lang,{back:"raffles_list",cancel:true,includeHome:true}));return true;}
+    const mine=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_tickets WHERE raffle_id=? AND telegram_id=? AND is_test=0 AND ticket_type='paid'").bind(rid,String(id)).first();
+    const balance=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(String(id)).first();
+    const total=qty*Number(r.ticket_price_points);
+    if(qty+Number(mine?.n||0)>Number(r.max_tickets_per_user)||qty+Number(r.genuine_tickets_sold||0)>Number(r.max_tickets_total)){await send(env,chat,"⚠️ العدد المطلوب يتجاوز الحد المتبقي لك أو للمسابقة. المتاح لك: "+Math.max(0,Math.min(Number(r.max_tickets_per_user)-Number(mine?.n||0),Number(r.max_tickets_total)-Number(r.genuine_tickets_sold||0)))+" تذكرة.",actionBar(lang,{back:"raffles_list",cancel:true,includeHome:true}));return true;}
+    if(!Number.isSafeInteger(total)||Number(balance?.cached_balance||0)<total){await send(env,chat,"⚠️ رصيدك لا يكفي. إجمالي المطلوب: "+fmt(total)+" نقطة.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return true;}
+    const d={raffle_id:rid,count:qty,total,request_key:crypto.randomUUID()};
+    await setState(env,id,"raffle_buy_review",d);
+    await send(env,chat,"🧾 <b>مراجعة شراء التذاكر</b>\n━━━━━━━━━━━━━━━━━━\nالمسابقة: <b>"+esc(r.title)+"</b>\nعدد التذاكر: <b>"+fmt(qty)+"</b>\nسعر التذكرة: <b>"+fmt(r.ticket_price_points)+" نقطة</b>\nالإجمالي: <b>"+fmt(total)+" نقطة</b>\nرصيدك الحالي: <b>"+fmt(balance?.cached_balance||0)+" نقطة</b>\nالرصيد بعد الشراء: <b>"+fmt(Number(balance?.cached_balance||0)-total)+" نقطة</b>\n\nلن يتم الخصم إلا بعد التأكيد.",{inline_keyboard:[[{text:"✅ تأكيد الشراء",callback_data:"raffle_buy_confirm"},{text:"❌ إلغاء",callback_data:"raffle_buy_cancel"}]]});return true;
+  }
   if(st.state==="admin_raffle_template" && admin && text){
     const rid=Number(st.data?.raffle_id),template=String(text).trim(),row=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();
     if(!row||row.status!=="draft"||!template||template.length>3500){await send(env,chat,"⚠️ النص فارغ أو أطول من 3,500 حرف، أو أن المسابقة لم تعد مسودة. أعد الإرسال.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_raffle_view_"+rid}]]});return true;}
@@ -6316,6 +6367,26 @@ async function handleCallback(env, c, publicOrigin) {
     const view=await pointsWalletView(env,id,lang);
     await edit(env,chat,messageId,(lang==="en"?"The top-up request was cancelled.\n\n":"تم إلغاء طلب الشحن.\n\n")+view.text,view.keyboard);
     return;
+  }
+  const buyStart=data.match(/^raffle_buy_(\d+)$/);
+  if(buyStart){
+    if((await setting(env,"raffles_enabled","0"))!=="1"||(await setting(env,"raffle_ticket_sales_enabled","0"))!=="1"){await edit(env,chat,messageId,"⚠️ شراء التذاكر متوقف حالياً.",actionBar(lang,{back:"raffles_list",cancel:false,includeHome:true}));return;}
+    const rid=Number(buyStart[1]),v=await raffleCustomerDetailView(env,rid,id,lang);
+    if(!v){await edit(env,chat,messageId,"⚠️ المسابقة غير متاحة للبيع.",(await raffleCustomerListView(env,lang)).keyboard);return;}
+    await setState(env,id,"raffle_buy_quantity",{raffle_id:rid});
+    await edit(env,chat,messageId,"🎟 <b>شراء تذاكر</b>\nالمسابقة: <b>"+esc(v.raffle.title)+"</b>\nسعر التذكرة: <b>"+fmt(v.raffle.ticket_price_points)+" نقطة</b>\nأرسل عدد التذاكر التي تريد شراءها (1–100).",actionBar(lang,{back:"raffle_customer_"+rid,cancel:true,includeHome:true}));return;
+  }
+  if(data==="raffle_buy_confirm"){
+    const st=await getState(env,id),d=st?.data||{};
+    if(!st||st.state!=="raffle_buy_review"){await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت صلاحية مراجعة الشراء. ابدأ من جديد.",actionBar(lang,{back:"raffles_list",cancel:false,includeHome:true}));return;}
+    const result=await createRaffleTicketPurchase(env,id,d.raffle_id,d.count,d.request_key);
+    await clearState(env,id);
+    if(!result.ok){await edit(env,chat,messageId,"⚠️ "+esc(result.error),actionBar(lang,{back:"raffles_list",cancel:false,includeHome:true}));return;}
+    const view=await raffleMyTicketsView(env,id,lang);
+    await edit(env,chat,messageId,"✅ <b>تم شراء التذاكر بنجاح!</b>\nعدد التذاكر: <b>"+fmt(result.count)+"</b>\nالنقاط المخصومة: <b>"+fmt(result.total)+"</b>\nرقم الطلب: <code>"+result.purchaseId+"</code>\n\n"+view.text,view.keyboard);return;
+  }
+  if(data==="raffle_buy_cancel"){
+    await clearState(env,id);const view=await raffleCustomerListView(env,lang);await edit(env,chat,messageId,"تم إلغاء الشراء دون خصم نقاط.\n\n"+view.text,view.keyboard);return;
   }
   if(data==="raffles_list"){
     await clearState(env,id);const view=await raffleCustomerListView(env,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
