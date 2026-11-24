@@ -402,7 +402,8 @@ const SCHEMA = [
  admin_note TEXT NOT NULL DEFAULT '',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  reviewed_at TEXT,
- ledger_entry_id INTEGER
+ ledger_entry_id INTEGER,
+ request_key TEXT NOT NULL DEFAULT ''
 )`,
 `CREATE TABLE IF NOT EXISTS points_redemptions (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -870,6 +871,8 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE sham_exchanges ADD COLUMN refund_processed_by TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE broadcast_jobs ADD COLUMN photo_file_id TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE broadcast_jobs ADD COLUMN extra_photos_json TEXT NOT NULL DEFAULT '[]'");
+    await safeAlter(env, "ALTER TABLE points_redemptions ADD COLUMN request_key TEXT NOT NULL DEFAULT ''");
+    await database(env).prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_points_redemptions_request_key ON points_redemptions(request_key) WHERE request_key <> ''").run();
 
     const defaults = [
       ["price_mode", "auto"],
@@ -5478,25 +5481,32 @@ async function createPointsRedemption(env, userId, pointsAmount, shamDetails, ra
   if (!Number.isSafeInteger(payout) || payout<=0) return {ok:false,error:"عدد النقاط لا ينتج عنه مبلغ تحويل صالح وفق السعر الحالي."};
   const requestKey=String(requestToken||"");
   if(!/^[a-f0-9-]{36}$/i.test(requestKey)) return {ok:false,error:"رمز الطلب غير صالح."};
-  const internalKey="REQ:"+requestKey;
-  const existing=await database(env).prepare("SELECT id,points_amount,payout_amount,status FROM points_redemptions WHERE instr(admin_note,?)>0 LIMIT 1").bind(internalKey).first();
+  const existing=await database(env).prepare("SELECT id,points_amount,payout_amount,status FROM points_redemptions WHERE request_key=? LIMIT 1").bind(requestKey).first();
   if(existing?.status==="cancelled") return {ok:false,error:"لم يكتمل الطلب السابق ولم تُخصم نقاط. أعد المحاولة من المحفظة."};
   if(existing?.status==="rejected") return {ok:false,error:"تم رفض الطلب السابق وأُعيدت نقاطه بالفعل. إذا أردت المحاولة مجدداً فابدأ طلباً جديداً من المحفظة."};
   if(existing) return {ok:true,id:Number(existing.id),points:Number(existing.points_amount),payout:Number(existing.payout_amount),already:true};
   const stamp=now();
-  const results=await database(env).batch([
+  let results;
+  try {
+    results=await database(env).batch([
     database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid),
-    database(env).prepare("INSERT INTO points_redemptions(telegram_id,points_amount,payout_amount,payout_currency,conversion_rate,sham_cash_details,status,admin_note,created_at) SELECT ?,?,?,'SYP',?,?, 'pending',?,? WHERE EXISTS(SELECT 1 FROM points_accounts WHERE telegram_id=? AND cached_balance>=?)")
-      .bind(uid,points,payout,rate,details,internalKey,stamp,uid,points),
-    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance-?,updated_at=? WHERE telegram_id=? AND cached_balance>=? AND EXISTS(SELECT 1 FROM points_redemptions WHERE admin_note=? AND status='pending')")
-      .bind(points,stamp,uid,points,internalKey),
-    database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key,created_at) SELECT telegram_id,-points_amount,'debit','points_redemption',CAST(id AS TEXT),'طلب استبدال نقاط عبر شام كاش','points_redemption:'||id,? FROM points_redemptions WHERE admin_note=? AND status='pending' AND changes()=1")
-      .bind(stamp,internalKey),
-    database(env).prepare("UPDATE points_redemptions SET ledger_entry_id=(SELECT id FROM points_ledger WHERE idempotency_key='points_redemption:'||points_redemptions.id) WHERE admin_note=? AND status='pending' AND EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key='points_redemption:'||points_redemptions.id)")
-      .bind(internalKey),
-    database(env).prepare("UPDATE points_redemptions SET status='cancelled',admin_note='CANCELLED|'||admin_note WHERE admin_note=? AND status='pending' AND ledger_entry_id IS NULL")
-      .bind(internalKey)
-  ]);
+    database(env).prepare("INSERT INTO points_redemptions(telegram_id,points_amount,payout_amount,payout_currency,conversion_rate,sham_cash_details,status,request_key,created_at) SELECT ?,?,?,'SYP',?,?, 'pending',?,? WHERE EXISTS(SELECT 1 FROM points_accounts WHERE telegram_id=? AND cached_balance>=?)")
+      .bind(uid,points,payout,rate,details,requestKey,stamp,uid,points),
+    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance-?,updated_at=? WHERE telegram_id=? AND cached_balance>=? AND EXISTS(SELECT 1 FROM points_redemptions WHERE request_key=? AND status='pending')")
+      .bind(points,stamp,uid,points,requestKey),
+    database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key,created_at) SELECT telegram_id,-points_amount,'debit','points_redemption',CAST(id AS TEXT),'طلب استبدال نقاط عبر شام كاش','points_redemption:'||id,? FROM points_redemptions WHERE request_key=? AND status='pending' AND changes()=1")
+      .bind(stamp,requestKey),
+    database(env).prepare("UPDATE points_redemptions SET ledger_entry_id=(SELECT id FROM points_ledger WHERE idempotency_key='points_redemption:'||points_redemptions.id) WHERE request_key=? AND status='pending' AND EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key='points_redemption:'||points_redemptions.id)")
+      .bind(requestKey),
+    database(env).prepare("UPDATE points_redemptions SET status='cancelled' WHERE request_key=? AND status='pending' AND ledger_entry_id IS NULL")
+      .bind(requestKey)
+    ]);
+  } catch(e) {
+    const duplicate=await database(env).prepare("SELECT id,points_amount,payout_amount,status FROM points_redemptions WHERE request_key=? LIMIT 1").bind(requestKey).first();
+    if(duplicate && !["cancelled","rejected"].includes(duplicate.status)) return {ok:true,id:Number(duplicate.id),points:Number(duplicate.points_amount),payout:Number(duplicate.payout_amount),already:true};
+    if(duplicate?.status==="rejected") return {ok:false,error:"تم رفض الطلب السابق وأُعيدت نقاطه بالفعل. ابدأ طلباً جديداً من المحفظة."};
+    throw e;
+  }
   const requestCreated=Number(results?.[1]?.meta?.changes||0)===1;
   const balanceDebited=Number(results?.[2]?.meta?.changes||0)===1;
   const ledgerCreated=Number(results?.[3]?.meta?.changes||0)===1;
@@ -5505,7 +5515,7 @@ async function createPointsRedemption(env, userId, pointsAmount, shamDetails, ra
     const current=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
     return {ok:false,error:Number(current?.cached_balance||0)<points?"رصيد النقاط غير كافٍ لإتمام الطلب.":"تعذر تسجيل طلب الاستبدال؛ لم يتم خصم النقاط."};
   }
-  const requestRow=await database(env).prepare("SELECT id FROM points_redemptions WHERE admin_note=? AND status='pending' AND ledger_entry_id IS NOT NULL LIMIT 1").bind(internalKey).first();
+  const requestRow=await database(env).prepare("SELECT id FROM points_redemptions WHERE request_key=? AND status='pending' AND ledger_entry_id IS NOT NULL LIMIT 1").bind(requestKey).first();
   const id=Number(requestRow?.id||0);
   if(!id) return {ok:false,error:"تم تسجيل الحجز لكن تعذر استرجاع رقم الطلب. راجع الإدارة قبل إعادة المحاولة."};
   await log(env,"points_redemption_submitted","id="+id+";user="+uid+";points="+points+";payout="+payout+";currency=SYP");
@@ -5540,7 +5550,7 @@ async function reviewPointsRedemption(env, adminId, requestId, decision, payoutR
   if(decision==="paid") {
     const ref=String(payoutReference||"").trim();
     if(row.status!=="approved"||! /^[A-Za-z0-9._:/#-]{3,120}$/.test(ref)) return {ok:false,error:"مرجع التحويل غير صالح أو الطلب لم يعتمد."};
-    const r=await database(env).prepare("UPDATE points_redemptions SET status='paid',admin_id=?,admin_note=?,paid_at=? WHERE id=? AND status='approved'").bind(admin,"PAID_REF:"+ref+"|"+String(row.admin_note||""),stamp,id).run();
+    const r=await database(env).prepare("UPDATE points_redemptions SET status='paid',admin_id=?,admin_note=?,paid_at=? WHERE id=? AND status='approved'").bind(admin,"PAID_REF:"+ref,stamp,id).run();
     if(!r.meta?.changes) return {ok:false,error:"تم تأكيد الدفع مسبقاً أو تغيرت حالة الطلب."};
     await log(env,"points_redemption_paid","id="+id+";user="+row.telegram_id+";amount="+row.payout_amount+";currency="+row.payout_currency+";ref="+ref+";admin="+admin);
     try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> إلى بيانات شام كاش التي قدمتها."); } catch {}
@@ -5548,10 +5558,10 @@ async function reviewPointsRedemption(env, adminId, requestId, decision, payoutR
   }
   const previousStatus=row.status;
   const results=await database(env).batch([
-    database(env).prepare("UPDATE points_redemptions SET status='rejected',admin_id=?,admin_note='REFUND_PENDING|'||admin_note,reviewed_at=? WHERE id=? AND status IN ('pending','approved')").bind(admin,stamp,id),
+    database(env).prepare("UPDATE points_redemptions SET status='rejected',admin_id=?,admin_note='REFUND_PENDING',reviewed_at=? WHERE id=? AND status IN ('pending','approved')").bind(admin,stamp,id),
     database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+?,updated_at=? WHERE telegram_id=? AND EXISTS(SELECT 1 FROM points_redemptions WHERE id=? AND status='rejected' AND admin_id=? AND reviewed_at=? AND admin_note='REFUND_PENDING')").bind(Number(row.points_amount),stamp,String(row.telegram_id),id,admin,stamp),
     database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,admin_id,idempotency_key,created_at) SELECT ?,?,'credit','points_redemption_refund',CAST(? AS TEXT),'إعادة نقاط طلب الاستبدال المرفوض',?,?,? WHERE changes()=1").bind(String(row.telegram_id),Number(row.points_amount),id,admin,"points_redemption_refund:"+id,stamp),
-    database(env).prepare("UPDATE points_redemptions SET admin_note='REFUNDED|'||substr(admin_note, instr(admin_note, 'REQ:')) WHERE id=? AND status='rejected' AND admin_id=? AND reviewed_at=? AND EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key='points_redemption_refund:'||?)").bind(id,admin,stamp,id)
+    database(env).prepare("UPDATE points_redemptions SET admin_note='REFUNDED' WHERE id=? AND status='rejected' AND admin_id=? AND reviewed_at=? AND EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key='points_redemption_refund:'||?)").bind(id,admin,stamp,id)
   ]);
   if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1||Number(results?.[2]?.meta?.changes||0)!==1||Number(results?.[3]?.meta?.changes||0)!==1) return {ok:false,error:"تعذر إتمام الرفض وإعادة النقاط ذرياً. راجع سجل الطلب والمحفظة قبل أي إعادة محاولة."};
   await log(env,"points_redemption_rejected_refunded","id="+id+";user="+row.telegram_id+";points="+row.points_amount+";previous_status="+previousStatus+";admin="+admin);
