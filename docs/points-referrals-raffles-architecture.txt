@@ -841,3 +841,32 @@ PHASE 7 / PART 2 — SCHEMA MIGRATION PREPARED (2026-11-24)
 - No D1 database has been migrated, no Worker has been deployed, and no
   changes have been merged to main. Cloudflare access is not connected in
   this session; deployment remains pending.
+
+
+
+================================================================
+K. POINTS SETTINGS — SEQUENTIAL ADMIN CONFIGURATION WIZARDS
+================================================================
+- The administrator must never enter multiple independent points
+  configuration values in one combined message.
+- Points top-up settings are collected in separate steps:
+  (1) points awarded per 1,000 SYP, then
+  (2) minimum top-up amount in SYP.
+- Points redemption settings are collected in separate steps:
+  (1) points required per 1 SYP, then
+  (2) minimum redemption points, then
+  (3) maximum redemption points. A maximum of 0 means no configured cap.
+- Each step accepts one numeric value only. Validate the value and its
+  bounds immediately; do not save partial changes.
+- Offer a button to keep the current value when it is valid, a Back
+  button that preserves previously entered values, and Cancel that
+  discards the draft without writing settings.
+- Show a complete review screen and require a separate explicit
+  confirmation before saving.
+- On confirmation, validate the complete draft again and save all
+  settings for that configuration in one bounded D1 batch. Record the
+  administrator action in the existing log.
+- Reject stale, out-of-order, malformed, or unauthorized callbacks.
+  Do not let callbacks bypass the final review/confirmation state.
+- Do not introduce migrations, new tables, scheduled work, polling,
+  background scans, or extra external services for these settings.
