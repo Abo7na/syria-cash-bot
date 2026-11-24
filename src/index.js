@@ -7282,6 +7282,7 @@ input,textarea{background:#0b1729;color:white;width:100%;margin:5px 0}
 
     <div class="card">
       <h3>💎 إدارة النقاط والإحالات</h3>
+      <div id="points_system_summary" class="item muted">إحصائيات محفظة النقاط</div>
       <div class="grid">
         <input id="points_referral_reward" type="number" min="1" step="1" placeholder="نقاط كل إحالة ناجحة">
         <button onclick="savePointsReferralConfig()">حفظ مكافأة الإحالة</button>
@@ -7497,6 +7498,8 @@ async function load() {
   document.getElementById("fsub_ch").value = d.force_sub_channel || "@DCo_Sy";
   document.getElementById("fsub_url").value = d.force_sub_url || "";
   document.getElementById("points_referral_reward").value = d.points_referral_reward || "200";
+  document.getElementById("points_system_summary").textContent =
+    "عدد المحافظ: " + (s.points_wallets || 0) + " | مجموع النقاط المتاحة: " + (s.points_total_balance || 0);
   document.getElementById("points_referrals_toggle").textContent =
     d.points_referrals_enabled ? "⏸ إيقاف الإحالات" : "▶️ تفعيل الإحالات";
 
@@ -7594,7 +7597,7 @@ const banUserWeb = () => run(async () => {
 });
 async function fetchPointsUser() {
   const target = document.getElementById("points_target_id").value.trim();
-  if (!/^\\d{1,20}$/.test(target)) throw Error("أدخل معرف مستخدم صحيحاً");
+  if (!/^\d{1,20}$/.test(target)) throw Error("أدخل معرف مستخدم صحيحاً");
   const d = await apiCall("/points/user?telegram_id=" + encodeURIComponent(target));
   const u = d.user || {};
   const w = d.wallet || {};
@@ -7636,7 +7639,7 @@ const adjustPoints = direction => run(async () => {
   const telegram_id = document.getElementById("points_target_id").value.trim();
   const amount = Number(document.getElementById("points_adjust_amount").value);
   const reason = document.getElementById("points_adjust_reason").value.trim();
-  if (!/^\\d{1,20}$/.test(telegram_id)) throw Error("أدخل معرف مستخدم صحيحاً");
+  if (!/^\d{1,20}$/.test(telegram_id)) throw Error("أدخل معرف مستخدم صحيحاً");
   if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) throw Error("أدخل عدداً صحيحاً من النقاط");
   if (!reason || reason.length > 1000) throw Error("سبب التعديل مطلوب (حتى 1000 حرف)");
   const action = direction === "add" ? "إضافة" : "خصم";
@@ -7857,7 +7860,7 @@ async function handleAdmin(env, request) {
 
   if (request.method === "GET" && sub === "/points/user") {
     const targetId = String(url.searchParams.get("telegram_id") || "").trim();
-    if (!/^\\d{1,20}$/.test(targetId)) return json({ ok: false, error: "معرف المستخدم غير صالح" }, 400);
+    if (!/^\d{1,20}$/.test(targetId)) return json({ ok: false, error: "معرف المستخدم غير صالح" }, 400);
     const user = await database(env).prepare(
       "SELECT telegram_id, username, first_name FROM users WHERE telegram_id=? LIMIT 1"
     ).bind(targetId).first();
@@ -7874,10 +7877,14 @@ async function handleAdmin(env, request) {
     const amount = Number(b.amount);
     const direction = String(b.direction || "");
     const reason = String(b.reason || "").trim();
-    if (!/^\\d{1,20}$/.test(targetId)) return json({ ok: false, error: "معرف المستخدم غير صالح" }, 400);
+    if (!/^\d{1,20}$/.test(targetId)) return json({ ok: false, error: "معرف المستخدم غير صالح" }, 400);
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) return json({ ok: false, error: "عدد النقاط غير صالح" }, 400);
     if (!["add", "subtract"].includes(direction)) return json({ ok: false, error: "نوع التعديل غير صالح" }, 400);
     if (!reason || reason.length > 1000) return json({ ok: false, error: "سبب التعديل مطلوب" }, 400);
+    const targetUser = await database(env).prepare(
+      "SELECT telegram_id FROM users WHERE telegram_id=? LIMIT 1"
+    ).bind(targetId).first();
+    if (!targetUser) return json({ ok: false, error: "المستخدم غير موجود في قاعدة البيانات" }, 404);
     const adminIds = getAdminIds(env);
     const actor = adminIds.length === 1 ? adminIds[0] : `web_admin:${adminIds.join(",") || "configured"}`;
     const movement = await applyPointsMovement(env, {
