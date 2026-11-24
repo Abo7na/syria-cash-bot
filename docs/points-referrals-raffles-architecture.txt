@@ -327,5 +327,6 @@ Implemented on feature/points-referrals-raffles:
 - No scheduled jobs, polling, new external services, or new database tables.
 Validation status:
 - JavaScript syntax parsing passed after the implementation changes.
+- The approval SQL sequence passed an isolated local SQLite execution check, including balance increment, one ledger insert, and ledger linking. This is not a Cloudflare D1 integration test.
 - Static inspection only; no Worker runtime or D1 integration test has run.
 - Not deployed to Cloudflare and not merged to main.
