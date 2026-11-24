@@ -1,0 +1,252 @@
+SYRIA CASH — POINTS, REFERRALS, TOP-UPS, REDEMPTIONS & RAFFLES
+Architecture Reference
+Version: 1.0
+Status: Approved functional scope; implementation is phased
+
+================================================================
+0. PURPOSE AND IMPLEMENTATION RULES
+================================================================
+This document is the reference architecture for adding the points,
+referrals, Sham Cash points top-up, points-to-money redemption, and
+raffle features to the existing Syria Cash Telegram bot.
+
+The existing application is a Cloudflare Worker using D1 and Telegram
+Bot API. Extend the existing architecture; do not create a parallel
+worker, database, polling loop, cron task, or external paid service.
+
+Before every implementation operation:
+1. Re-read the relevant section of this document.
+2. Inspect the current code and database schema.
+3. Check whether an equivalent feature already exists.
+4. Implement only the current phase.
+5. Run available static/syntax checks and inspect the diff.
+6. Do not proceed to the next phase if the current phase has an error.
+
+Preserve the existing Syria Cash interface: current colors, button
+styles, inline keyboard conventions, Arabic/English language behavior,
+navigation/back patterns, message editing style, and professional
+wording. Never redesign existing screens unnecessarily.
+
+Do not expose private administrative notes, adjustment reasons,
+administrator identities, internal raffle configuration, or test data
+to customers.
+
+================================================================
+1. POINTS WALLET
+================================================================
+Each Telegram user has an independent points account and transaction
+history.
+
+Points sources:
+- Referral rewards, with the reward amount controlled by an admin.
+- Sham Cash top-ups, only after admin approval.
+- Admin adjustments, with a private reason and administrator identity.
+- Future promotional/reward codes and free campaigns.
+
+Points uses:
+- Raffle tickets, when ticket purchase is enabled.
+- Points-to-money redemption through Sham Cash, when enabled.
+- Future rewards and benefits.
+
+The customer-facing wallet shows only customer-appropriate data:
+available balance, total earned/spent where appropriate, referral
+count, and visible transaction descriptions. It must never show
+internal adjustment reasons or administrator identity.
+
+The ledger is the source of truth. Do not directly overwrite balances
+as the normal accounting mechanism. Every credit/debit is an immutable
+ledger entry. Balance changes must be atomic and protected against
+duplicate processing. Administrative corrections are new compensating
+ledger entries, not edits/deletes of old entries.
+
+Suggested core tables:
+- points_accounts: telegram_id (unique), cached_balance, created_at,
+  updated_at.
+- points_ledger: id, telegram_id, amount_signed, operation_type,
+  source_type, source_id, customer_description, admin_reason,
+  admin_id, idempotency_key (unique), created_at.
+- referrals: id, inviter_telegram_id, invited_telegram_id (unique),
+  referral_code, status, reward_points, qualified_at, rewarded_at,
+  created_at.
+Use integer points only unless a later approved requirement changes it.
+
+================================================================
+2. REFERRALS
+================================================================
+- Each user can share a Telegram deep link with a unique referral code.
+- The inviter receives the admin-configured number of points for each
+  successful referral.
+- Store inviter, invited user, status, reward amount, and timestamps.
+- Prevent self-referrals, duplicate referrals, repeated rewards, and
+  invalid referral codes.
+- Define successful referral qualification explicitly in code and
+  settings; a raw /start click alone must not silently create a reward.
+- Referral feature and referral reward setting must be independently
+  configurable.
+- Keep referral records and per-user referral counts available to
+  customer and admin views with appropriate privacy filtering.
+
+================================================================
+3. SHAM CASH POINTS TOP-UP
+================================================================
+- Top-up can be independently enabled/disabled by admin.
+- Admin configures packages or conversion price/rate.
+- User creates a top-up request, receives payment instructions, and
+  submits the Sham Cash transaction reference and required evidence.
+- Store request status: pending, approved, rejected, cancelled.
+- Admin reviews and approves/rejects requests from the existing admin
+  panel conventions.
+- Credit points only after successful approval.
+- Enforce unique transaction references and idempotent approval.
+- A request may never credit points twice.
+- Keep payment review notes and admin identity private.
+- Reuse existing Sham Cash configuration and receipt/payment patterns
+  where safe; do not interfere with existing currency exchange flows.
+
+Suggested table:
+- points_topups: id, telegram_id, package_id, points_amount,
+  payment_amount, payment_currency, transaction_reference,
+  proof_file_id, status, admin_id, admin_note, created_at,
+  reviewed_at, ledger_entry_id.
+
+================================================================
+4. POINTS-TO-MONEY REDEMPTION
+================================================================
+- Independently enabled/disabled by admin.
+- Admin configures the points-to-money conversion rate and supported
+  payout currency/minimum/maximum values.
+- User submits a redemption request and Sham Cash receiving details.
+- Store request status: pending, approved, rejected, paid/cancelled.
+- Reserve or debit points atomically when the request is accepted into
+  review; restore them exactly once if rejected/cancelled according
+  to the approved policy.
+- A request must not be paid twice.
+- Admin confirms actual payout before marking paid.
+- Keep internal notes and administrator identity hidden from customer.
+- Clearly show customer-facing request status and amount.
+
+Suggested table:
+- points_redemptions: id, telegram_id, points_amount, payout_amount,
+  payout_currency, conversion_rate_snapshot, sham_cash_details,
+  status, admin_id, admin_note, created_at, reviewed_at, paid_at,
+  ledger_entry_id.
+
+================================================================
+5. RAFFLES
+================================================================
+- Raffle feature can be enabled/disabled.
+- Ticket purchases can be enabled/disabled independently.
+- Admin sets ticket price in points, ticket limits, opening/closing
+  times, prize details, and winner count.
+- Each ticket has a unique identifier and is linked to a user and
+  raffle. Points are debited exactly once for each successful ticket.
+- Support historical raffle records, participants, tickets, winners,
+  and published results.
+- Support future free tickets, free draws, reward codes, multiple
+  prizes, and multiple winners without redesigning the points ledger.
+- Test participants are clearly isolated as test records and cannot
+  accidentally enter a production draw.
+- Support an admin-selected winner mode as a separately configured
+  draw mode. Do not describe a preselected outcome as a random draw.
+  The customer-facing published information must not falsely claim a
+  random selection when the winner was administratively selected.
+- Random draws must use secure randomness, persist the draw result,
+  and prevent a second draw from silently replacing the first result.
+- Store private configuration separately from customer-facing
+  published result data.
+
+Suggested tables:
+- raffles: id, title, description, prize_json, ticket_price_points,
+  max_tickets_per_user, max_tickets_total, winner_count, mode,
+  status, starts_at, ends_at, created_by, created_at, drawn_at,
+  published_at.
+- raffle_tickets: id, raffle_id, telegram_id, ticket_number,
+  points_cost, ticket_type, is_test, ledger_entry_id, created_at.
+- raffle_winners: id, raffle_id, telegram_id, ticket_id, prize_rank,
+  selection_method, created_at.
+- raffle_audit: id, raffle_id, admin_id, action, private_details,
+  created_at.
+
+================================================================
+6. ADMIN CONTROL MATRIX
+================================================================
+Every major feature has an independent enable/disable control:
+- Referrals.
+- Referral reward amount.
+- Points top-ups via Sham Cash.
+- Points-to-money redemption via Sham Cash.
+- Points conversion rate.
+- Raffles.
+- Ticket purchases.
+- Raffle ticket price and limits.
+- Raffle mode and winner management.
+- Test participant management.
+
+Admin can:
+- Search users and view their points/referral summaries.
+- Add/deduct points with mandatory private reason.
+- Review top-up and redemption requests.
+- Configure packages, conversion rates, minimums and limits.
+- Create/manage raffles, prizes, ticket prices and participants.
+- Review previous draws and published results.
+
+Every admin operation must be logged with admin identity, action,
+target, reason/details, and timestamp. Private admin information must
+not appear in customer views.
+
+================================================================
+7. CUSTOMER EXPERIENCE
+================================================================
+Add entry points using the existing home/menu and hub patterns:
+- My points wallet.
+- Invite friends / referral link.
+- Points top-up.
+- Redeem points for money.
+- Current raffles / my tickets / results.
+
+Use the existing Arabic and English language system. All buttons,
+back/cancel actions, confirmation messages, and status wording should
+match current Syria Cash design conventions.
+
+Disabled features must be hidden or return the existing standard
+feature-disabled message. Never allow a disabled feature to be
+accessed by crafting callback data directly.
+
+================================================================
+8. SECURITY, ACCOUNTING & PERFORMANCE
+================================================================
+- Use parameterized D1 queries only.
+- Validate all numeric inputs, limits, identifiers, and state data.
+- Use unique constraints and idempotency keys for financial/points
+  mutations.
+- Use atomic conditional updates / D1 batch transactions where
+  supported to prevent double spending and double credit.
+- Never trust customer-submitted payment proof without admin review.
+- Never allow test users/tickets into production draws.
+- Never delete ledger history as part of ordinary user cleanup.
+- Restrict admin callbacks and actions using the existing admin check.
+- Add only necessary indexes.
+- No polling loops, frequent scheduled checks, or per-user background
+  scans. Process events when the user/admin performs an action.
+- Batch related D1 operations and use existing settings cache.
+- Avoid unnecessary Cloudflare Worker invocations and external APIs.
+
+================================================================
+9. PHASED IMPLEMENTATION PLAN
+================================================================
+Phase 0 — Architecture reference and feature inventory.
+Phase 1 — Database foundation: accounts, ledger, referrals, request
+          tables, raffle tables, settings/defaults, indexes. No UI yet.
+Phase 2 — Referral deep links, qualification, reward credit, user
+          referral history.
+Phase 3 — Customer points wallet and admin point adjustments/audit.
+Phase 4 — Sham Cash points top-up requests and admin review.
+Phase 5 — Points-to-money redemption and admin payout workflow.
+Phase 6 — Raffle creation, ticket purchase, test data isolation,
+          draw modes, results and admin controls.
+Phase 7 — Future extension hooks for reward codes/free draws and
+          full regression review.
+
+At the end of each phase, report changed files, database changes,
+tests performed, remaining limitations, and Cloudflare impact.
+Do not silently move to the next phase.
