@@ -475,7 +475,9 @@ G. Cloudflare and reliability constraints
 PHASE 5 IMPLEMENTATION NOTE — 2026-11-24
 Implemented on feature/points-referrals-raffles:
 - Points-to-money redemption now uses the existing points_redemptions table.
-  No new database table or ALTER TABLE migration was required.
+  No new table was created. A request_key column was added through the existing
+  idempotent safeAlter initialization pattern, with a unique partial index.
+  This code migration has not been run against production D1.
 - The conversion setting points_per_currency_unit is explicitly defined as
   the number of points required for 1 SYP. The payout is calculated
   server-side as floor(points_amount / conversion_rate), in whole SYP.
@@ -492,8 +494,9 @@ Implemented on feature/points-referrals-raffles:
   create the request only if the balance is sufficient, conditionally debit
   the account, insert one immutable debit ledger entry with a unique
   request-based idempotency key, and link the ledger entry to the request.
-  A random confirmation token retained in the private admin_note field
-  prevents duplicate webhook/callback processing from creating a second
+  A random confirmation token is retained in the dedicated request_key
+  column, protected by a unique partial database index. This prevents
+  duplicate and concurrent webhook/callback attempts from creating a second
   request or debit. Failed reservations are cancelled without a debit.
 - Admin workflow supports pending -> approved -> paid. Approval means
   reviewed and ready for payout; the administrator must actually transfer
@@ -512,7 +515,9 @@ Implemented on feature/points-referrals-raffles:
 - Arabic/English customer entry, confirmation, and history screens use the
   existing navigation conventions.
 - No scheduled jobs, polling, new external services, or new tables were
-  added. Telegram sends occur after database state changes.
+  added. Telegram sends occur after database state changes. Sham Cash
+  redemption currently pays in SYP; other payout currencies remain future
+  configuration work.
 
 Validation status:
 - JavaScript syntax parsing passed.
