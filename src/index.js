@@ -5390,7 +5390,7 @@ async function reviewPointsTopup(env, adminId, requestId, decision) {
     database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) SELECT telegram_id FROM points_topups WHERE id=? AND status='approved' AND reviewed_at=?").bind(id,stamp),
     database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+(SELECT points_amount FROM points_topups WHERE id=?),updated_at=? WHERE telegram_id=(SELECT telegram_id FROM points_topups WHERE id=?) AND EXISTS(SELECT 1 FROM points_topups WHERE id=? AND status='approved' AND reviewed_at=? AND ledger_entry_id IS NULL)").bind(id,stamp,id,id,stamp),
     database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key,created_at) SELECT telegram_id,points_amount,'credit','sham_cash_topup',CAST(id AS TEXT),'شحن نقاط عبر شام كاش','points_topup:'||id,? FROM points_topups WHERE id=? AND status='approved' AND reviewed_at=? AND ledger_entry_id IS NULL AND changes()=1").bind(stamp,id,stamp),
-    database(env).prepare("UPDATE points_topups SET ledger_entry_id=last_insert_rowid() WHERE id=? AND status='approved' AND reviewed_at=? AND ledger_entry_id IS NULL AND changes()=1").bind(id,stamp)
+    database(env).prepare("UPDATE points_topups SET ledger_entry_id=(SELECT id FROM points_ledger WHERE idempotency_key='points_topup:'||?) WHERE id=? AND status='approved' AND reviewed_at=? AND ledger_entry_id IS NULL AND EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key='points_topup:'||?)").bind(id,id,stamp,id)
   ]);
   const claimed = Number(results?.[0]?.meta?.changes || 0) === 1;
   const balanceChanged = Number(results?.[2]?.meta?.changes || 0) === 1;
