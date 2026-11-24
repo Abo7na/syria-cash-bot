@@ -2721,6 +2721,21 @@ function raffleAnnouncementText(raffle, prizes) {
   return template.replace(/\{(title|description|prizes|ticket_price|participants|tickets_sold|multi_ticket_buyers|selection_method|starts_at|ends_at)\}/g,(_,k)=>v[k]);
 }
 
+function rafflePickerKeyboard(draft={},stage="date") {
+  if(stage==="hour"){const rows=[];for(let h=0;h<24;h+=6)rows.push(Array.from({length:6},(_,i)=>{const v=h+i;return {text:String(v).padStart(2,"0"),callback_data:"adm_rwf_hour_"+String(v).padStart(2,"0")};}));rows.push([{text:"⬅️ رجوع للتاريخ",callback_data:"adm_rwf_picker_date"},{text:"❌ إلغاء",callback_data:"adm_rwf_cancel"}]);return {inline_keyboard:rows};}
+  if(stage==="minute")return {inline_keyboard:[[0,15,30,45].map(v=>({text:String(v).padStart(2,"0"),callback_data:"adm_rwf_minute_"+String(v).padStart(2,"0")})),[{text:"⬅️ رجوع للساعة",callback_data:"adm_rwf_picker_hour"},{text:"❌ إلغاء",callback_data:"adm_rwf_cancel"}]]};
+  const month=draft._picker_month||new Intl.DateTimeFormat("en-CA",{timeZone:SYRIA_TZ,year:"numeric",month:"2-digit"}).format(new Date()).slice(0,7),[year,mon]=month.split("-").map(Number),first=new Date(Date.UTC(year,mon-1,1)),count=new Date(Date.UTC(year,mon,0)).getUTCDate(),offset=(first.getUTCDay()+6)%7;
+  const rows=[[{text:"‹",callback_data:"adm_rwf_month_prev"},{text:year+" / "+String(mon).padStart(2,"0"),callback_data:"adm_rwf_month_today"},{text:"›",callback_data:"adm_rwf_month_next"}],["إث","ث","ر","خ","ج","س","أح"].map(v=>({text:v,callback_data:"adm_rwf_picker_noop"}))];let week=[];
+  for(let i=0;i<offset;i++)week.push({text:"·",callback_data:"adm_rwf_picker_noop"});
+  for(let day=1;day<=count;day++){const iso=year+"-"+String(mon).padStart(2,"0")+"-"+String(day).padStart(2,"0");week.push({text:String(day),callback_data:"adm_rwf_date_"+iso});if(week.length===7){rows.push(week);week=[];}}
+  if(week.length){while(week.length<7)week.push({text:"·",callback_data:"adm_rwf_picker_noop"});rows.push(week);}rows.push([{text:"❌ إلغاء الإنشاء",callback_data:"adm_rwf_cancel"}]);return {inline_keyboard:rows};
+}
+function rafflePickerLocalIso(dateText,hour,minute) {
+  const [y,m,d]=dateText.split("-").map(Number),wall=Date.UTC(y,m-1,d,Number(hour),Number(minute),0);
+  const parts=new Intl.DateTimeFormat("en-GB",{timeZone:SYRIA_TZ,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).formatToParts(new Date(wall)),p=Object.fromEntries(parts.map(x=>[x.type,x.value])),represented=Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second);
+  return new Date(wall-(represented-wall)).toISOString();
+}
+function rafflePickerLabel(iso){return new Intl.DateTimeFormat("ar-SY",{timeZone:SYRIA_TZ,year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(iso))+" (توقيت سوريا)";}
 function raffleWizardView(step,draft={}){
   const labels={title:"عنوان المسابقة",description:"وصف المسابقة",price:"سعر التذكرة بالنقاط",total:"الحد الإجمالي للتذاكر",per_user:"حد التذاكر لكل لاعب",starts:"موعد بداية البيع",ends:"موعد نهاية البيع",channel:"معرف قناة النشر",mode:"طريقة اختيار الفائز",prizes:"الجوائز",prize_rank:"ترتيب الجائزة",prize_title:"اسم الجائزة",prize_description:"وصف الجائزة",prize_count:"عدد الفائزين بهذه الجائزة",review:"مراجعة المسابقة"};
   const prompts={
@@ -2738,6 +2753,7 @@ function raffleWizardView(step,draft={}){
     prize_count:"أدخل عدد الفائزين بهذه الجائزة (من 1 إلى 100)."
   };
   const valueMap={title:draft.title,description:draft.description,price:draft.price,total:draft.total,per_user:draft.per_user,starts:draft.starts_at,ends:draft.ends_at,channel:draft.channel,prize_rank:draft.current_prize?.rank,prize_title:draft.current_prize?.title,prize_description:draft.current_prize?.description,prize_count:draft.current_prize?.winner_count};
+  if(step==="starts"||step==="ends"){const stage=draft._picker_stage||"date";return {text:"🎟 <b>"+(step==="starts"?"موعد بداية البيع":"موعد نهاية البيع")+"</b>\n━━━━━━━━━━━━━━━━━━\n"+(stage==="date"?"اختر اليوم من التقويم.":stage==="hour"?"التاريخ المحدد: <b>"+esc(draft._picker_date||"")+"</b>\nاختر الساعة.":"التاريخ: <b>"+esc(draft._picker_date||"")+"</b> — الساعة: <b>"+esc(draft._picker_hour||"")+"</b>\nاختر الدقائق.")+"\n\n🕒 جميع المواعيد بتوقيت سوريا (Asia/Damascus).",keyboard:rafflePickerKeyboard(draft,stage)};}
   let text="🎟 <b>معالج إنشاء المسابقة — "+(labels[step]||"")+" </b>\n━━━━━━━━━━━━━━━━━━\n";
   if(step==="mode"){
     text+="اختر طريقة تحديد الفائز. سيظهر الاختيار بوضوح للمشاركين ولا يجوز وصف التحديد الإداري بأنه سحب عشوائي.";
@@ -4835,14 +4851,8 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if(step==="description"){if(value.length>800){await bad("الوصف يجب ألا يتجاوز 800 حرف.");return true;}d.description=value;await next("price");return true;}
     if(step==="price"){const n=Number(normalizeDigits(value));if(!Number.isSafeInteger(n)||n<1||n>1e12){await bad("أدخل سعراً صحيحاً موجباً بالنقاط، بحد أقصى 1,000,000,000,000.");return true;}d.price=n;await next("total");return true;}
     if(step==="total"){const n=Number(normalizeDigits(value));if(!Number.isSafeInteger(n)||n<1||n>1e6){await bad("أدخل الحد الإجمالي للتذاكر من 1 إلى 1,000,000.");return true;}d.total=n;await next("per_user");return true;}
-    if(step==="per_user"){const n=Number(normalizeDigits(value));if(!Number.isSafeInteger(n)||n<1||n>d.total){await bad("حد التذاكر لكل لاعب يجب أن يكون بين 1 والحد الإجمالي.");return true;}d.per_user=n;await next("starts");return true;}
-    if(step==="starts"||step==="ends"){
-      if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)){await bad("أدخل التاريخ بصيغة ISO مع المنطقة الزمنية، مثال: 2026-12-01T12:00:00Z.");return true;}
-      const stamp=Date.parse(value);if(!Number.isFinite(stamp)){await bad("التاريخ غير صالح. أعد إدخاله بصيغة ISO.");return true;}
-      if(step==="starts"){d.starts_at=new Date(stamp).toISOString();await next("ends");return true;}
-      if(stamp<=Date.parse(d.starts_at||"")){await bad("يجب أن يكون موعد انتهاء البيع بعد موعد بدايته.");return true;}
-      d.ends_at=new Date(stamp).toISOString();await next("channel");return true;
-    }
+    if(step==="per_user"){const n=Number(normalizeDigits(value));if(!Number.isSafeInteger(n)||n<1||n>d.total){await bad("حد التذاكر لكل لاعب يجب أن يكون بين 1 والحد الإجمالي.");return true;}d.per_user=n;d._picker_month=new Intl.DateTimeFormat("en-CA",{timeZone:SYRIA_TZ,year:"numeric",month:"2-digit"}).format(new Date()).slice(0,7);d._picker_stage="date";await next("starts");return true;}
+    if(step==="starts"||step==="ends"){await bad("استخدم أزرار التقويم لاختيار التاريخ والوقت، ولا حاجة لكتابة صيغة ISO.");return true;}
     if(step==="channel"){
       if(!/^@[A-Za-z0-9_]{5,32}$/.test(value)&&!/^-100\d{6,}$/.test(value)){await bad("أدخل معرف قناة صحيحاً مثل @MyChannel أو معرفاً رقمياً يبدأ بـ -100.");return true;}
       d.channel=value;await next("mode");return true;
@@ -8025,6 +8035,24 @@ async function handleCallback(env, c, publicOrigin) {
   }
   const rv=data.match(/^adm_raffle_view_(\d+)$/);
   if(rv){if(!admin)return;await clearState(env,id);const v=await raffleCampaignView(env,Number(rv[1]));await edit(env,chat,messageId,v?v.text:"⚠️ المسابقة غير موجودة.",v?.keyboard||(await raffleAdminView(env)).keyboard);return;}
+  if(data==="adm_rwf_picker_noop")return;
+  if(data==="adm_rwf_month_today"||data==="adm_rwf_month_prev"||data==="adm_rwf_month_next"){
+    if(!admin)return;const st=await getState(env,id);if(!st||!["admin_raffle_wizard_starts","admin_raffle_wizard_ends"].includes(st.state))return;const d=st.data||{},raw=d._picker_month||new Intl.DateTimeFormat("en-CA",{timeZone:SYRIA_TZ,year:"numeric",month:"2-digit"}).format(new Date()).slice(0,7),[yy,mm]=raw.split("-").map(Number),delta=data.endsWith("prev")?-1:data.endsWith("next")?1:0,dt=new Date(Date.UTC(yy,mm-1+delta,1));d._picker_month=dt.getUTCFullYear()+"-"+String(dt.getUTCMonth()+1).padStart(2,"0");const step=st.state.endsWith("starts")?"starts":"ends",v=raffleWizardView(step,d);await setState(env,id,st.state,d);await edit(env,chat,messageId,v.text,v.keyboard);return;
+  }
+  if(data==="adm_rwf_picker_date"||data==="adm_rwf_picker_hour"){if(!admin)return;const st=await getState(env,id);if(!st||!["admin_raffle_wizard_starts","admin_raffle_wizard_ends"].includes(st.state))return;const d=st.data||{};d._picker_stage=data.endsWith("date")?"date":"hour";const step=st.state.endsWith("starts")?"starts":"ends",v=raffleWizardView(step,d);await setState(env,id,st.state,d);await edit(env,chat,messageId,v.text,v.keyboard);return;}
+  const datePick=data.match(/^adm_rwf_date_(\d{4}-\d{2}-\d{2})$/);
+  if(datePick){if(!admin)return;const st=await getState(env,id);if(!st||!["admin_raffle_wizard_starts","admin_raffle_wizard_ends"].includes(st.state))return;const d=st.data||{},[y,m,day]=datePick[1].split("-").map(Number),dt=new Date(Date.UTC(y,m-1,day));if(dt.getUTCFullYear()!==y||dt.getUTCMonth()!==m-1||dt.getUTCDate()!==day)return;d._picker_date=datePick[1];d._picker_stage="hour";await setState(env,id,st.state,d);const step=st.state.endsWith("starts")?"starts":"ends",v=raffleWizardView(step,d);await edit(env,chat,messageId,v.text,v.keyboard);return;}
+  const hourPick=data.match(/^adm_rwf_hour_(\d{2})$/);
+  if(hourPick){if(!admin)return;const st=await getState(env,id);if(!st||!["admin_raffle_wizard_starts","admin_raffle_wizard_ends"].includes(st.state))return;const h=Number(hourPick[1]);if(h>23)return;const d=st.data||{};d._picker_hour=String(h).padStart(2,"0");d._picker_stage="minute";await setState(env,id,st.state,d);const step=st.state.endsWith("starts")?"starts":"ends",v=raffleWizardView(step,d);await edit(env,chat,messageId,v.text,v.keyboard);return;}
+  const minutePick=data.match(/^adm_rwf_minute_(\d{2})$/);
+  if(minutePick){if(!admin)return;const st=await getState(env,id);if(!st||!["admin_raffle_wizard_starts","admin_raffle_wizard_ends"].includes(st.state))return;const minute=Number(minutePick[1]);if(![0,15,30,45].includes(minute))return;const d=st.data||{},target=st.state.endsWith("starts")?"starts":"ends",iso=rafflePickerLocalIso(d._picker_date,d._picker_hour,minute);
+    if(target==="ends"&&Date.parse(iso)<=Date.parse(d.starts_at||"")){d._picker_stage="date";await setState(env,id,st.state,d);await edit(env,chat,messageId,"⚠️ يجب أن يكون موعد نهاية البيع بعد بداية البيع. اختر موعداً لاحقاً.",rafflePickerKeyboard(d,"date"));return;}
+    d[target+"_at"]=iso;
+    if(d._return_to_review){delete d._picker_stage;delete d._picker_date;delete d._picker_hour;delete d._return_to_review;await setState(env,id,"admin_raffle_wizard_review",d);const v=raffleWizardView("review",d);await edit(env,chat,messageId,"✅ تم تحديث الموعد: <b>"+esc(rafflePickerLabel(iso))+"</b>\n\n"+v.text,v.keyboard);return;}
+    d._picker_stage="date";
+    if(target==="starts"){d._picker_month=d._picker_date.slice(0,7);d._picker_date="";d._picker_hour="";await setState(env,id,"admin_raffle_wizard_ends",d);const v=raffleWizardView("ends",d);await edit(env,chat,messageId,"✅ بداية البيع: <b>"+esc(rafflePickerLabel(iso))+"</b>\n\n"+v.text,v.keyboard);return;}
+    delete d._picker_stage;delete d._picker_date;delete d._picker_hour;await setState(env,id,"admin_raffle_wizard_channel",d);const v=raffleWizardView("channel",d);await edit(env,chat,messageId,"✅ بداية البيع: <b>"+esc(rafflePickerLabel(d.starts_at))+"</b>\n✅ نهاية البيع: <b>"+esc(rafflePickerLabel(iso))+"</b>\n\n"+v.text,v.keyboard);return;
+  }
   if(data==="adm_rwf_return_review"){
     if(!admin)return;const st=await getState(env,id);if(!st||!st.state.startsWith("admin_raffle_wizard_")||!st.data?._return_to_review)return;
     const d={...(st.data||{})};await setState(env,id,"admin_raffle_wizard_review",d);const v=raffleWizardView("review",d);await edit(env,chat,messageId,v.text,v.keyboard);return;
