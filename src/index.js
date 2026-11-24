@@ -572,10 +572,10 @@ const SCHEMA = [
 `CREATE INDEX IF NOT EXISTS idx_raffle_participants_campaign_count ON raffle_participants(raffle_id, genuine_ticket_count DESC)`,
 `CREATE INDEX IF NOT EXISTS idx_raffle_draws_campaign_date ON raffle_draws(raffle_id, drawn_at DESC)`,
 `CREATE UNIQUE INDEX IF NOT EXISTS idx_raffle_draws_one_finalized ON raffle_draws(raffle_id) WHERE status = 'finalized'`,
-`CREATE INDEX IF NOT EXISTS idx_raffle_winners_raffle ON raffle_winners(raffle_id, prize_rank, id),
+`CREATE INDEX IF NOT EXISTS idx_raffle_winners_raffle ON raffle_winners(raffle_id, prize_rank, id)`,
 `CREATE UNIQUE INDEX IF NOT EXISTS idx_raffle_winners_one_ticket_per_campaign ON raffle_winners(raffle_id, ticket_id) WHERE ticket_id IS NOT NULL`,
 `CREATE INDEX IF NOT EXISTS idx_raffle_winners_notification ON raffle_winners(notification_status, id)`,
-`CREATE INDEX IF NOT EXISTS idx_raffle_tickets_purchase ON raffle_tickets(purchase_id, id)``,
+`CREATE INDEX IF NOT EXISTS idx_raffle_tickets_purchase ON raffle_tickets(purchase_id, id)`,
 `CREATE INDEX IF NOT EXISTS idx_users_banned ON users(is_banned)`
 ];
 
