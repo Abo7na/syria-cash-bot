@@ -4444,6 +4444,18 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
 
 
 
+  if(st.state==="points_promo_redeem_input" && text){
+    await clearState(env,id);
+    const res=await redeemPointsPromoCode(env,id,text);
+    if(res.ok){
+      await send(env,chat,lang==="en"?"🎉 <b>Promo code redeemed!</b>\n⭐ <b>"+fmt(res.points)+" points</b> have been added to your wallet.":"🎉 <b>تم تفعيل الكود بنجاح!</b>\n⭐ تمت إضافة <b>"+fmt(res.points)+" نقطة</b> إلى محفظتك.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
+      try{await tg(env,"sendMessage",{chat_id:chat,text:lang==="en"?"Promo reward: +"+fmt(res.points)+" points.":"مكافأة الكود الترويجي: +"+fmt(res.points)+" نقطة."});}catch{}
+    }else{
+      await send(env,chat,"⚠️ "+esc(res.error),{inline_keyboard:[[ {text:lang==="en"?"Try another code":"إدخال كود آخر",callback_data:"points_promo_start"} ],[ {text:lang==="en"?"My points":"محفظة النقاط",callback_data:"my_points"} ]]});
+    }
+    return true;
+  }
+
   if (st.state === "points_redeem_amount" && text) {
     const points=Number(normalizeDigits(text));
     const rate=Number(await setting(env,"points_per_currency_unit","0"));
@@ -4556,6 +4568,23 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     await clearState(env,id);
     await log(env,"points_topup_config","rate_points_per_1000="+rate+";minimum_syp="+minimum+";admin="+id);
     await send(env,chat,"✅ تم حفظ إعدادات شحن النقاط.\nكل 1,000 ل.س = <b>"+fmt(rate)+" نقطة</b>\nالحد الأدنى للشحن = <b>"+fmt(minimum)+" ل.س</b>",await adminKeyboard(env));
+    return true;
+  }
+
+  if (st.state === "admin_points_promo_create" && admin && text) {
+    const parts=text.split("|").map(x=>x.trim()), code=(parts[0]||"").toUpperCase(), reward=Number(normalizeDigits(parts[1]||"")), maxUses=Number(normalizeDigits(parts[2]||""));
+    if(!/^[A-Z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<=0||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<=0||maxUses>1000000000){
+      await send(env,chat,"⚠️ البيانات غير صحيحة. أرسلها بهذا التنسيق:\n<code>CODE | عدد النقاط | الحد الأقصى للاستخدامات</code>\nمثال: <code>WELCOME50 | 50 | 100</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_promo"} ]]});return true;
+    }
+    try{
+      await database(env).prepare("INSERT INTO points_promo_codes(code,reward_points,max_uses,created_by) VALUES(?,?,?,?)").bind(code,reward,maxUses,String(id)).run();
+      await log(env,"points_promo_created","code="+code+";reward="+reward+";max_uses="+maxUses+";admin="+id);
+      await clearState(env,id);
+      const view=await pointsPromoAdminView(env);
+      await send(env,chat,"✅ تم إنشاء الكود الترويجي <b>"+esc(code)+"</b> بنجاح.\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(maxUses)+" استخدام</b>\nالحالة: فعال مبدئياً.\n\n"+view.text,view.keyboard);
+    }catch(e){
+      await send(env,chat,"⚠️ تعذر إنشاء الكود. ربما يوجد كود آخر بالاسم نفسه.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_promo"} ]]});
+    }
     return true;
   }
 
@@ -5904,6 +5933,19 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env, chat, messageId, view.text, view.keyboard);
     return;
   }
+  if(data==="points_promo_start"){
+    if((await setting(env,"points_promo_enabled","0"))!=="1"){await edit(env,chat,messageId,lang==="en"?"Promo codes are currently unavailable.":"خدمة الأكواد الترويجية غير متاحة حالياً.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
+    await setState(env,id,"points_promo_redeem_input");
+    await edit(env,chat,messageId,lang==="en"?"🎟 <b>Redeem a promo code</b>\nSend your code below. Each code can be used once per account.":"🎟 <b>استبدال كود ترويجي</b>\nأرسل الكود الذي حصلت عليه. يمكن استخدام كل كود مرة واحدة فقط لكل حساب.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
+    return;
+  }
+  if(data==="my_promo_history"){
+    await clearState(env,id);
+    const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=? ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
+    const lines=(rows.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — +"+fmt(x.reward_points)+" نقطة | "+esc(x.created_at||""));
+    await edit(env,chat,messageId,lang==="en"?"📜 <b>My promo code history</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||"No promo codes redeemed yet."):"📜 <b>سجل الأكواد الترويجية</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||"لم تستخدم أي كود ترويجي بعد."),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
+    return;
+  }
   if (data === "my_referrals") {
     const view = await referralsView(env, id, lang);
     await edit(env, chat, messageId, view.text, view.keyboard);
@@ -6675,6 +6717,19 @@ async function handleCallback(env, c, publicOrigin) {
       await edit(env,chat,messageId,resultText,view.keyboard);
     }
     return;
+  }
+  if(data==="adm_points_promo"){
+    if(!admin)return;await clearState(env,id);const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
+  }
+  if(data==="adm_points_promo_toggle"){
+    if(!admin)return;const enabled=(await setting(env,"points_promo_enabled","0"))==="1";await putSetting(env,"points_promo_enabled",enabled?"0":"1");await log(env,"points_promo_feature_toggle","enabled="+(enabled?0:1)+";admin="+id);const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,(enabled?"🔴 تم إيقاف خدمة الأكواد الترويجية.":"🟢 تم تفعيل خدمة الأكواد الترويجية.")+"\n\n"+view.text,view.keyboard);return;
+  }
+  if(data==="adm_points_promo_create"){
+    if(!admin)return;await setState(env,id,"admin_points_promo_create");await edit(env,chat,messageId,"🎟 <b>إنشاء كود ترويجي</b>\nأرسل البيانات بهذا التنسيق:\n<code>CODE | عدد النقاط | الحد الأقصى للاستخدامات</code>\nمثال: <code>WELCOME50 | 50 | 100</code>\n\nيجب أن يكون الكود من 4 إلى 24 حرفاً/رقماً، والحد الأقصى أكبر من صفر.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_promo"} ]]});return;
+  }
+  const promoToggle=data.match(/^adm_ppc_toggle_(\d+)$/);
+  if(promoToggle){
+    if(!admin)return;const codeId=Number(promoToggle[1]);await database(env).prepare("UPDATE points_promo_codes SET is_active=CASE WHEN is_active=1 THEN 0 ELSE 1 END WHERE id=?").bind(codeId).run();const row=await database(env).prepare("SELECT code,is_active FROM points_promo_codes WHERE id=?").bind(codeId).first();if(row){await log(env,"points_promo_code_toggle","code_id="+codeId+";code="+row.code+";active="+row.is_active+";admin="+id);}const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   if (data === "adm_points_home") {
     if (!admin) return;
