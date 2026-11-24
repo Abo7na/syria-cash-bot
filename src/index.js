@@ -1241,7 +1241,7 @@ async function searchOperationView(env,userId,query,lang="ar"){
   const en=lang==="en", raw=String(query||"").trim(), value=normalizeDigits(raw);
   const idMatch=/^\d+$/.test(value)?Number(value):0;
   const amount=Number(value), hasAmount=value!==""&&Number.isFinite(amount)&&amount>0;
-  if(!raw||raw.length>80)return {text:en?"Enter a valid operation number or amount.":"أدخل رقم عملية أو مبلغاً صحيحاً.",keyboard:{inline_keyboard:[[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+  if(!raw||raw.length>80)return {text:en?"Enter a valid operation number or amount.":"أدخل رقم عملية أو مبلغاً صحيحاً.",keyboard:{inline_keyboard:[[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}],[{text:en?"🏆 My wins":"🏆 سجل فوزي",callback_data:"raffle_my_wins"}]]}};
   const specs=[["sham","sham_exchanges","id,sent_amount,currency_code,status,created_at"],["ad","ad_requests","id,price_amount,price_currency,price_text,status,created_at"],["support","support_messages","id,status,created_at"],["alert","price_alerts","id,currency_code,target_price,active,triggered_at,created_at"]];
   const found=[];
   for(const spec of specs){
@@ -2503,6 +2503,13 @@ async function raffleCustomerDetailView(env, raffleId, userId, lang = "ar") {
     [{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]
   ]}};
 }
+async function raffleMyWinsView(env,userId,lang="ar") {
+  const en=lang==="en";
+  const rows=await database(env).prepare("SELECT r.title,w.prize_rank,w.selection_method,w.created_at,p.title AS prize_title,t.ticket_number FROM raffle_winners w JOIN raffles r ON r.id=w.raffle_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id LEFT JOIN raffle_tickets t ON t.id=w.ticket_id WHERE w.telegram_id=? ORDER BY w.id DESC LIMIT 30").bind(String(userId)).all();
+  const lines=(rows.results||[]).map(w=>"🏆 <b>"+esc(w.prize_title||((en?"Prize ":"الجائزة ")+w.prize_rank))+"</b> — "+esc(w.title)+"\n"+(en?"Ticket: ":"التذكرة: ")+"<code>"+esc(w.ticket_number||"—")+"</code>\n"+(en?(w.selection_method==="admin_selected"?"Admin-selected":"Random draw"):(w.selection_method==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي"))+" | "+esc(w.created_at||""));
+  return {text:(en?"🏆 <b>My winning history</b>":"🏆 <b>سجل فوزي بالمسابقات</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No prizes won yet. Good luck next time!":"لا توجد جوائز فزت بها حتى الآن. نتمنى لك التوفيق!")),keyboard:{inline_keyboard:[[{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}],[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+}
+
 async function raffleMyTicketsView(env,userId,lang="ar") {
   const en=lang==="en";
   const rows=await database(env).prepare("SELECT t.ticket_number,t.created_at,r.title,r.id AS raffle_id FROM raffle_tickets t JOIN raffles r ON r.id=t.raffle_id WHERE t.telegram_id=? AND t.is_test=0 AND t.ticket_type='paid' ORDER BY t.id DESC LIMIT 30").bind(String(userId)).all();
@@ -6527,6 +6534,9 @@ async function handleCallback(env, c, publicOrigin) {
   }
   if(data==="raffles_list"){
     await clearState(env,id);const view=await raffleCustomerListView(env,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
+  }
+  if(data==="raffle_my_wins"){
+    await clearState(env,id);const view=await raffleMyWinsView(env,id,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   if(data==="raffle_my_tickets"){
     await clearState(env,id);const view=await raffleMyTicketsView(env,id,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
