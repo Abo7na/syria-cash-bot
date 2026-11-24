@@ -2543,6 +2543,51 @@ async function createRaffleTicketPurchase(env,userId,raffleId,count,requestKey) 
   return {ok:true,purchaseId:Number(done.id),count:qty,total};
 }
 
+
+function secureRandomIndex(max) {
+  if(!Number.isSafeInteger(max)||max<=0||max>0x100000000) throw new Error("Invalid random range");
+  const range=0x100000000,limit=Math.floor(range/max)*max,buf=new Uint32Array(1);
+  for(let i=0;i<128;i++){crypto.getRandomValues(buf);if(buf[0]<limit)return buf[0]%max;}
+  throw new Error("Secure random rejection limit reached");
+}
+async function executeRaffleRandomDraw(env,adminId,raffleId) {
+  const rid=Number(raffleId),stamp=now();
+  const raffle=await database(env).prepare("SELECT id,title,status,mode,ends_at,winner_count FROM raffles WHERE id=?").bind(rid).first();
+  if(!raffle||raffle.status!=="published"||raffle.mode!=="random"||!raffle.ends_at||Date.parse(raffle.ends_at)>Date.parse(stamp)) return {ok:false,error:"المسابقة غير جاهزة للسحب العشوائي أو لم ينتهِ وقت البيع."};
+  const previous=await database(env).prepare("SELECT id FROM raffle_draws WHERE raffle_id=? AND status='finalized' LIMIT 1").bind(rid).first();
+  if(previous) return {ok:false,error:"تم تنفيذ السحب لهذه المسابقة مسبقاً. لا يمكن استبدال النتيجة."};
+  const prizeResult=await database(env).prepare("SELECT id,prize_rank,title,winner_count FROM raffle_prizes WHERE raffle_id=? ORDER BY prize_rank").bind(rid).all();
+  const prizes=prizeResult.results||[],winnerCount=prizes.reduce((n,p)=>n+Number(p.winner_count||0),0);
+  if(!prizes.length||winnerCount<1||winnerCount!==Number(raffle.winner_count)) return {ok:false,error:"خطة الجوائز غير مكتملة أو لا تطابق عدد الفائزين المحفوظ."};
+  const countRow=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_tickets WHERE raffle_id=? AND is_test=0 AND ticket_type='paid'").bind(rid).first();
+  const eligible=Number(countRow?.n||0);
+  if(eligible<winnerCount) return {ok:false,error:"عدد التذاكر الحقيقية المؤهلة أقل من عدد الفائزين المحدد."};
+  const selected=[],used=new Set();
+  for(const prize of prizes){
+    for(let i=0;i<Number(prize.winner_count);i++){
+      const available=eligible-selected.length,offset=secureRandomIndex(available);
+      const ids=[...used],sql="SELECT id,telegram_id,ticket_number FROM raffle_tickets WHERE raffle_id=? AND is_test=0 AND ticket_type='paid'"+(ids.length?" AND id NOT IN ("+ids.map(()=>"?").join(",")+")":"")+" ORDER BY id LIMIT 1 OFFSET ?";
+      const row=await database(env).prepare(sql).bind(rid,...ids,offset).first();
+      if(!row) return {ok:false,error:"تعذر اختيار تذكرة مؤهلة. لم تُحفظ أي نتيجة."};
+      used.add(Number(row.id));selected.push({ticketId:Number(row.id),telegramId:String(row.telegram_id),ticketNumber:String(row.ticket_number),prizeId:Number(prize.id),prizeRank:Number(prize.prize_rank),prizeTitle:String(prize.title)});
+    }
+  }
+  const canonical=JSON.stringify({raffleId:rid,eligible,winners:selected.map(x=>[x.ticketId,x.telegramId,x.prizeId])});
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+  const stmts=[database(env).prepare("INSERT INTO raffle_draws(raffle_id,selection_method,eligible_ticket_count,winner_count,selected_by,drawn_at,result_hash,status) SELECT ?,'random',?,?,?,?,?,'draft' WHERE EXISTS(SELECT 1 FROM raffles WHERE id=? AND status='published' AND mode='random' AND ends_at<=? AND NOT EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized'))").bind(rid,eligible,winnerCount,String(adminId),stamp,hash,rid,stamp,rid)];
+  for(const w of selected) stmts.push(database(env).prepare("INSERT INTO raffle_winners(raffle_id,telegram_id,ticket_id,prize_rank,selection_method,prize_id,draw_id,notification_status,created_at) SELECT ?,?,?,?,'random',?,(SELECT id FROM raffle_draws WHERE raffle_id=? AND status='draft' AND drawn_at=? ORDER BY id DESC LIMIT 1),'pending',? WHERE EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='draft' AND drawn_at=?)").bind(rid,w.telegramId,w.ticketId,w.prizeRank,w.prizeId,rid,stamp,stamp,rid,stamp));
+  stmts.push(database(env).prepare("UPDATE raffle_draws SET status='finalized' WHERE raffle_id=? AND status='draft' AND drawn_at=? AND (SELECT COUNT(*) FROM raffle_winners WHERE draw_id=raffle_draws.id)=?").bind(rid,stamp,winnerCount));
+  stmts.push(database(env).prepare("UPDATE raffles SET status='drawn',drawn_at=? WHERE id=? AND status='published' AND changes()=1 AND EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized' AND drawn_at=?)").bind(stamp,rid,rid,stamp));
+  try{await database(env).batch(stmts);}catch(e){await log(env,"raffle_draw_failed","raffle_id="+rid+";admin="+adminId+";error="+String(e?.message||e).slice(0,180)).catch(()=>{});return {ok:false,error:"تعذر تثبيت نتيجة السحب. لم يتم اعتماد نتيجة بديلة."};}
+  const draw=await database(env).prepare("SELECT id,eligible_ticket_count,winner_count,status FROM raffle_draws WHERE raffle_id=? AND drawn_at=? ORDER BY id DESC LIMIT 1").bind(rid,stamp).first();
+  const saved=draw?.status==="finalized"?await database(env).prepare("SELECT w.telegram_id,w.ticket_id,w.prize_rank,w.prize_id,t.ticket_number,p.title AS prize_title FROM raffle_winners w JOIN raffle_tickets t ON t.id=w.ticket_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id WHERE w.draw_id=? ORDER BY w.prize_rank,w.id").bind(Number(draw.id)).all():null;
+  if(!draw||draw.status!=="finalized"||(saved?.results||[]).length!==winnerCount) return {ok:false,error:"لم يتم تثبيت نتيجة كاملة. راجع سجل المسابقة قبل أي إجراء آخر."};
+  await log(env,"raffle_random_draw_finalized","raffle_id="+rid+";draw_id="+draw.id+";winners="+winnerCount+";admin="+adminId);
+  await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(adminId),"random_draw_finalized","draw_id="+draw.id+";eligible="+eligible+";winner_count="+winnerCount+";sha256="+hash).run().catch(()=>{});
+  return {ok:true,drawId:Number(draw.id),eligible,winners:saved.results||[]};
+}
+
 async function raffleAdminView(env) {
   const result = await database(env).prepare("SELECT id,title,status,mode,genuine_participant_count,genuine_tickets_sold FROM raffles ORDER BY id DESC LIMIT 20").all();
   const rows = [[{text:"➕ إنشاء مسابقة جديدة",callback_data:"adm_raffle_create"}]];
@@ -2569,6 +2614,15 @@ async function raffleCampaignView(env, raffleId) {
   if(!prizes.length) text+="لم تُضف جوائز بعد.\n";
   for(const p of prizes) text+="• "+esc(p.prize_rank)+". "+esc(p.title)+" — "+fmt(p.winner_count)+" فائز\n";
   const rows=[];
+  if(raffle.status==="published"&&raffle.mode==="random"&&raffle.ends_at&&Date.parse(raffle.ends_at)<=Date.now()){
+    const existing=await database(env).prepare("SELECT id FROM raffle_draws WHERE raffle_id=? AND status='finalized' LIMIT 1").bind(raffleId).first();
+    if(!existing) rows.push([{text:"🎲 تنفيذ السحب العشوائي",callback_data:"adm_raffle_draw_start_"+raffleId,style:"success"}]);
+  }
+  if(raffle.status==="drawn"){
+    const winners=await database(env).prepare("SELECT w.telegram_id,w.prize_rank,t.ticket_number,p.title AS prize_title FROM raffle_winners w LEFT JOIN raffle_tickets t ON t.id=w.ticket_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id WHERE w.raffle_id=? ORDER BY w.prize_rank,w.id").bind(raffleId).all();
+    text+="\\n🏆 <b>نتيجة السحب المثبتة</b>\\n";
+    for(const w of winners.results||[]) text+="\\n• الجائزة: <b>"+esc(w.prize_title||("رقم "+w.prize_rank))+"</b>\\nالفائز: <code>"+esc(w.telegram_id)+"</code>\\nالتذكرة: <code>"+esc(w.ticket_number||"—")+"</code>\\n";
+  }
   if(raffle.status==="draft") {
     rows.push([{text:"➕ إضافة جائزة",callback_data:"adm_raffle_prize_"+raffleId}]);
     rows.push([{text:"📝 تعديل نص الإعلان",callback_data:"adm_raffle_template_"+raffleId}]);
@@ -7797,6 +7851,21 @@ async function handleCallback(env, c, publicOrigin) {
     const view = await adminPointsView(env);
     await edit(env,chat,messageId,view.text,view.keyboard);
     return;
+  }
+  const drawStart=data.match(/^adm_raffle_draw_start_(\d+)$/);
+  if(drawStart){
+    if(!admin)return;const rid=Number(drawStart[1]),r=await database(env).prepare("SELECT title,status,mode,ends_at,winner_count FROM raffles WHERE id=?").bind(rid).first();
+    if(!r||r.status!=="published"||r.mode!=="random"||!r.ends_at||Date.parse(r.ends_at)>Date.now()){await edit(env,chat,messageId,"⚠️ المسابقة غير جاهزة للسحب العشوائي.",(await raffleCampaignView(env,rid))?.keyboard||(await raffleAdminView(env)).keyboard);return;}
+    const eligible=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_tickets WHERE raffle_id=? AND is_test=0 AND ticket_type='paid'").bind(rid).first();
+    const prior=await database(env).prepare("SELECT id FROM raffle_draws WHERE raffle_id=? AND status='finalized' LIMIT 1").bind(rid).first();
+    if(prior){await edit(env,chat,messageId,"⚠️ تم تنفيذ السحب مسبقاً ولا يمكن استبدال النتيجة.",(await raffleCampaignView(env,rid)).keyboard);return;}
+    await edit(env,chat,messageId,"🎲 <b>مراجعة تنفيذ السحب</b>\n━━━━━━━━━━━━━━━━━━\nالمسابقة: <b>"+esc(r.title)+"</b>\nالتذاكر الحقيقية المؤهلة: <b>"+fmt(eligible?.n||0)+"</b>\nعدد الفائزين: <b>"+fmt(r.winner_count)+"</b>\nطريقة الاختيار: <b>عشوائي آمن، موزون بعدد التذاكر، دون إعادة التذكرة</b>\n\nبعد التأكيد تُحفظ النتيجة نهائياً ولا يمكن استبدالها.",{inline_keyboard:[[{text:"✅ تأكيد السحب النهائي",callback_data:"adm_raffle_draw_confirm_"+rid,style:"success"}],[{text:"❌ إلغاء",callback_data:"adm_raffle_view_"+rid}]]});return;
+  }
+  const drawConfirm=data.match(/^adm_raffle_draw_confirm_(\d+)$/);
+  if(drawConfirm){
+    if(!admin)return;const rid=Number(drawConfirm[1]),result=await executeRaffleRandomDraw(env,id,rid);
+    if(!result.ok){const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"⚠️ "+esc(result.error)+"\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;}
+    const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"🏆 <b>تم تثبيت نتيجة السحب بنجاح</b>\nرقم السحب: <code>"+result.drawId+"</code>\nالتذاكر المؤهلة: <b>"+fmt(result.eligible)+"</b>\nالفائزون: <b>"+fmt(result.winners.length)+"</b>\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;
   }
   const raffleToggle=data.match(/^adm_raffle_toggle_(enabled|sales)$/);
   if(raffleToggle){
