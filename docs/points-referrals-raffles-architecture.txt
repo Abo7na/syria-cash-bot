@@ -240,7 +240,9 @@ Phase 0 — Architecture reference and feature inventory.
 Phase 1 — Database foundation: accounts, ledger, referrals, request
           tables, raffle tables, settings/defaults, indexes. No UI yet.
 Phase 2 — Referral deep links, qualification, reward credit, user
-          referral history.
+          referral history. Qualification is the invitee's first-ever
+          /start carrying ref_<inviter Telegram ID>. Implemented on the
+          feature branch; feature remains disabled by default.
 Phase 3 — Customer points wallet and admin point adjustments/audit.
 Phase 4 — Sham Cash points top-up requests and admin review.
 Phase 5 — Points-to-money redemption and admin payout workflow.
