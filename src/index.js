@@ -7300,7 +7300,7 @@ async function handleCallback(env, c, publicOrigin) {
       const token = crypto.randomUUID().replace(/-/g, "");
       await setState(env, id, "admin_raffle_reset_confirm", { token });
       await edit(env, chat, messageId,
-        "⚠️ <b>تأكيد تصفير جميع بيانات المسابقات</b>\\n━━━━━━━━━━━━━━━━━━\\nسيتم حذف المسابقات والجوائز والتذاكر والمشاركين والفائزين وعمليات الشراء وسجلات تدقيق المسابقات نهائياً.\\n\\nلن تتغير أرصدة النقاط أو سجل النقاط المالي (points_ledger)، ولن تُحذف إعدادات البوت أو بيانات الأقسام الأخرى.\\n\\nلا يمكن التراجع عن هذا الإجراء. هل تؤكد؟",
+        "⚠️ <b>تأكيد تصفير جميع بيانات المسابقات</b>\n━━━━━━━━━━━━━━━━━━\nسيتم حذف المسابقات والجوائز والتذاكر والمشاركين والفائزين وعمليات الشراء وسجلات تدقيق المسابقات نهائياً.\n\nلن تتغير أرصدة النقاط أو سجل النقاط المالي (points_ledger)، ولن تُحذف إعدادات البوت أو بيانات الأقسام الأخرى.\n\nلا يمكن التراجع عن هذا الإجراء. هل تؤكد؟",
         { inline_keyboard: [
           [{ text: "🗑️ تأكيد تصفير المسابقات", callback_data: "adm_data_execute_raffles_" + token }],
           [{ text: "❌ إلغاء", callback_data: "adm_data_cancel_raffles_" + token, style: "danger" }]
