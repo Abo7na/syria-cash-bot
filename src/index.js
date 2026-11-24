@@ -2461,7 +2461,8 @@ async function adminKeyboard(env) {
         { text: "🔔 التنبيهات ورسائل الدعم", callback_data: "adm_section_support" },
         { text: "⚙️ إعدادات البوت", callback_data: "adm_section_settings" }
       ],
-      [{ text: "⭐ إدارة النقاط", callback_data: "adm_section_points" }],\n      [{ text: "🎟 إدارة المسابقات", callback_data: "adm_section_raffles" }],      [{ text: "⭐ إدارة النقاط", callback_data: "adm_section_points" }],
+      [{ text: "⭐ إدارة النقاط", callback_data: "adm_section_points" }],
+      [{ text: "🎟 إدارة المسابقات", callback_data: "adm_section_raffles" }],
       [{ text: "🗑️ تصفير بيانات البوت", callback_data: "adm_section_data" }],
       [
         { text: "🏠 القائمة الرئيسية", callback_data: "home" }
@@ -2515,7 +2516,10 @@ async function adminSectionKeyboard(env, section) {
     reports: [
       [{ text: "📊 الإحصائيات", callback_data: "adm_stats" }, { text: "🧾 السجلات", callback_data: "adm_logs" }]
     ],
-    raffles: [\n      [{ text: "🎟 إدارة المسابقات", callback_data: "adm_raffles" }]\n    ],\n    points: [
+    raffles: [
+      [{ text: "🎟 إدارة المسابقات", callback_data: "adm_raffles" }]
+    ],
+    points: [
       [{ text: "⭐ أرصدة النقاط والتعديلات", callback_data: "adm_points_home" }],
       [{ text: "💳 إعدادات شحن النقاط", callback_data: "adm_points_topup_config" }, { text: "📥 طلبات شحن النقاط", callback_data: "adm_points_topups" }],
       [{ text: "💸 إعدادات استبدال النقاط", callback_data: "adm_points_redemption_config" }, { text: "📤 طلبات الاستبدال", callback_data: "adm_points_redemptions" }]
@@ -6941,7 +6945,8 @@ async function handleCallback(env, c, publicOrigin) {
     adm_section_support: ["support", "🔔 التنبيهات ورسائل الدعم"],
     adm_section_settings: ["settings", "⚙️ إعدادات البوت"],
     adm_section_data: ["data", "🗑️ تصفير بيانات البوت"],
-    adm_section_points: ["points", "⭐ إدارة النقاط"],\n    adm_section_raffles: ["raffles", "🎟 إدارة المسابقات"]    adm_section_points: ["points", "⭐ إدارة النقاط"]
+    adm_section_points: ["points", "⭐ إدارة النقاط"],
+    adm_section_raffles: ["raffles", "🎟 إدارة المسابقات"]
   };
   if (adminSections[data]) {
     await clearState(env, id);
