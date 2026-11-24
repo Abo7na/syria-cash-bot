@@ -869,3 +869,20 @@ Validation status:
   content.
 - Telegram runtime and Cloudflare D1 integration tests remain pending.
 - No Worker deployment, D1 migration or merge was performed.
+
+K.6. REFERRAL SETTINGS — BUTTON-DRIVEN ADMIN WIZARD
+- Referral settings are available from the existing points administration menu.
+- The admin can change the referral reward amount through a dedicated input
+  step, followed by a review screen and a separate confirmation button.
+- The reward is an integer from 0 through 100,000,000 points. Zero records
+  successful referrals without granting a points reward.
+- Enabling or disabling referrals is a separate operation with a review
+  screen and explicit confirmation. Disabling referrals does not delete
+  historical referral records or reverse already-issued rewards.
+- Every confirmation is bound to the current administrator state and a
+  one-time random token. Stale, replayed, expired, or mismatched callbacks
+  must not change settings.
+- The existing settings keys (feat_referrals and points_referral_reward)
+  and referral reward ledger flow remain unchanged. No schema migration,
+  new table, cron, polling, background scan, or external service is added.
+
