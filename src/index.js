@@ -4721,22 +4721,30 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     return true;
   }
 
-  if (st.state === "admin_points_promo_create" && admin && text) {
-    const parts=text.split("|").map(x=>x.trim()), code=(parts[0]||"").toUpperCase(), reward=Number(normalizeDigits(parts[1]||"")), maxUses=Number(normalizeDigits(parts[2]||""));
-    if(!/^[A-Z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<=0||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<=0||maxUses>1000000000){
-      await send(env,chat,"⚠️ البيانات غير صحيحة. أرسلها بهذا التنسيق:\n<code>CODE | عدد النقاط | الحد الأقصى للاستخدامات</code>\nمثال: <code>WELCOME50 | 50 | 100</code>",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_promo"} ]]});return true;
-    }
-    try{
-      await database(env).prepare("INSERT INTO points_promo_codes(code,reward_points,max_uses,created_by) VALUES(?,?,?,?)").bind(code,reward,maxUses,String(id)).run();
-      await log(env,"points_promo_created","code="+code+";reward="+reward+";max_uses="+maxUses+";admin="+id);
-      await clearState(env,id);
-      const view=await pointsPromoAdminView(env);
-      await send(env,chat,"✅ تم إنشاء الكود الترويجي <b>"+esc(code)+"</b> بنجاح.\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(maxUses)+" استخدام</b>\nالحالة: فعال مبدئياً.\n\n"+view.text,view.keyboard);
-    }catch(e){
-      const duplicate=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE NOCASE").bind(code).first().catch(()=>null);
-      await send(env,chat,duplicate?"⚠️ يوجد كود بهذا الاسم مسبقاً. اختر كوداً مختلفاً.":"⚠️ تعذر إنشاء الكود حالياً. حاول مرة أخرى.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_promo"} ]]});
-    }
-    return true;
+  if(st.state==="admin_points_promo_code" && admin && text){
+    const code=String(text).trim().toUpperCase();
+    if(!/^[A-Z0-9_-]{4,24}$/.test(code)){await send(env,chat,"⚠️ اسم الكود غير صالح. استخدم 4–24 حرفاً/رقماً أو _ أو -. أعد إدخال اسم الكود فقط.",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_ppc_cancel"} ]]});return true;}
+    const exists=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE NOCASE").bind(code).first();
+    if(exists){await send(env,chat,"⚠️ هذا الكود موجود مسبقاً. أدخل اسماً مختلفاً.",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_ppc_cancel"} ]]});return true;}
+    const draft={code,reward:st.data?.reward,max_uses:st.data?.max_uses};
+    await setState(env,id,"admin_points_promo_reward",draft);
+    await send(env,chat,"🎁 <b>الخطوة 2 من 3 — قيمة المكافأة</b>\nالكود: <code>"+esc(code)+"</code>\nأدخل عدد النقاط فقط."+(draft.reward?"\nالقيمة المحفوظة سابقاً: <b>"+fmt(draft.reward)+" نقطة</b>":""),
+      {inline_keyboard:[...(draft.reward?[[{text:"➡️ الاحتفاظ بالمكافأة الحالية",callback_data:"adm_ppc_keep_reward"}]]:[]),[{text:"⬅️ رجوع",callback_data:"adm_ppc_back_code"}],[{text:"❌ إلغاء",callback_data:"adm_ppc_cancel"}]]});return true;
+  }
+  if(st.state==="admin_points_promo_reward" && admin && text){
+    const reward=Number(normalizeDigits(String(text).trim()));
+    if(!Number.isSafeInteger(reward)||reward<=0||reward>1000000000){await send(env,chat,"⚠️ أدخل عدداً صحيحاً موجباً لا يتجاوز 1,000,000,000 نقطة.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_ppc_back_code"} ],[ {text:"❌ إلغاء",callback_data:"adm_ppc_cancel"} ]]});return true;}
+    const draft={code:st.data?.code||"",reward,max_uses:st.data?.max_uses};
+    await setState(env,id,"admin_points_promo_max_uses",draft);
+    await send(env,chat,"🔢 <b>الخطوة 3 من 3 — حد الاستخدام</b>\nالكود: <code>"+esc(draft.code)+"</code>\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>\nأدخل الحد الأقصى للاستخدامات فقط."+(draft.max_uses?"\nالحد المحفوظ سابقاً: <b>"+fmt(draft.max_uses)+"</b>":""),
+      {inline_keyboard:[...(draft.max_uses?[[{text:"➡️ الاحتفاظ بالحد الحالي",callback_data:"adm_ppc_keep_max"}]]:[]),[{text:"⬅️ رجوع",callback_data:"adm_ppc_back_reward"}],[{text:"❌ إلغاء",callback_data:"adm_ppc_cancel"}]]});return true;
+  }
+  if(st.state==="admin_points_promo_max_uses" && admin && text){
+    const maxUses=Number(normalizeDigits(String(text).trim()));
+    if(!Number.isSafeInteger(maxUses)||maxUses<=0||maxUses>1000000000){await send(env,chat,"⚠️ أدخل عدداً صحيحاً موجباً لا يتجاوز 1,000,000,000 استخدام.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_ppc_back_reward"} ],[ {text:"❌ إلغاء",callback_data:"adm_ppc_cancel"} ]]});return true;}
+    const d={code:st.data?.code||"",reward:Number(st.data?.reward),max_uses:maxUses};
+    await setState(env,id,"admin_points_promo_confirm",d);
+    await send(env,chat,"🧾 <b>مراجعة إنشاء الكود الترويجي</b>\n━━━━━━━━━━━━━━━━━━\nالكود: <code>"+esc(d.code)+"</code>\nالمكافأة: <b>"+fmt(d.reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(d.max_uses)+" استخدام</b>\nالحالة بعد الإنشاء: فعال مبدئياً.\n\nلن يُنشأ الكود قبل ضغط زر التأكيد.",{inline_keyboard:[[ {text:"✅ تأكيد الإنشاء",callback_data:"adm_ppc_confirm"} ],[ {text:"⬅️ تعديل المكافأة",callback_data:"adm_ppc_back_reward"} ],[ {text:"❌ إلغاء",callback_data:"adm_ppc_cancel"} ]]});return true;
   }
 
   if (st.state === "admin_points_adjust_input" && admin && text) {
@@ -6876,7 +6884,65 @@ async function handleCallback(env, c, publicOrigin) {
     if(!admin)return;const enabled=(await setting(env,"points_promo_enabled","0"))==="1";await putSetting(env,"points_promo_enabled",enabled?"0":"1");await log(env,"points_promo_feature_toggle","enabled="+(enabled?0:1)+";admin="+id);const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,(enabled?"🔴 تم إيقاف خدمة الأكواد الترويجية.":"🟢 تم تفعيل خدمة الأكواد الترويجية.")+"\n\n"+view.text,view.keyboard);return;
   }
   if(data==="adm_points_promo_create"){
-    if(!admin)return;await setState(env,id,"admin_points_promo_create");await edit(env,chat,messageId,"🎟 <b>إنشاء كود ترويجي</b>\nأرسل البيانات بهذا التنسيق:\n<code>CODE | عدد النقاط | الحد الأقصى للاستخدامات</code>\nمثال: <code>WELCOME50 | 50 | 100</code>\n\nيجب أن يكون الكود من 4 إلى 24 حرفاً/رقماً، والحد الأقصى أكبر من صفر.",{inline_keyboard:[[ {text:"⬅️ رجوع",callback_data:"adm_points_promo"} ]]});return;
+    if(!admin)return;
+    await setState(env,id,"admin_points_promo_code",{});
+    await edit(env,chat,messageId,"🎟 <b>إنشاء كود ترويجي — الخطوة 1 من 3</b>\nأدخل اسم الكود فقط (4–24 حرفاً/رقماً أو _ أو -).\nمثال: <code>WELCOME50</code>",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_ppc_cancel"} ]]});
+    return;
+  }
+  if(data==="adm_ppc_back_code"){
+    if(!admin)return;const st=await getState(env,id);if(!st||st.state!=="admin_points_promo_reward")return;
+    const d=st.data||{};await setState(env,id,"admin_points_promo_code",d);
+    await edit(env,chat,messageId,"🎟 <b>الخطوة 1 من 3 — اسم الكود</b>\nالكود الحالي: <code>"+esc(d.code||"")+"</code>\nأرسل اسماً جديداً لتغييره، أو تابع بالكود الحالي.",{inline_keyboard:[[ {text:"➡️ الاحتفاظ بالكود الحالي",callback_data:"adm_ppc_keep_code"} ],[ {text:"❌ إلغاء",callback_data:"adm_ppc_cancel"} ]]});return;
+  }
+  if(data==="adm_ppc_back_reward"){
+    if(!admin)return;const st=await getState(env,id);if(!st||!["admin_points_promo_max_uses","admin_points_promo_confirm"].includes(st.state))return;
+    const d=st.data||{};await setState(env,id,"admin_points_promo_reward",d);
+    await edit(env,chat,messageId,"🎁 <b>الخطوة 2 من 3 — قيمة المكافأة</b>\nالمكافأة الحالية: <b>"+fmt(d.reward||0)+" نقطة</b>\nأرسل قيمة جديدة لتغييرها، أو احتفظ بالقيمة الحالية.",{inline_keyboard:[[ {text:"➡️ الاحتفاظ بالمكافأة الحالية",callback_data:"adm_ppc_keep_reward"} ],[{text:"⬅️ رجوع",callback_data:"adm_ppc_back_code"}],[{text:"❌ إلغاء",callback_data:"adm_ppc_cancel"}]]});return;
+  }
+  if(data==="adm_ppc_keep_code"){
+    if(!admin)return;const st=await getState(env,id);if(!st||st.state!=="admin_points_promo_code")return;
+    const d=st.data||{},code=String(d.code||"");if(!/^[A-Z0-9_-]{4,24}$/.test(code))return;
+    const exists=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE NOCASE").bind(code).first();
+    if(exists){await edit(env,chat,messageId,"⚠️ هذا الكود أصبح مستخدماً بالفعل. أدخل اسماً آخر.",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_ppc_cancel"} ]]});return;}
+    await setState(env,id,"admin_points_promo_reward",d);
+    await edit(env,chat,messageId,"🎁 <b>الخطوة 2 من 3 — قيمة المكافأة</b>\nأدخل عدد النقاط فقط."+(d.reward?"\nالمكافأة الحالية: <b>"+fmt(d.reward)+"</b>":""),
+      {inline_keyboard:[...(d.reward?[[{text:"➡️ الاحتفاظ بالمكافأة الحالية",callback_data:"adm_ppc_keep_reward"}]]:[]),[{text:"⬅️ رجوع",callback_data:"adm_ppc_back_code"}],[{text:"❌ إلغاء",callback_data:"adm_ppc_cancel"}]]});return;
+  }
+  if(data==="adm_ppc_keep_reward"){
+    if(!admin)return;const st=await getState(env,id);if(!st||st.state!=="admin_points_promo_reward")return;
+    const d=st.data||{},code=String(d.code||""),reward=Number(d.reward);
+    if(!/^[A-Z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<=0||reward>1000000000)return;
+    await setState(env,id,"admin_points_promo_max_uses",d);
+    await edit(env,chat,messageId,"🔢 <b>الخطوة 3 من 3 — حد الاستخدام</b>\nأدخل الحد الأقصى للاستخدامات فقط."+(d.max_uses?"\nالحد الحالي: <b>"+fmt(d.max_uses)+"</b>":""),
+      {inline_keyboard:[...(d.max_uses?[[{text:"➡️ الاحتفاظ بالحد الحالي",callback_data:"adm_ppc_keep_max"}]]:[]),[{text:"⬅️ رجوع",callback_data:"adm_ppc_back_reward"}],[{text:"❌ إلغاء",callback_data:"adm_ppc_cancel"}]]});return;
+  }
+  if(data==="adm_ppc_keep_max"){
+    if(!admin)return;const st=await getState(env,id);if(!st||st.state!=="admin_points_promo_max_uses")return;
+    const d=st.data||{},code=String(d.code||""),reward=Number(d.reward),maxUses=Number(d.max_uses);
+    if(!/^[A-Z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<=0||!Number.isSafeInteger(maxUses)||maxUses<=0)return;
+    await setState(env,id,"admin_points_promo_confirm",{code,reward,max_uses:maxUses});
+    await edit(env,chat,messageId,"🧾 <b>مراجعة إنشاء الكود الترويجي</b>\n━━━━━━━━━━━━━━━━━━\nالكود: <code>"+esc(code)+"</code>\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(maxUses)+" استخدام</b>\nالحالة بعد الإنشاء: فعال مبدئياً.\n\nلن يُنشأ الكود قبل ضغط زر التأكيد.",{inline_keyboard:[[ {text:"✅ تأكيد الإنشاء",callback_data:"adm_ppc_confirm"} ],[ {text:"⬅️ تعديل المكافأة",callback_data:"adm_ppc_back_reward"} ],[ {text:"❌ إلغاء",callback_data:"adm_ppc_cancel"} ]]});return;
+  }
+  if(data==="adm_ppc_cancel"){
+    if(!admin)return;const st=await getState(env,id);if(!st||!String(st.state||"").startsWith("admin_points_promo_"))return;
+    await clearState(env,id);const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,"تم إلغاء إنشاء الكود دون حفظ.\n\n"+view.text,view.keyboard);return;
+  }
+  if(data==="adm_ppc_confirm"){
+    if(!admin)return;const st=await getState(env,id);
+    if(!st||st.state!=="admin_points_promo_confirm"){await edit(env,chat,messageId,"⚠️ انتهت صلاحية مسودة الكود. ابدأ من جديد.",await pointsPromoAdminView(env));return;}
+    const d=st.data||{},code=String(d.code||""),reward=Number(d.reward),maxUses=Number(d.max_uses);
+    if(!/^[A-Z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<=0||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<=0||maxUses>1000000000){await clearState(env,id);await edit(env,chat,messageId,"⚠️ بيانات المسودة غير صالحة. ابدأ العملية من جديد.",await pointsPromoAdminView(env));return;}
+    try{
+      await database(env).prepare("INSERT INTO points_promo_codes(code,reward_points,max_uses,created_by) VALUES(?,?,?,?)").bind(code,reward,maxUses,String(id)).run();
+      await log(env,"points_promo_created","code="+code+";reward="+reward+";max_uses="+maxUses+";admin="+id);
+      await clearState(env,id);const view=await pointsPromoAdminView(env);
+      await edit(env,chat,messageId,"✅ تم إنشاء الكود الترويجي <b>"+esc(code)+"</b>.\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(maxUses)+" استخدام</b>\nالحالة: فعال مبدئياً.\n\n"+view.text,view.keyboard);
+    }catch(e){
+      const duplicate=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE NOCASE").bind(code).first().catch(()=>null);
+      await clearState(env,id);
+      await edit(env,chat,messageId,duplicate?"⚠️ هذا الكود مستخدم مسبقاً. ابدأ بكود مختلف.":"⚠️ تعذر إنشاء الكود. يمكنك إعادة المحاولة.",{inline_keyboard:[[ {text:"🔁 إعادة البدء",callback_data:"adm_points_promo_create"} ],[ {text:"⬅️ رجوع",callback_data:"adm_points_promo"} ]]});
+    }
+    return;
   }
   const promoToggle=data.match(/^adm_ppc_toggle_(\d+)$/);
   if(promoToggle){
