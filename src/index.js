@@ -5794,6 +5794,7 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,"تم إلغاء طلب الاستبدال.\n\n"+view.text,view.keyboard);return;
   }
   if(data==="my_redemptions"){
+    await clearState(env,id);
     const rows=await database(env).prepare("SELECT id,points_amount,payout_amount,payout_currency,status,created_at FROM points_redemptions WHERE telegram_id=? ORDER BY id DESC LIMIT 10").bind(String(id)).all();
     const list=rows.results||[];
     const statusText={pending:"بانتظار المراجعة",approved:"معتمد — بانتظار الدفع",paid:"مدفوع",rejected:"مرفوض — أُعيدت النقاط",cancelled:"ملغى"};
@@ -5829,6 +5830,7 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
   if (data === "my_points") {
+    await clearState(env,id);
     const view = await pointsWalletView(env, id, lang);
     await edit(env, chat, messageId, view.text, view.keyboard);
     return;
@@ -6544,7 +6546,7 @@ async function handleCallback(env, c, publicOrigin) {
     const view=await adminPointsView(env);await edit(env,chat,messageId,(next==="1"?"🟢 تم تفعيل استبدال النقاط.":"🔴 تم إيقاف استبدال النقاط.")+"\n\n"+view.text,view.keyboard);return;
   }
   if(data==="adm_points_redemptions"){
-    if(!admin)return;const view=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
+    if(!admin)return;await clearState(env,id);const view=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   const redemptionDecision=data.match(/^adm_ptr_(ok|no|paid)_(\d+)$/);
   if(redemptionDecision){
@@ -6607,6 +6609,7 @@ async function handleCallback(env, c, publicOrigin) {
   }
   if (data === "adm_points_home") {
     if (!admin) return;
+    await clearState(env,id);
     const view = await adminPointsView(env);
     await edit(env, chat, messageId, view.text, view.keyboard);
     return;
