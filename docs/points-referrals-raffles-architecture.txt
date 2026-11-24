@@ -330,3 +330,135 @@ Validation status:
 - The approval SQL sequence passed an isolated local SQLite execution check, including balance increment, one ledger insert, and ledger linking. This is not a Cloudflare D1 integration test.
 - Static inspection only; no Worker runtime or D1 integration test has run.
 - Not deployed to Cloudflare and not merged to main.
+
+
+================================================================
+10. RAFFLE TICKETS, PRIZES, WINNER NOTIFICATIONS & CHANNEL ANNOUNCEMENTS
+================================================================
+These requirements are approved for Phase 7 and are part of the raffle
+feature, not a separate points feature.
+
+A. Campaign creation and admin configuration
+- When creating each raffle, the admin configures the complete campaign:
+  title, description, participation rules/eligibility, ticket price in
+  points, maximum tickets per user, optional total ticket cap, sales
+  start/end, draw date/time, draw mode, and publication channel.
+- The admin configures the prize plan for that raffle. It supports one
+  winner with one prize, or multiple winners with distinct prizes. Each
+  prize entry has a display name/description and an explicit winner
+  quantity/rank. The total winner count is derived from the prize plan
+  and validated before publication.
+- Admin controls whether raffle sales and the raffle feature are enabled.
+  A campaign cannot accept purchases before it is published and its sales
+  window is open, nor after it is closed/cancelled/drawn.
+- Existing random and admin-preselected draw modes remain distinct.
+  A preselected winner must never be described as randomly selected.
+- All creation, edits, publication retries, draw, winner changes and
+  notification retries are admin-audited.
+
+B. Ticket purchase, identifiers and customer ticket history
+- A successful purchase creates one persistent raffle_tickets row for
+  every ticket purchased. Every ticket receives its own unique,
+  non-sequential, hard-to-guess ticket number/code within that raffle.
+- Ticket codes are generated using cryptographically secure randomness,
+  with database uniqueness enforced. A collision is retried safely.
+- The customer is notified after the purchase is committed. The message
+  confirms the number of tickets purchased and lists every ticket code.
+  The customer can later open "My tickets" to retrieve their active and
+  historical ticket codes, raffle title/status and purchase details.
+- Multiple tickets per customer are allowed within the admin-configured
+  per-user and campaign-wide limits. Every ticket is one independent
+  entry in the draw. Therefore, a customer's chance is proportional to
+  their eligible ticket count divided by all eligible tickets; no
+  artificial extra weighting is added beyond the number of tickets.
+- Purchase must debit the points wallet and create the ticket rows and
+  immutable ledger debit atomically. Validate balance, campaign status,
+  limits, and remaining total capacity inside the transaction/batch so
+  concurrent purchases cannot oversell or overdraw. Use an idempotency
+  key to prevent duplicate processing of the same purchase action.
+- Test tickets and test participants are excluded from production draws.
+- If Telegram delivery of ticket codes fails after a committed purchase,
+  the tickets remain safely stored and retrievable from "My tickets";
+  delivery status is tracked and an admin can retry the notification.
+  A delivery failure must never create a second purchase or charge.
+
+C. Draw algorithm and multiple winners
+- A random draw operates on the eligible production ticket rows, not on
+  unique users. Each eligible ticket has equal selection probability.
+- For multiple prizes, select the configured number of winning tickets
+  without replacement, so one ticket cannot win two prizes in the same
+  draw. The selected ticket is linked to its owner and a specific prize.
+- The default policy allows one person to win more than once only if
+  they own multiple distinct eligible tickets; if the admin wants a
+  one-prize-per-person restriction, that must be an explicit campaign
+  setting and enforced during selection.
+- Use a cryptographically secure random source for random selection.
+  Record the draw method, eligible ticket count, winning ticket IDs/codes,
+  prize mapping, draw timestamp and audit details. Do not claim a random
+  draw when the admin-preselected mode was used.
+- A draw is finalized atomically and idempotently. Repeated admin clicks
+  must not produce a second set of winners or overwrite finalized results.
+
+D. Winner-only notifications and prize matching
+- After the draw is finalized, match each winning ticket to its stored
+  Telegram owner and configured prize.
+- Send a private Telegram notification only to actual winner accounts.
+  Each notification includes the raffle name, winning ticket code,
+  prize name/details and any admin-provided collection instructions.
+- Do not send a "you did not win" message or draw-result notification to
+  non-winners. Do not expose winners' private Telegram IDs or account
+  details in public posts.
+- Store per-winner notification status, timestamp and failure details.
+  Admin can inspect and retry failed winner notifications without
+  redrawing or issuing duplicate prizes. The customer can also retrieve
+  their winning ticket and prize from raffle history.
+- Ticket ownership and prize allocation are authoritative database
+  records; never determine winners by comparing user-submitted codes.
+
+E. Automatic channel campaign announcement
+- After the admin completes campaign setup, the bot publishes one
+  formatted announcement to the configured official channel. It includes
+  all customer-relevant campaign details: title, description, prizes
+  and winner quantities, ticket price, eligibility/participation rules,
+  per-user and total ticket limits, sales start/end, draw date/time,
+  and a bot link/button to view the campaign and buy tickets.
+- Use the existing channel configuration/target where appropriate.
+  The bot must have permission to post in that channel. The admin must
+  be able to preview the announcement before publication.
+- The raffle must not become purchasable until the channel announcement
+  succeeds. Store the channel message ID and publication status so a
+  retry cannot accidentally publish duplicate announcements. If posting
+  fails, retain the campaign as unpublished and provide an admin retry
+  action with a clear error.
+- Campaign announcement is separate from winner notification. No
+  public winner-result post is sent by default; the approved behavior is
+  private notification to winners only.
+
+F. Required raffle data model extensions (Phase 7 implementation)
+- Add a normalized raffle_prizes table to represent multiple distinct
+  prizes and winner quantities, rather than relying only on one opaque
+  prize_json value.
+- Extend raffle_tickets with purchase/idempotency and notification
+  delivery tracking as needed, while preserving one row per ticket and
+  UNIQUE(raffle_id, ticket_number).
+- Extend raffle_winners with a unique winning ticket constraint per raffle,
+  prize mapping, and private notification status/timestamp/error fields.
+- Extend raffles with campaign publication status, channel message ID,
+  preview/publish timestamps and any missing campaign/draw configuration.
+- Add only indexes required for ticket lookup, winner matching, campaign
+  status, and notification retry. Keep test/production separation.
+- D1 schema changes must be delivered as a reviewed migration on the
+  development branch. No production migration or deployment without
+  explicit approval.
+
+G. Cloudflare and reliability constraints
+- Do not add cron jobs, polling, scheduled winner notifications or
+  periodic scans. Perform publication, purchase, draw and notification
+  work only in response to the relevant admin/customer action.
+- Batch D1 mutations and keep Telegram sends outside the database batch.
+  Commit authoritative state first, then send Telegram messages and
+  record delivery outcomes. External send failure must not roll back or
+  duplicate ticket purchases/draws.
+- Bound the number of tickets/prizes processed per action and validate
+  campaign limits to avoid excessive Worker CPU, D1 rows and Telegram
+  API calls. For large result sets, use bounded pagination in admin views.
