@@ -4711,7 +4711,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     await activity(env,id,"points_topup_submitted","id="+requestId+";amount="+d.payment_amount+";points="+d.points_amount);
     const caption="💳 <b>طلب شحن نقاط جديد #"+requestId+"</b>\nالمستخدم: <code>"+esc(id)+"</code>\nالمبلغ: <b>"+fmt(d.payment_amount)+" ل.س</b>\nالنقاط: <b>"+fmt(d.points_amount)+"</b>\nرقم العملية: <code>"+esc(ref)+"</code>\nالحالة: بانتظار مراجعة الإدارة.";
     const ids=getAdminIds(env);
-    await Promise.allSettled(ids.map(aid=>tg(env,"sendPhoto",{chat_id:aid,photo:proof,caption,parse_mode:"HTML",reply_markup:styledKeyboard({inline_keyboard:[[{text:"✅ اعتماد الشحن #"+requestId,callback_data:"adm_ptu_ok_"+requestId},{text:"❌ رفض الطلب #"+requestId,callback_data:"adm_ptu_no_"+requestId}]]})})));
+    await Promise.allSettled(ids.map(aid=>tg(env,"sendPhoto",{chat_id:aid,photo:proof,caption,parse_mode:"HTML",reply_markup:styledKeyboard({inline_keyboard:[[{text:"🔎 مراجعة الطلب #"+requestId,callback_data:"adm_ptu_view_"+requestId}]]})})));
     await send(env,chat,lang==="en"?"✅ <b>Top-up request #"+requestId+" received</b>\nPayment: <b>"+fmt(d.payment_amount)+" SYP</b>\nRequested points: <b>"+fmt(d.points_amount)+"</b>\nReference: <code>"+esc(ref)+"</code>\nPoints will be added after admin review and payment approval.":"✅ <b>تم استلام طلب شحن النقاط رقم #"+requestId+"</b>\nالمبلغ: <b>"+fmt(d.payment_amount)+" ل.س</b>\nالنقاط المطلوبة: <b>"+fmt(d.points_amount)+" نقطة</b>\nرقم العملية: <code>"+esc(ref)+"</code>\nسيتم إضافة النقاط إلى محفظتك بعد مراجعة الدفع وموافقة الإدارة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
     return true;
   }
