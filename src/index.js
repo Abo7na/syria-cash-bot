@@ -483,6 +483,52 @@ const SCHEMA = [
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  UNIQUE(raffle_id, prize_rank)
 )`,
+`CREATE TABLE IF NOT EXISTS raffle_prizes (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ raffle_id INTEGER NOT NULL,
+ prize_rank INTEGER NOT NULL CHECK(prize_rank > 0),
+ title TEXT NOT NULL,
+ description TEXT NOT NULL DEFAULT '',
+ winner_count INTEGER NOT NULL DEFAULT 1 CHECK(winner_count > 0),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(raffle_id, prize_rank)
+)`,
+`CREATE TABLE IF NOT EXISTS raffle_purchases (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ raffle_id INTEGER NOT NULL,
+ telegram_id TEXT NOT NULL,
+ request_key TEXT NOT NULL UNIQUE,
+ ticket_count INTEGER NOT NULL CHECK(ticket_count > 0),
+ unit_price_points INTEGER NOT NULL CHECK(unit_price_points >= 0),
+ total_points INTEGER NOT NULL CHECK(total_points >= 0),
+ ledger_entry_id INTEGER,
+ status TEXT NOT NULL DEFAULT 'pending'
+   CHECK(status IN ('pending','completed','failed','cancelled')),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE TABLE IF NOT EXISTS raffle_participants (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ raffle_id INTEGER NOT NULL,
+ telegram_id TEXT NOT NULL,
+ genuine_ticket_count INTEGER NOT NULL DEFAULT 0
+   CHECK(genuine_ticket_count >= 0),
+ first_purchase_at TEXT,
+ last_purchase_at TEXT,
+ UNIQUE(raffle_id, telegram_id)
+)`,
+`CREATE TABLE IF NOT EXISTS raffle_draws (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ raffle_id INTEGER NOT NULL,
+ selection_method TEXT NOT NULL
+   CHECK(selection_method IN ('random','admin_selected')),
+ eligible_ticket_count INTEGER NOT NULL CHECK(eligible_ticket_count >= 0),
+ winner_count INTEGER NOT NULL CHECK(winner_count > 0),
+ selected_by TEXT,
+ drawn_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ result_hash TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'finalized'
+   CHECK(status IN ('draft','finalized','voided'))
+)`,
 `CREATE TABLE IF NOT EXISTS raffle_audit (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  raffle_id INTEGER NOT NULL,
@@ -499,6 +545,12 @@ const SCHEMA = [
 `CREATE INDEX IF NOT EXISTS idx_raffles_status ON raffles(status, id DESC)`,
 `CREATE INDEX IF NOT EXISTS idx_raffle_tickets_raffle_user ON raffle_tickets(raffle_id, telegram_id)`,
 `CREATE INDEX IF NOT EXISTS idx_raffle_tickets_production ON raffle_tickets(raffle_id, is_test, id)`,
+`CREATE INDEX IF NOT EXISTS idx_raffle_prizes_campaign_rank ON raffle_prizes(raffle_id, prize_rank)`,
+`CREATE INDEX IF NOT EXISTS idx_raffle_purchases_campaign_user ON raffle_purchases(raffle_id, telegram_id, id DESC)`,
+`CREATE INDEX IF NOT EXISTS idx_raffle_purchases_status ON raffle_purchases(raffle_id, status, id)`,
+`CREATE INDEX IF NOT EXISTS idx_raffle_participants_campaign_count ON raffle_participants(raffle_id, genuine_ticket_count DESC)`,
+`CREATE INDEX IF NOT EXISTS idx_raffle_draws_campaign_date ON raffle_draws(raffle_id, drawn_at DESC)`,
+`CREATE UNIQUE INDEX IF NOT EXISTS idx_raffle_draws_one_finalized ON raffle_draws(raffle_id) WHERE status = 'finalized'`,
 `CREATE INDEX IF NOT EXISTS idx_raffle_winners_raffle ON raffle_winners(raffle_id, prize_rank)`,
 `CREATE INDEX IF NOT EXISTS idx_users_banned ON users(is_banned)`
 ];
