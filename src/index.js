@@ -5797,8 +5797,8 @@ async function handleCallback(env, c, publicOrigin) {
     await clearState(env,id);
     const rows=await database(env).prepare("SELECT id,points_amount,payout_amount,payout_currency,status,created_at FROM points_redemptions WHERE telegram_id=? ORDER BY id DESC LIMIT 10").bind(String(id)).all();
     const list=rows.results||[];
-    const statusText={pending:"بانتظار المراجعة",approved:"معتمد — بانتظار الدفع",paid:"مدفوع",rejected:"مرفوض — أُعيدت النقاط",cancelled:"ملغى"};
-    const lines=list.map(x=>"• <b>#"+x.id+"</b> — "+fmt(x.points_amount)+" نقطة ← "+fmt(x.payout_amount)+" "+esc(x.payout_currency)+"\nالحالة: <b>"+esc(statusText[x.status]||x.status)+"</b> | "+esc(x.created_at||""));
+    const statusText=lang==="en"?{pending:"Pending review",approved:"Approved — awaiting payout",paid:"Paid",rejected:"Rejected — points refunded",cancelled:"Cancelled"}:{pending:"بانتظار المراجعة",approved:"معتمد — بانتظار الدفع",paid:"مدفوع",rejected:"مرفوض — أُعيدت النقاط",cancelled:"ملغى"};
+    const lines=list.map(x=>"• <b>#"+x.id+"</b> — "+fmt(x.points_amount)+(lang==="en"?" points → ":" نقطة ← ")+fmt(x.payout_amount)+" "+esc(x.payout_currency)+"\n"+(lang==="en"?"Status: ":"الحالة: ")+"<b>"+esc(statusText[x.status]||x.status)+"</b> | "+esc(x.created_at||""));
     await edit(env,chat,messageId,lang==="en"?"📤 <b>My redemption requests</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.length?lines.join("\n\n"):"No previous redemption requests."):"📤 <b>طلبات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد طلبات استبدال سابقة."),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;
   }
 
