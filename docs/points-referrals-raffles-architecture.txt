@@ -302,3 +302,30 @@ ADDITIONAL APPROVED REQUIREMENTS — 2026-11-24
   redeem the same code only once. The global maximum must be enforced
   atomically under concurrent requests. Admin can enable/disable codes and
   inspect usage. Code creation and redemption are covered in Phase 6.
+
+
+PHASE 4 IMPLEMENTATION NOTE — 2026-11-24
+Implemented on feature/points-referrals-raffles:
+- Sham Cash points top-up reuses the existing points_topups table and unique
+  transaction-reference index; no new table was added.
+- Admin-configurable integer rate: points awarded per 1,000 SYP, plus a
+  separate minimum top-up payment amount in SYP. Both settings default to
+  zero; top-ups remain disabled until configured and explicitly enabled.
+- Customer flow validates the minimum and calculates points server-side,
+  displays a confirmation, collects a normalized Sham Cash transaction
+  reference and a required Telegram photo proof, then creates a pending
+  request. No points are credited at submission.
+- Admin can enable/disable top-ups, configure the rate and minimum, review
+  pending requests, and approve/reject from the existing Telegram admin
+  panel. Admins receive the proof image with review buttons.
+- Approval claims the pending request and performs the balance update,
+  immutable ledger credit with a unique idempotency key, and ledger link
+  inside one D1 batch. Repeated approval is blocked by request status and
+  ledger uniqueness. Rejection does not change points.
+- Customer receives status notification; configuration and review actions
+  are recorded in admin logs.
+- No scheduled jobs, polling, new external services, or new database tables.
+Validation status:
+- JavaScript syntax parsing passed after the implementation changes.
+- Static inspection only; no Worker runtime or D1 integration test has run.
+- Not deployed to Cloudflare and not merged to main.
