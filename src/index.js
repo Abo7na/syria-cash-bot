@@ -7327,35 +7327,139 @@ async function handleCallback(env, c, publicOrigin) {
   if (data.startsWith("adm_feat_tog_")) {
     const key = data.slice("adm_feat_tog_".length);
     if (!FEATURES[key]) return;
-    if(key==="referrals"){
-      const current=(await setting(env,"feat_referrals","0"))==="1",next=current?"0":"1",token=crypto.randomUUID().replace(/-/g,"");
-      await setState(env,id,"admin_referral_toggle_review",{token,current,next});
-      await edit(env,chat,messageId,"⚠️ <b>مراجعة تغيير حالة الإحالات</b>\nالحالة الحالية: <b>"+(current?"مفعّلة":"متوقفة")+"</b>\nالحالة بعد التأكيد: <b>"+(next==="1"?"مفعّلة":"متوقفة")+"</b>\n\nلن يتغير الإعداد قبل التأكيد النهائي.",{inline_keyboard:[[ {text:"✅ تأكيد",callback_data:"adm_ref_toggle_confirm_"+token} ],[ {text:"❌ إلغاء",callback_data:"adm_ref_toggle_cancel_"+token} ]]});
+    if (key === "referrals") {
+      const current = (await setting(env, "feat_referrals", "0")) === "1";
+      const next = current ? "0" : "1";
+      const token = crypto.randomUUID().replace(/-/g, "");
+      await setState(env, id, "admin_referral_toggle_review", { token, current, next });
+      await edit(env, chat, messageId,
+        "⚠️ <b>مراجعة تغيير حالة الإحالات</b>\nالحالة الحالية: <b>" + (current ? "مفعّلة" : "متوقفة") +
+        "</b>\nالحالة بعد التأكيد: <b>" + (next === "1" ? "مفعّلة" : "متوقفة") +
+        "</b>\n\nلن يتغير الإعداد قبل التأكيد النهائي.",
+        { inline_keyboard: [[{ text: "✅ تأكيد", callback_data: "adm_ref_toggle_confirm_" + token }],
+          [{ text: "❌ إلغاء", callback_data: "adm_ref_toggle_cancel_" + token }]] });
       return;
     }
-    const cur = await isFeatureEnabled(env, key);
-    const next = cur ? "0" : "1";
-    await putSetting(env, FEATURES[key][2], next);
-    await log(env, "feature_toggle", `${key}=${next}`);
+    const current = await isFeatureEnabled(env, key);
+    const next = current ? "0" : "1";
+    const token = crypto.randomUUID().replace(/-/g, "");
+    await setState(env, id, "admin_feature_toggle_review", { token, key, current, next });
+    await edit(env, chat, messageId,
+      "⚠️ <b>مراجعة تغيير الميزة</b>\n━━━━━━━━━━━━━━━━━━\nالميزة: <b>" + esc(FEATURES[key][0]) +
+      "</b>\nالحالة الحالية: <b>" + (current ? "مفعّلة" : "متوقفة") +
+      "</b>\nالحالة بعد التأكيد: <b>" + (next === "1" ? "مفعّلة" : "متوقفة") +
+      "</b>\n\nلن يتغير أي إعداد قبل التأكيد النهائي.",
+      { inline_keyboard: [[{ text: "✅ تأكيد التغيير", callback_data: "adm_feat_confirm_" + token }],
+        [{ text: "❌ إلغاء", callback_data: "adm_feat_cancel_" + token }]] });
+    return;
+  }
+
+  if (data.startsWith("adm_feat_cancel_")) {
+    if (!admin) return;
+    const token = data.slice("adm_feat_cancel_".length);
+    const st = await getState(env, id);
+    if (!st || st.state !== "admin_feature_toggle_review" || st.data?.token !== token) return;
+    await clearState(env, id);
     const view = await adminFeaturesView(env);
-    await edit(env, chat, messageId, view.text, view.keyboard);
+    await edit(env, chat, messageId, "تم إلغاء التغيير. لم تتغير حالة الميزة.\n\n" + view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_feat_confirm_")) {
+    if (!admin) return;
+    const token = data.slice("adm_feat_confirm_".length);
+    const st = await getState(env, id);
+    const key = st?.data?.key;
+    if (!st || st.state !== "admin_feature_toggle_review" || st.data?.token !== token ||
+        !key || !FEATURES[key] || key === "referrals") {
+      await edit(env, chat, messageId, "⚠️ انتهت صلاحية التأكيد أو أن الزر قديم. افتح لوحة الميزات وابدأ من جديد.",
+        { inline_keyboard: [[{ text: "⬅️ لوحة الميزات", callback_data: "adm_features" }]] });
+      return;
+    }
+    const current = await isFeatureEnabled(env, key);
+    const next = String(st.data?.next);
+    if (current !== Boolean(st.data?.current) || !["0", "1"].includes(next) ||
+        next === (current ? "1" : "0")) {
+      await clearState(env, id);
+      await edit(env, chat, messageId, "⚠️ تغيرت حالة الميزة أو بيانات التأكيد غير صالحة. لم يتم تطبيق أي تغيير.",
+        { inline_keyboard: [[{ text: "⬅️ لوحة الميزات", callback_data: "adm_features" }]] });
+      return;
+    }
+    await putSetting(env, FEATURES[key][2], next);
+    await clearState(env, id);
+    await log(env, "feature_toggle", key + "=" + next + ";admin=" + id);
+    const view = await adminFeaturesView(env);
+    await edit(env, chat, messageId, "✅ تم تحديث حالة الميزة.\n\n" + view.text, view.keyboard);
     return;
   }
 
   if (data === "adm_feat_all_1" || data === "adm_feat_all_0") {
+    if (!admin) return;
     const next = data.endsWith("_1") ? "1" : "0";
-    await database(env).batch(
-      Object.keys(FEATURES).filter(k => k !== "referrals").map(k =>
-        database(env).prepare(`
-          INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
-          ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
-        `).bind(FEATURES[k][2], next, now())
-      )
-    );
-    SETTINGS_CACHE.clear();
-    await log(env, "feature_toggle_all", `all=${next}`);
+    const keys = Object.keys(FEATURES).filter(k => k !== "referrals");
+    const snapshot = {};
+    for (const key of keys) snapshot[key] = await isFeatureEnabled(env, key);
+    const enabledCount = Object.values(snapshot).filter(Boolean).length;
+    const disabledCount = keys.length - enabledCount;
+    const token = crypto.randomUUID().replace(/-/g, "");
+    await setState(env, id, "admin_feature_bulk_review", { token, next, snapshot });
+    await edit(env, chat, messageId,
+      "⚠️ <b>مراجعة التغيير الجماعي للميزات</b>\n━━━━━━━━━━━━━━━━━━\nعدد الميزات: <b>" + keys.length +
+      "</b>\nالمفعّلة حالياً: <b>" + enabledCount + "</b>\nالمتوقفة حالياً: <b>" + disabledCount +
+      "</b>\nالحالة بعد التأكيد: <b>" + (next === "1" ? "تفعيل جميع الميزات المشمولة" : "تعطيل جميع الميزات المشمولة") +
+      "</b>\n\nالإحالات مستثناة وتبقى تحت إعداداتها المستقلة. لن يتغير شيء قبل التأكيد النهائي.",
+      { inline_keyboard: [[{ text: "✅ تأكيد التغيير الجماعي", callback_data: "adm_feat_all_confirm_" + token }],
+        [{ text: "❌ إلغاء", callback_data: "adm_feat_all_cancel_" + token }]] });
+    return;
+  }
+
+  if (data.startsWith("adm_feat_all_cancel_")) {
+    if (!admin) return;
+    const token = data.slice("adm_feat_all_cancel_".length);
+    const st = await getState(env, id);
+    if (!st || st.state !== "admin_feature_bulk_review" || st.data?.token !== token) return;
+    await clearState(env, id);
     const view = await adminFeaturesView(env);
-    await edit(env, chat, messageId, view.text, view.keyboard);
+    await edit(env, chat, messageId, "تم إلغاء التغيير الجماعي. لم تتغير أي ميزة.\n\n" + view.text, view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_feat_all_confirm_")) {
+    if (!admin) return;
+    const token = data.slice("adm_feat_all_confirm_".length);
+    const st = await getState(env, id);
+    if (!st || st.state !== "admin_feature_bulk_review" || st.data?.token !== token) {
+      await edit(env, chat, messageId, "⚠️ انتهت صلاحية التأكيد أو أن الزر قديم. لم يتم تغيير أي ميزة.",
+        { inline_keyboard: [[{ text: "⬅️ لوحة الميزات", callback_data: "adm_features" }]] });
+      return;
+    }
+    const next = String(st.data?.next);
+    const snapshot = st.data?.snapshot;
+    const keys = Object.keys(FEATURES).filter(k => k !== "referrals");
+    if (!["0", "1"].includes(next) || !snapshot || keys.some(k => typeof snapshot[k] !== "boolean")) {
+      await clearState(env, id);
+      await edit(env, chat, messageId, "⚠️ بيانات المراجعة غير صالحة. لم يتم تغيير أي ميزة.",
+        { inline_keyboard: [[{ text: "⬅️ لوحة الميزات", callback_data: "adm_features" }]] });
+      return;
+    }
+    for (const key of keys) {
+      if ((await isFeatureEnabled(env, key)) !== snapshot[key]) {
+        await clearState(env, id);
+        await edit(env, chat, messageId, "⚠️ تغيرت حالة إحدى الميزات منذ بدء المراجعة. لم يتم تطبيق التغيير الجماعي؛ ابدأ من جديد.",
+          { inline_keyboard: [[{ text: "⬅️ لوحة الميزات", callback_data: "adm_features" }]] });
+        return;
+      }
+    }
+    await database(env).batch(keys.map(key =>
+      database(env).prepare(
+        "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at"
+      ).bind(FEATURES[key][2], next, now())
+    ));
+    SETTINGS_CACHE.clear();
+    await clearState(env, id);
+    await log(env, "feature_toggle_all", "all=" + next + ";count=" + keys.length + ";admin=" + id);
+    const view = await adminFeaturesView(env);
+    await edit(env, chat, messageId, "✅ تم تطبيق التغيير الجماعي على الميزات المشمولة.\n\n" + view.text, view.keyboard);
     return;
   }
 
