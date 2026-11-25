@@ -8331,7 +8331,7 @@ async function handleCallback(env, c, publicOrigin) {
   const rwfBack=data.match(/^adm_rwf_back_(title|description|price|total|per_user|starts|ends|channel|mode|prizes|prize_rank|prize_title|prize_type|prize_description)$/);
   if(rwfBack){
     if(!admin)return;const st=await getState(env,id);if(!st||!st.state.startsWith("admin_raffle_wizard_"))return;
-    const current=st.state.slice("admin_raffle_wizard_".length),target=rwfBack[1],allowed={description:["title"],price:["description"],total:["price"],per_user:["total"],starts:["per_user"],ends:["starts"],channel:["ends"],mode:["channel"],prize_rank:["prizes"],prize_title:["prize_rank"],prize_type:["prize_title"],prize_description:["prize_title"],prize_count:["prize_description"],prizes:["mode"],review:["prizes"]};
+    const current=st.state.slice("admin_raffle_wizard_".length),target=rwfBack[1],allowed={description:["title"],price:["description"],total:["price"],per_user:["total"],starts:["per_user"],ends:["starts"],channel:["ends"],mode:["channel"],prize_rank:["prizes"],prize_title:["prize_rank"],prize_type:["prize_title"],prize_description:["prize_type"],prize_count:["prize_description"],prizes:["mode"],review:["prizes"]};
     if(!(allowed[current]||[]).includes(target))return;const d=st.data||{};await setState(env,id,"admin_raffle_wizard_"+target,d);const v=raffleWizardView(target,d);await edit(env,chat,messageId,v.text,v.keyboard);return;
   }
   const rwfEdit=data.match(/^adm_rwf_edit_(title|description|price|total|per_user|starts|ends|channel|mode|prizes)$/);
