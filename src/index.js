@@ -2400,6 +2400,7 @@ function marketHubKeyboard(lang = "ar", flags = {}) {
   const items = [];
   if (flags.rates) items.push({ text: en ? "💱 Main currency rates" : "💱 أسعار العملات الرئيسية", callback_data: "rates" });
   if (flags.gold) items.push({ text: en ? "🥇 Gold prices" : "🥇 أسعار الذهب", callback_data: "gold" });
+  if (flags.allrates) items.push({ text: en ? "🌍 More currencies" : "🌍 باقي العملات", callback_data: "allrates" });
 
   const rows = [];
   for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
@@ -2433,7 +2434,6 @@ async function botsHubKeyboard(env, lang = "ar") {
   const items = [];
   if (flags.make_bot) items.push({ text: en ? "🤖 Order custom bot" : "🤖 اطلب صناعة بوت", callback_data: "make_bot" });
   if (flags.my_bots) items.push({ text: en ? "📂 My bots" : "📂 بوتاتي", callback_data: "my_bots" });
-  if (flags.allrates) items.push({ text: en ? "🌍 More currencies" : "🌍 باقي العملات", callback_data: "allrates" });
   const rows = [];
   for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
   rows.push(...bar.inline_keyboard);
