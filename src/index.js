@@ -8594,6 +8594,15 @@ async function handleCallback(env, c, publicOrigin) {
     ];
     await edit(env,chat,messageId,"🛠 <b>تعديل بيانات المسابقة #"+rid+"</b>\nاختر حقلاً واحداً في كل مرة. التذاكر والمشتريات السابقة محفوظة، والسعر الجديد يطبق على المشتريات القادمة.",{inline_keyboard:rows});return;
   }
+  const uniqueWinnersToggle=data.match(/^adm_raffle_unique_winners_(\d+)$/);
+  if(uniqueWinnersToggle){
+    if(!admin)return;const rid=Number(uniqueWinnersToggle[1]),row=await database(env).prepare("SELECT status,prevent_repeat_winners FROM raffles WHERE id=?").bind(rid).first();
+    if(!row||!["draft","published"].includes(row.status)||await raffleHasFinalDraw(env,rid)){await edit(env,chat,messageId,"⚠️ لا يمكن تغيير إعداد الفائزين بعد تثبيت السحب.",(await raffleCampaignView(env,rid))?.keyboard);return;}
+    const next=Number(row.prevent_repeat_winners??1)===1?0:1;
+    await database(env).prepare("UPDATE raffles SET prevent_repeat_winners=? WHERE id=? AND status IN ('draft','published') AND NOT EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized')").bind(next,rid,rid).run();
+    await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"unique_winner_setting_updated",JSON.stringify({enabled:next})).run();
+    const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"✅ تم "+(next?"تفعيل منع تكرار الفائزين. لن يفوز المشترك بأكثر من جائزة واحدة.":"إيقاف منع تكرار الفائزين. يمكن للمشترك الفوز بأكثر من جائزة.")+"\n\n"+v.text,v.keyboard);return;
+  }
   const editField=data.match(/^adm_raffle_edit_(title|description|price|total|per_user|channel)_(\d+)$/);
   if(editField){
     if(!admin)return;const field=editField[1],rid=Number(editField[2]),r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();
