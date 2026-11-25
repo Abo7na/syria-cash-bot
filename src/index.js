@@ -2761,7 +2761,7 @@ async function sendRaffleWinnerNotifications(env,raffleId,limit=10) {
 
 function raffleAdminFilterMenu(d={}) {
  const f=d.filters||{};
- const labels={date:{all:"الكل",today:"اليوم",7d:"آخر 7 أيام",30d:"آخر 30 يوماً",range:(f.date_from||"")+" إلى "+(f.date_to||"")},draw:{all:"الكل",drawn:"تم السحب",not_drawn:"لم يتم السحب"},delivery:{all:"الكل",pending_claim:"بانتظار المطالبة",claim_submitted:"مطالبة مرسلة",processing:"قيد التجهيز",ready:"جاهزة",delivered:"تم التسليم",rejected:"مرفوضة",cancelled:"ملغاة"},type:{all:"الكل",digital:"رقمية",physical:"مادية",points:"نقاط",cash:"نقدية"}};
+ const labels={date:{all:"الكل",today:"اليوم","7d":"آخر 7 أيام","30d":"آخر 30 يوماً",range:(f.date_from||"")+" إلى "+(f.date_to||"")},draw:{all:"الكل",drawn:"تم السحب",not_drawn:"لم يتم السحب"},delivery:{all:"الكل",pending_claim:"بانتظار المطالبة",claim_submitted:"مطالبة مرسلة",processing:"قيد التجهيز",ready:"جاهزة",delivered:"تم التسليم",rejected:"مرفوضة",cancelled:"ملغاة"},type:{all:"الكل",digital:"رقمية",physical:"مادية",points:"نقاط",cash:"نقدية"}};
  const rows=[
   [{text:"📅 التاريخ: "+(labels.date[f.date||"all"]||"الكل"),callback_data:"adm_rf_date"}],
   [{text:"🎲 السحب: "+(labels.draw[f.draw||"all"]||"الكل"),callback_data:"adm_rf_draw"}],
