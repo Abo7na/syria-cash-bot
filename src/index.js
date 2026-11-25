@@ -2820,7 +2820,7 @@ function rafflePickerLocalIso(dateText,hour,minute) {
 }
 function rafflePickerLabel(iso){return new Intl.DateTimeFormat("ar-SY",{timeZone:SYRIA_TZ,year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(iso))+" (توقيت سوريا)";}
 function parseRaffleManualDateTime(input){
-  const value=normalizeDigits(String(input||"").trim()).replace(/\\s+/g," ").toUpperCase();
+  const value=normalizeDigits(String(input||"").trim()).replace(/ +/g," ").toUpperCase();
   let match=value.match(/^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{1,2}):([0-9]{2}) (AM|PM)$/);
   let ys,ms,ds,hs,mins,meridiem;
   if(match){[,ys,ms,ds,hs,mins,meridiem]=match;}
