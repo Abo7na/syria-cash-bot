@@ -2554,6 +2554,17 @@ async function createRaffleTicketPurchase(env,userId,raffleId,count,requestKey) 
 
 
 
+function winnerPrizeEntitlementStatements(env,raffleId,stamp,ticketId,telegramId) {
+  const drawSql="(SELECT id FROM raffle_draws WHERE raffle_id=? AND drawn_at=? AND status='draft' ORDER BY id DESC LIMIT 1)";
+  const winnerFilter="w.draw_id="+drawSql+" AND w.ticket_id=? AND w.telegram_id=?";
+  return [
+    database(env).prepare("INSERT OR IGNORE INTO winner_prize_entitlements(winner_id,raffle_id,prize_id,telegram_id,prize_type,title_snapshot,description_snapshot,points_amount,cash_amount_minor,cash_currency,status) SELECT w.id,w.raffle_id,w.prize_id,w.telegram_id,p.prize_type,p.title,p.description,p.award_points,p.cash_amount_minor,p.cash_currency,CASE WHEN p.prize_type='points' THEN 'delivered' ELSE 'pending_claim' END FROM raffle_winners w JOIN raffle_prizes p ON p.id=w.prize_id WHERE "+winnerFilter).bind(raffleId,stamp,ticketId,String(telegramId)),
+    database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id,cached_balance,updated_at) SELECT ?,0,? WHERE EXISTS(SELECT 1 FROM raffle_winners w JOIN raffle_prizes p ON p.id=w.prize_id WHERE "+winnerFilter+" AND p.prize_type='points' AND p.award_points>0)").bind(String(telegramId),stamp,raffleId,stamp,ticketId,String(telegramId)),
+    database(env).prepare("INSERT OR IGNORE INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,admin_reason,admin_id,idempotency_key,created_at) SELECT w.telegram_id,p.award_points,'credit','raffle_prize_points','raffle_winner',CAST(w.id AS TEXT),'جائزة نقاط من المسابقة','','','raffle_prize_points:'||w.id,? FROM raffle_winners w JOIN raffle_prizes p ON p.id=w.prize_id WHERE "+winnerFilter+" AND p.prize_type='points' AND p.award_points>0").bind(stamp,raffleId,stamp,ticketId,String(telegramId)),
+    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+(SELECT amount_signed FROM points_ledger WHERE idempotency_key=(SELECT 'raffle_prize_points:'||w.id FROM raffle_winners w WHERE "+winnerFilter+")),updated_at=? WHERE telegram_id=? AND changes()=1 AND EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key=(SELECT 'raffle_prize_points:'||w.id FROM raffle_winners w WHERE "+winnerFilter+"))").bind(raffleId,stamp,ticketId,String(telegramId),stamp,String(telegramId),raffleId,stamp,ticketId,String(telegramId))
+  ];
+}
+
 async function executeRaffleAdminDraw(env,adminId,raffleId,winners) {
   const rid=Number(raffleId),stamp=now();
   const raffle=await database(env).prepare("SELECT status,mode,ends_at FROM raffles WHERE id=?").bind(rid).first();
@@ -2572,7 +2583,10 @@ async function executeRaffleAdminDraw(env,adminId,raffleId,winners) {
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
   const hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
   const stmts=[database(env).prepare("INSERT INTO raffle_draws(raffle_id,selection_method,eligible_ticket_count,winner_count,selected_by,drawn_at,result_hash,status) SELECT ?,'admin_selected',(SELECT COUNT(*) FROM raffle_tickets WHERE raffle_id=? AND is_test=0 AND ticket_type='paid'),?,?,?,?,'draft' WHERE EXISTS(SELECT 1 FROM raffles WHERE id=? AND status='published' AND mode='admin_selected' AND ends_at<=? AND NOT EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized'))").bind(rid,rid,winners.length,String(adminId),stamp,hash,rid,stamp,rid)];
-  for(const w of winners)stmts.push(database(env).prepare("INSERT INTO raffle_winners(raffle_id,telegram_id,ticket_id,prize_rank,selection_method,prize_id,draw_id,notification_status,created_at) SELECT ?,?,?,?,'admin_selected',?,(SELECT id FROM raffle_draws WHERE raffle_id=? AND status='draft' AND drawn_at=? ORDER BY id DESC LIMIT 1),'pending',? WHERE EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='draft' AND drawn_at=?)").bind(rid,String(w.telegramId),Number(w.ticketId),Number(w.prizeRank),Number(w.prizeId),rid,stamp,stamp,rid,stamp));
+  for(const w of winners){
+    stmts.push(database(env).prepare("INSERT INTO raffle_winners(raffle_id,telegram_id,ticket_id,prize_rank,selection_method,prize_id,draw_id,notification_status,created_at) SELECT ?,?,?,?,'admin_selected',?,(SELECT id FROM raffle_draws WHERE raffle_id=? AND status='draft' AND drawn_at=? ORDER BY id DESC LIMIT 1),'pending',? WHERE EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='draft' AND drawn_at=?)").bind(rid,String(w.telegramId),Number(w.ticketId),Number(w.prizeRank),Number(w.prizeId),rid,stamp,stamp,rid,stamp));
+    stmts.push(...winnerPrizeEntitlementStatements(env,rid,stamp,Number(w.ticketId),String(w.telegramId)));
+  }
   stmts.push(database(env).prepare("UPDATE raffle_draws SET status='finalized' WHERE raffle_id=? AND status='draft' AND drawn_at=? AND (SELECT COUNT(*) FROM raffle_winners WHERE draw_id=raffle_draws.id)=?").bind(rid,stamp,winners.length));
   stmts.push(database(env).prepare("UPDATE raffles SET status='drawn',drawn_at=? WHERE id=? AND status='published' AND changes()=1 AND EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized' AND drawn_at=?)").bind(stamp,rid,rid,stamp));
   try{await database(env).batch(stmts);}catch(e){await log(env,"raffle_admin_draw_failed","raffle_id="+rid+";admin="+adminId+";error="+String(e?.message||e).slice(0,160)).catch(()=>{});return {ok:false,error:"تعذر تثبيت التحديد الإداري. راجع سجل المسابقة."};}
@@ -2614,7 +2628,10 @@ async function executeRaffleRandomDraw(env,adminId,raffleId) {
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
   const hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
   const stmts=[database(env).prepare("INSERT INTO raffle_draws(raffle_id,selection_method,eligible_ticket_count,winner_count,selected_by,drawn_at,result_hash,status) SELECT ?,'random',?,?,?,?,?,'draft' WHERE EXISTS(SELECT 1 FROM raffles WHERE id=? AND status='published' AND mode='random' AND ends_at<=? AND NOT EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized'))").bind(rid,eligible,winnerCount,String(adminId),stamp,hash,rid,stamp,rid)];
-  for(const w of selected) stmts.push(database(env).prepare("INSERT INTO raffle_winners(raffle_id,telegram_id,ticket_id,prize_rank,selection_method,prize_id,draw_id,notification_status,created_at) SELECT ?,?,?,?,'random',?,(SELECT id FROM raffle_draws WHERE raffle_id=? AND status='draft' AND drawn_at=? ORDER BY id DESC LIMIT 1),'pending',? WHERE EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='draft' AND drawn_at=?)").bind(rid,w.telegramId,w.ticketId,w.prizeRank,w.prizeId,rid,stamp,stamp,rid,stamp));
+  for(const w of selected){
+    stmts.push(database(env).prepare("INSERT INTO raffle_winners(raffle_id,telegram_id,ticket_id,prize_rank,selection_method,prize_id,draw_id,notification_status,created_at) SELECT ?,?,?,?,'random',?,(SELECT id FROM raffle_draws WHERE raffle_id=? AND status='draft' AND drawn_at=? ORDER BY id DESC LIMIT 1),'pending',? WHERE EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='draft' AND drawn_at=?)").bind(rid,w.telegramId,w.ticketId,w.prizeRank,w.prizeId,rid,stamp,stamp,rid,stamp));
+    stmts.push(...winnerPrizeEntitlementStatements(env,rid,stamp,w.ticketId,w.telegramId));
+  }
   stmts.push(database(env).prepare("UPDATE raffle_draws SET status='finalized' WHERE raffle_id=? AND status='draft' AND drawn_at=? AND (SELECT COUNT(*) FROM raffle_winners WHERE draw_id=raffle_draws.id)=?").bind(rid,stamp,winnerCount));
   stmts.push(database(env).prepare("UPDATE raffles SET status='drawn',drawn_at=? WHERE id=? AND status='published' AND changes()=1 AND EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized' AND drawn_at=?)").bind(stamp,rid,rid,stamp));
   try{await database(env).batch(stmts);}catch(e){await log(env,"raffle_draw_failed","raffle_id="+rid+";admin="+adminId+";error="+String(e?.message||e).slice(0,180)).catch(()=>{});return {ok:false,error:"تعذر تثبيت نتيجة السحب. لم يتم اعتماد نتيجة بديلة."};}
