@@ -5117,7 +5117,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       price:{column:"ticket_price_points",label:"سعر التذكرة",parse:v=>Number(normalizeDigits(v)),valid:v=>Number.isSafeInteger(v)&&v>0&&v<=1e12},
       total:{column:"max_tickets_total",label:"الحد الإجمالي",parse:v=>Number(normalizeDigits(v)),valid:v=>Number.isSafeInteger(v)&&v>=1&&v<=1e6},
       per_user:{column:"max_tickets_per_user",label:"حد اللاعب",parse:v=>Number(normalizeDigits(v)),valid:v=>Number.isSafeInteger(v)&&v>=1&&v<=1e6},
-      channel:{column:"channel_id",label:"القناة",max:80,valid:v=>/^@[A-Za-z0-9_]{5,32}$/.test(v)||/^-100\\d{6,}$/.test(v)}
+      channel:{column:"channel_id",label:"القناة",max:80,valid:v=>/^@[A-Za-z0-9_]{5,32}$/.test(v)||/^-100\d{6,}$/.test(v)}
     }[field];
     if(!cfg){await clearState(env,id);return true;}
     const parsed=cfg.parse?cfg.parse(value):value;
@@ -8482,7 +8482,7 @@ async function handleCallback(env, c, publicOrigin) {
     await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"draft_created","prizes="+prizes.length+";mode="+d.mode).run().catch(()=>{});
     const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"✅ أُنشئت المسابقة كمسودة #"+rid+". لم يُنشر إعلان ولم تُفتح المبيعات.\n\n"+v.text,v.keyboard);return;
   }
-  const editMenu=data.match(/^adm_raffle_edit_menu_(\\d+)$/);
+  const editMenu=data.match(/^adm_raffle_edit_menu_(\d+)$/);
   if(editMenu){
     if(!admin)return;const rid=Number(editMenu[1]),r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();
     if(!r||!["draft","published"].includes(r.status)||await raffleHasFinalDraw(env,rid)){await edit(env,chat,messageId,"⚠️ التعديل متاح قبل تثبيت السحب فقط.",(await raffleCampaignView(env,rid))?.keyboard);return;}
@@ -8494,7 +8494,7 @@ async function handleCallback(env, c, publicOrigin) {
     ];
     await edit(env,chat,messageId,"🛠 <b>تعديل بيانات المسابقة #"+rid+"</b>\nاختر حقلاً واحداً في كل مرة. التذاكر والمشتريات السابقة محفوظة، والسعر الجديد يطبق على المشتريات القادمة.",{inline_keyboard:rows});return;
   }
-  const editField=data.match(/^adm_raffle_edit_(title|description|price|total|per_user|channel)_(\\d+)$/);
+  const editField=data.match(/^adm_raffle_edit_(title|description|price|total|per_user|channel)_(\d+)$/);
   if(editField){
     if(!admin)return;const field=editField[1],rid=Number(editField[2]),r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();
     if(!r||!["draft","published"].includes(r.status)||await raffleHasFinalDraw(env,rid))return;
@@ -8502,9 +8502,9 @@ async function handleCallback(env, c, publicOrigin) {
     await setState(env,id,"admin_raffle_edit_field",{raffle_id:rid,field});
     await edit(env,chat,messageId,"✏️ <b>تعديل "+labels[field]+"</b>\nأرسل القيمة الجديدة فقط. لن تتغير سجلات التذاكر والمشتريات السابقة.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_raffle_edit_cancel_"+rid}]]});return;
   }
-  const editCancel=data.match(/^adm_raffle_edit_cancel_(\\d+)$/);
+  const editCancel=data.match(/^adm_raffle_edit_cancel_(\d+)$/);
   if(editCancel){if(!admin)return;await clearState(env,id);const v=await raffleCampaignView(env,Number(editCancel[1]));await edit(env,chat,messageId,"تم إلغاء التعديل دون تغيير.\n\n"+(v?.text||""),v?.keyboard);return;}
-  const visMenu=data.match(/^adm_raffle_visibility_menu_(\\d+)$/);
+  const visMenu=data.match(/^adm_raffle_visibility_menu_(\d+)$/);
   if(visMenu){
     if(!admin)return;const rid=Number(visMenu[1]),r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();
     if(!r||!["draft","published"].includes(r.status)||await raffleHasFinalDraw(env,rid))return;
