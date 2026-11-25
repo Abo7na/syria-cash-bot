@@ -8583,12 +8583,13 @@ async function handleCallback(env, c, publicOrigin) {
   }
   const editMenu=data.match(/^adm_raffle_edit_menu_(\d+)$/);
   if(editMenu){
-    if(!admin)return;const rid=Number(editMenu[1]),r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();
+    if(!admin)return;const rid=Number(editMenu[1]),r=await database(env).prepare("SELECT status,prevent_repeat_winners FROM raffles WHERE id=?").bind(rid).first();
     if(!r||!["draft","published"].includes(r.status)||await raffleHasFinalDraw(env,rid)){await edit(env,chat,messageId,"⚠️ التعديل متاح قبل تثبيت السحب فقط.",(await raffleCampaignView(env,rid))?.keyboard);return;}
     const rows=[
       [{text:"✏️ العنوان",callback_data:"adm_raffle_edit_title_"+rid},{text:"✏️ الوصف",callback_data:"adm_raffle_edit_description_"+rid}],
       [{text:"✏️ سعر التذكرة",callback_data:"adm_raffle_edit_price_"+rid},{text:"✏️ الحد الإجمالي",callback_data:"adm_raffle_edit_total_"+rid}],
       [{text:"✏️ حد اللاعب",callback_data:"adm_raffle_edit_per_user_"+rid},...(r.status==="draft"?[{text:"✏️ قناة الإعلان",callback_data:"adm_raffle_edit_channel_"+rid}]:[])],
+      [{text:(Number(r.prevent_repeat_winners??1)===1?"🟢 منع تكرار الفائز: مفعّل":"🔴 منع تكرار الفائز: متوقف"),callback_data:"adm_raffle_unique_winners_"+rid}],
       [{text:"⬅️ رجوع",callback_data:"adm_raffle_view_"+rid}]
     ];
     await edit(env,chat,messageId,"🛠 <b>تعديل بيانات المسابقة #"+rid+"</b>\nاختر حقلاً واحداً في كل مرة. التذاكر والمشتريات السابقة محفوظة، والسعر الجديد يطبق على المشتريات القادمة.",{inline_keyboard:rows});return;
