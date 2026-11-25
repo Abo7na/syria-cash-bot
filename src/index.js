@@ -5110,7 +5110,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
   if(st.state==="admin_raffle_edit_field" && admin && text){
     const d=st.data||{},rid=Number(d.raffle_id),field=String(d.field||""),value=String(text).trim();
     const row=await database(env).prepare("SELECT * FROM raffles WHERE id=?").bind(rid).first();
-    if(!row||!["draft","published"].includes(row.status)||await raffleHasFinalDraw(env,rid)){await clearState(env,id);await send(env,chat,"⚠️ لا يمكن تعديل هذه المسابقة بعد تثبيت السحب أو تغيير حالتها.");return true;}
+    if(!row||!["draft","published"].includes(row.status)||await raffleHasFinalDraw(env,rid)||(row.status==="published"&&field==="channel")){await clearState(env,id);await send(env,chat,"⚠️ لا يمكن تعديل هذه المسابقة بعد تثبيت السحب، ولا يمكن نقل إعلان منشور إلى قناة أخرى من هذه الشاشة.");return true;}
     const cfg={
       title:{column:"title",label:"العنوان",max:120,valid:v=>!!v},
       description:{column:"description",label:"الوصف",max:800,valid:v=>v.length<=800},
@@ -8489,7 +8489,7 @@ async function handleCallback(env, c, publicOrigin) {
     const rows=[
       [{text:"✏️ العنوان",callback_data:"adm_raffle_edit_title_"+rid},{text:"✏️ الوصف",callback_data:"adm_raffle_edit_description_"+rid}],
       [{text:"✏️ سعر التذكرة",callback_data:"adm_raffle_edit_price_"+rid},{text:"✏️ الحد الإجمالي",callback_data:"adm_raffle_edit_total_"+rid}],
-      [{text:"✏️ حد اللاعب",callback_data:"adm_raffle_edit_per_user_"+rid},{text:"✏️ قناة الإعلان",callback_data:"adm_raffle_edit_channel_"+rid}],
+      [{text:"✏️ حد اللاعب",callback_data:"adm_raffle_edit_per_user_"+rid},...(r.status==="draft"?[{text:"✏️ قناة الإعلان",callback_data:"adm_raffle_edit_channel_"+rid}]:[])],
       [{text:"⬅️ رجوع",callback_data:"adm_raffle_view_"+rid}]
     ];
     await edit(env,chat,messageId,"🛠 <b>تعديل بيانات المسابقة #"+rid+"</b>\nاختر حقلاً واحداً في كل مرة. التذاكر والمشتريات السابقة محفوظة، والسعر الجديد يطبق على المشتريات القادمة.",{inline_keyboard:rows});return;
