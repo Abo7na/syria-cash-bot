@@ -2752,6 +2752,10 @@ async function raffleAdminView(env) {
   rows.push([{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]);
   return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
 }
+async function raffleAnnouncementKeyboard(env,raffle){
+ const cfg=raffleAnnouncementConfig(raffle);
+ return styledKeyboard({inline_keyboard:cfg.visibility.cta?[ [{text:"🎟 فتح البوت",url:await botLink(env)}] ]:[]});
+}
 async function refreshRaffleAnnouncement(env, raffleId) {
   const view=await raffleCampaignView(env,raffleId);
   if(!view?.raffle || view.raffle.status!=="published" || !view.raffle.channel_id || !Number(view.raffle.channel_message_id||0)) return {ok:false};
