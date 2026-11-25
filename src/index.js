@@ -2802,7 +2802,7 @@ async function raffleCampaignView(env, raffleId) {
     const existing=await database(env).prepare("SELECT id FROM raffle_draws WHERE raffle_id=? AND status='finalized' LIMIT 1").bind(raffleId).first();
     if(!existing) rows.push([{text:"🎲 تنفيذ السحب العشوائي",callback_data:"adm_raffle_draw_start_"+raffleId,style:"success"}]);
   }
-  if(raffle.status==="drawn"){
+  if(raffle.status==="drawn"||raffle.status==="archived"){
     const notificationStats=await database(env).prepare("SELECT SUM(CASE WHEN notification_status='sent' THEN 1 ELSE 0 END) AS sent,SUM(CASE WHEN notification_status IN ('pending','failed') THEN 1 ELSE 0 END) AS remaining FROM raffle_winners WHERE raffle_id=?").bind(raffleId).first();
     text+="\n📨 إشعارات الفائزين: <b>"+fmt(notificationStats?.sent||0)+" مرسلة</b> | <b>"+fmt(notificationStats?.remaining||0)+" متبقية</b>\n";
     if(Number(notificationStats?.remaining||0)>0) rows.push([{text:"📨 إرسال/إعادة محاولة إشعارات الفائزين",callback_data:"adm_raffle_notify_"+raffleId}]);
