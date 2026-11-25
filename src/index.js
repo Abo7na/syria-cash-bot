@@ -5337,8 +5337,21 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
 
 
   if(st.state==="points_promo_redeem_input" && text){
+    const retryKeyboard={inline_keyboard:[
+      [{text:lang==="en"?"Try again":"إعادة المحاولة",callback_data:"points_promo_start"}],
+      [{text:lang==="en"?"My points":"محفظة النقاط",callback_data:"my_points"}]
+    ]};
+    let res;
+    try {
+      res=await redeemPointsPromoCode(env,id,text);
+    } catch(e) {
+      console.error("Points promo redemption failed", {user_id:String(id),error:String(e?.message||e).slice(0,240)});
+      await send(env,chat,lang==="en"
+        ?"⚠️ We couldn't process this code due to a temporary error. Your code entry is still active; please try again."
+        :"⚠️ تعذر معالجة الكود بسبب خطأ مؤقت. لم ننهِ جلسة الإدخال؛ أعد إرسال الكود للمحاولة مرة أخرى.",retryKeyboard);
+      return true;
+    }
     await clearState(env,id);
-    const res=await redeemPointsPromoCode(env,id,text);
     if(res.ok){
       await send(env,chat,lang==="en"?"🎉 <b>Promo code redeemed!</b>\n⭐ <b>"+fmt(res.points)+" points</b> have been added to your wallet.":"🎉 <b>تم تفعيل الكود بنجاح!</b>\n⭐ تمت إضافة <b>"+fmt(res.points)+" نقطة</b> إلى محفظتك.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
     }else{
@@ -6456,7 +6469,7 @@ async function redeemPointsPromoCode(env,userId,rawCode) {
   if(existing?.ledger_entry_id) {
     const awarded=Number(result?.[1]?.meta?.changes||0)===1;
     if(awarded) {
-      await log(env,"points_promo_redeemed","code_id="+codeId+";user="+uid+";points="+Number(existing.reward_points));
+      await log(env,"points_promo_redeemed","code_id="+codeId+";user="+uid+";points="+Number(existing.reward_points)).catch(e=>console.error("Promo redemption audit log failed",String(e?.message||e).slice(0,180)));
       return {ok:true,points:Number(existing.reward_points),already:false};
     }
     return {ok:false,error:"لقد استخدمت هذا الكود مسبقاً. لا يمكن استخدام الكود نفسه أكثر من مرة."};
