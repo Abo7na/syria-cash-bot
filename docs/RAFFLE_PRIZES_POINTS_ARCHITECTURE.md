@@ -274,3 +274,44 @@ This is a communication and handoff convention for assistant-to-owner instructio
 - Convert the combined local wall-clock date/time using `Asia/Damascus` and store UTC ISO timestamps.
 - Validate that sale end is strictly after sale start. Invalid input must retain the current wizard stage and allow correction.
 - Include an explicit cancel-manual-entry action and preserve the existing calendar picker as fallback.
+
+## 17. Published raffle editing and full announcement controls
+
+### 17.1 Editing published raffles before the draw
+
+- Add an explicit Edit raffle admin section for draft and published raffles, provided no finalized draw exists.
+- Use the same step-by-step Telegram wizard pattern as raffle creation: one field per step, with Back, Cancel, Retry, Review, and Confirm.
+- Editable fields: title and description; ticket price; total ticket cap and per-user cap; sale start and end timestamps (separate date and time inputs, Syria timezone, AM/PM support); publication channel; winner selection mode; prize definitions, rank/title/type/description, and winner count; announcement template and each announcement visibility toggle.
+- Preserve raffle ID, all existing ticket rows, ticket numbers, purchase timestamps, payment/points ledger references, participant identities, and purchase history.
+- Never silently delete, renumber, invalidate, or reprice already purchased tickets.
+- If the new total ticket cap is below tickets already sold, reject the change and explain the minimum allowed cap.
+- If the new per-user cap is below any participant's already purchased quantity, reject the change.
+- A ticket-price change applies only to future purchases. Existing purchase records and their paid amounts remain unchanged; pause sales while reviewing and confirming a price change, and clearly show the effective-from time.
+- Do not allow a sale end time earlier than now while sales are open, or earlier than the sale start.
+- Changing channel or announcement content must not duplicate posts. Store the new announcement preview and require explicit admin confirmation; edit the existing channel post when Telegram permits, otherwise publish one replacement and record the prior message ID as superseded.
+- Prize edits must preserve existing inventory and fulfillment references. Do not delete a prize/code already assigned, claimed, delivered, or referenced by a winner. Reject incompatible prize type changes. For digital prizes, require sufficient unassigned inventory for the revised winner count; never reuse an assigned code.
+- A published raffle with purchases may change prize count only before draw and only when inventory and ticket/winner constraints validate. Changes must be audited with old/new values and admin actor.
+- Once a draw is finalized (drawn or a finalized draw record exists), freeze all outcome-affecting fields. Only non-outcome administrative metadata and announcement visibility/template may be edited through a separate audited path; never rewrite winners or entitlements.
+- Require a review screen showing current value, proposed value, affected purchases/tickets, and any sales pause before confirmation.
+- Apply a confirmed edit atomically where possible; use optimistic status checks and idempotency keys to prevent stale or duplicate callbacks.
+
+### 17.2 Full per-element announcement visibility controls
+
+- Provide a dedicated Announcement appearance and visibility admin screen for every raffle, not only drafts.
+- Every supported announcement element has its own independent enabled/disabled toggle: title; description; prizes heading and prize list; ticket price; total ticket limit; per-user ticket limit; participant count; tickets sold; multiple-ticket buyer count; selection method; sale start date/time; sale end date/time; channel call-to-action / bot link; custom footer / additional text.
+- Keep the custom announcement template editor, but validate available placeholders and ensure disabled elements cannot leak into the rendered output through a custom template.
+- Add Enable all, Disable all, and Restore defaults controls, while retaining individual toggles.
+- Show enabled/disabled state next to every item and provide an accurate preview using the exact current raffle data.
+- Changes to announcement visibility must not alter ticket sales, raffle status, prize entitlements, or draw state.
+- For already published announcements, require explicit preview and confirmation before updating the channel message. Record update time, actor, message ID, and previous/new rendered content hash.
+- Do not expose private participant details, Telegram IDs, payment data, or digital prize codes in public announcements.
+- If Telegram cannot edit the original post, clearly report the limitation and ask for confirmation before sending a replacement post; avoid duplicate posts on retries.
+
+### 17.3 Audit, safety, and release
+
+- Record every edit and visibility change with raffle ID, admin ID, timestamp, field, previous value, new value, and reason where relevant.
+- Validate all fields server-side on every callback; never rely on hidden buttons for authorization.
+- Add tests for preservation of purchased tickets, cap validation, price snapshot behavior, prize/code inventory safety, duplicate callback handling, concurrent edits, announcement preview rendering, and finalized-draw immutability.
+- Review D1 schema before creating migrations. Any required migration must be additive and backward-compatible, with a documented rollback/forward-repair plan.
+- Never modify production raffle rows or apply production migrations as part of code deployment without explicit approval.
+- Release code through a pull request, pass CI, merge, then verify the Worker deployment and runtime compatibility.
