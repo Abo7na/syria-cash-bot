@@ -2851,10 +2851,21 @@ async function raffleAnnouncementKeyboard(env,raffle){
  return styledKeyboard({inline_keyboard:cfg.visibility.cta?[ [{text:"🎟 فتح البوت",url:await botLink(env)}] ]:[]});
 }
 async function refreshRaffleAnnouncement(env, raffleId) {
-  const view=await raffleCampaignView(env,raffleId);
-  if(!view?.raffle || view.raffle.status!=="published" || !view.raffle.channel_id || !Number(view.raffle.channel_message_id||0)) return {ok:false};
+  const view=await raffleCampaignView(env,raffleId),r=view?.raffle;
+  if(!r || !r.channel_id || !Number(r.channel_message_id||0) || !["published","drawn","archived"].includes(r.status)) return {ok:false};
   try {
-    await tg(env,"editMessageText",{chat_id:view.raffle.channel_id,message_id:Number(view.raffle.channel_message_id),text:safeHtmlSlice(raffleAnnouncementText(view.raffle,view.prizes),3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:await raffleAnnouncementKeyboard(env,view.raffle)});
+    let announcement="";
+    if(r.status==="published" && r.ends_at && Date.parse(r.ends_at)<=Date.now()) {
+      announcement=raffleAnnouncementText(r,view.prizes)+"\n\n⏳ <b>انتهت المسابقة – بانتظار إعلان النتائج</b>";
+    } else if(r.status==="drawn" || r.status==="archived") {
+      const winners=await database(env).prepare("SELECT w.prize_rank,w.telegram_id,t.ticket_number,p.title AS prize_title,u.first_name,u.username FROM raffle_winners w LEFT JOIN raffle_tickets t ON t.id=w.ticket_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id LEFT JOIN users u ON u.telegram_id=w.telegram_id WHERE w.raffle_id=? ORDER BY w.prize_rank,w.id").bind(Number(raffleId)).all();
+      const lines=(winners.results||[]).map((w,i)=>{
+        const name=String(w.first_name||"").trim() || (w.username?"@"+String(w.username).replace(/^@/,""):"الفائز "+(i+1));
+        return "🏆 <b>"+esc(w.prize_title||("الجائزة "+w.prize_rank))+"</b>\n👤 "+esc(name)+"\n🎫 التذكرة: <code>"+esc(w.ticket_number||"—")+"</code>";
+      });
+      announcement=raffleAnnouncementText(r,view.prizes)+"\n\n🏆 <b>نتائج المسابقة – الفائزون</b>\n\n"+(lines.join("\n\n")||"سيتم إعلان النتائج لاحقاً.")+"\n\n🎉 مبارك للفائزين، وشكراً لجميع المشاركين في سوريا كاش!";
+    } else announcement=raffleAnnouncementText(r,view.prizes);
+    await tg(env,"editMessageText",{chat_id:r.channel_id,message_id:Number(r.channel_message_id),text:safeHtmlSlice(announcement,3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:await raffleAnnouncementKeyboard(env,r)});
     return {ok:true};
   } catch(e) { return {ok:false,reason:String(e?.message||e).slice(0,180)}; }
 }
@@ -8557,7 +8568,7 @@ async function handleCallback(env, c, publicOrigin) {
     if(!st||st.state!=="admin_raffle_manual_draw_review"){await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت صلاحية مراجعة الفائزين.",await adminKeyboard(env));return;}
     const result=await executeRaffleAdminDraw(env,id,d.raffle_id,d.winners||[]);
     if(!result.ok){await clearState(env,id);const v=await raffleCampaignView(env,Number(d.raffle_id));await edit(env,chat,messageId,"⚠️ "+esc(result.error)+"\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;}
-    await clearState(env,id);const notices=await sendRaffleWinnerNotifications(env,Number(d.raffle_id),10),v=await raffleCampaignView(env,Number(d.raffle_id));
+    await clearState(env,id);const notices=await sendRaffleWinnerNotifications(env,Number(d.raffle_id),10),announcement=await refreshRaffleAnnouncement(env,Number(d.raffle_id)),v=await raffleCampaignView(env,Number(d.raffle_id));
     await edit(env,chat,messageId,"🏆 <b>تم تثبيت التحديد الإداري</b>\nرقم العملية: <code>"+result.drawId+"</code>\nالفائزون: <b>"+fmt(result.winners)+"</b>\nإشعارات مرسلة: <b>"+fmt(notices.sent)+"</b> | متبقية: <b>"+fmt(notices.remaining)+"</b>\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;
   }
   const notifyMatch=data.match(/^adm_raffle_notify_(\d+)$/);
@@ -8581,7 +8592,7 @@ async function handleCallback(env, c, publicOrigin) {
   if(drawConfirm){
     if(!admin)return;const rid=Number(drawConfirm[1]),result=await executeRaffleRandomDraw(env,id,rid);
     if(!result.ok){const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"⚠️ "+esc(result.error)+"\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;}
-    const notices=await sendRaffleWinnerNotifications(env,rid,10);const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"🏆 <b>تم تثبيت نتيجة السحب بنجاح</b>\nرقم السحب: <code>"+result.drawId+"</code>\nالتذاكر المؤهلة: <b>"+fmt(result.eligible)+"</b>\nالفائزون: <b>"+fmt(result.winners.length)+"</b>\nإشعارات مرسلة: <b>"+fmt(notices.sent)+"</b> | متبقية: <b>"+fmt(notices.remaining)+"</b>\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;
+    const notices=await sendRaffleWinnerNotifications(env,rid,10),announcement=await refreshRaffleAnnouncement(env,rid);const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"🏆 <b>تم تثبيت نتيجة السحب بنجاح</b>\nرقم السحب: <code>"+result.drawId+"</code>\nالتذاكر المؤهلة: <b>"+fmt(result.eligible)+"</b>\nالفائزون: <b>"+fmt(result.winners.length)+"</b>\nإشعارات مرسلة: <b>"+fmt(notices.sent)+"</b> | متبقية: <b>"+fmt(notices.remaining)+"</b>\n\n"+(v?.text||""),v?.keyboard||(await raffleAdminView(env)).keyboard);return;
   }
   const raffleToggle=data.match(/^adm_raffle_toggle_(enabled|sales)$/);
   if(raffleToggle){
