@@ -6756,12 +6756,28 @@ async function handleCallback(env, c, publicOrigin) {
   }
   const claimAcceptMatch=data.match(/^adm_prize_claim_accept_([0-9]+)$/);
   if(claimAcceptMatch){
-    if(!admin)return;const claimId=Number(claimAcceptMatch[1]),claim=await database(env).prepare("SELECT entitlement_id,telegram_id FROM prize_claims WHERE id=? AND status='submitted'").bind(claimId).first();
+    if(!admin)return;const claimId=Number(claimAcceptMatch[1]),claim=await database(env).prepare("SELECT c.entitlement_id,c.telegram_id,e.prize_type,e.title_snapshot FROM prize_claims c JOIN winner_prize_entitlements e ON e.id=c.entitlement_id WHERE c.id=? AND c.status='submitted'").bind(claimId).first();
     if(!claim){await edit(env,chat,messageId,"⚠️ المطالبة لم تعد بانتظار المراجعة.",(await adminPrizeClaimsView(env)).keyboard);return;}
-    const stamp=now();await database(env).batch([
+    const stamp=now(),entitlementId=Number(claim.entitlement_id);
+    if(claim.prize_type==="digital"){
+      const stock=await database(env).prepare("SELECT id,encrypted_payload FROM digital_prize_inventory WHERE prize_id=(SELECT prize_id FROM winner_prize_entitlements WHERE id=?) AND status='available' ORDER BY id LIMIT 1").bind(entitlementId).first();
+      if(!stock){await edit(env,chat,messageId,"⚠️ لا يوجد كود متاح لهذه الجائزة. أضف أكواداً من «مخزون الأكواد الرقمية» ثم أعد المحاولة.",{inline_keyboard:[[{text:"🔐 فتح مخزون الأكواد",callback_data:"adm_digital_inventory"}],[{text:"⬅️ المطالبة",callback_data:"adm_prize_claim_view_"+claimId}]]});return;}
+      try{await decryptDigitalPrizeCode(env,stock.encrypted_payload);}catch(e){await edit(env,chat,messageId,"⚠️ مفتاح التشفير غير مضبوط أو لا يطابق مفتاح حفظ الأكواد. لم يتم تسليم الكود.",{inline_keyboard:[[{text:"⬅️ المطالبة",callback_data:"adm_prize_claim_view_"+claimId}]]});return;}
+      const results=await database(env).batch([
+        database(env).prepare("UPDATE prize_claims SET status='accepted',reviewed_by=?,reviewed_at=? WHERE id=? AND status='submitted'").bind(String(id),stamp,claimId),
+        database(env).prepare("UPDATE digital_prize_inventory SET status='assigned',assigned_entitlement_id=?,assigned_at=? WHERE id=? AND status='available' AND NOT EXISTS(SELECT 1 FROM digital_prize_inventory WHERE assigned_entitlement_id=?)").bind(entitlementId,stamp,stock.id,entitlementId),
+        database(env).prepare("UPDATE winner_prize_entitlements SET status='ready',updated_at=? WHERE id=? AND status='claim_submitted' AND EXISTS(SELECT 1 FROM prize_claims WHERE id=? AND status='accepted') AND EXISTS(SELECT 1 FROM digital_prize_inventory WHERE id=? AND status='assigned' AND assigned_entitlement_id=?)").bind(stamp,entitlementId,claimId,stock.id,entitlementId),
+        database(env).prepare("INSERT OR IGNORE INTO prize_deliveries(entitlement_id,delivery_method,status,created_at) SELECT ?,'digital_code','ready',? WHERE EXISTS(SELECT 1 FROM winner_prize_entitlements WHERE id=? AND status='ready')").bind(entitlementId,stamp,entitlementId)
+      ]);
+      if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1||Number(results?.[2]?.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ تعذر تخصيص الكود بسبب تغيير متزامن. لم يتم تأكيد التسليم؛ أعد فتح المطالبة.");return;}
+      await send(env,claim.telegram_id,"🎉 تمت الموافقة على مطالبتك بالجائزة الرقمية <b>"+esc(claim.title_snapshot)+"</b>. أصبح الكود جاهزاً للاستلام من زر «جوائزي» داخل البوت.");
+      await log(env,"digital_prize_code_assigned","entitlement="+entitlementId+";inventory="+stock.id+";admin="+id);
+      const view=await adminPrizeClaimDetailView(env,claimId);await edit(env,chat,messageId,"✅ تم تخصيص كود حصري للفائز. سيظهر له زر استلام الكود.\\n"+view.text,view.keyboard);return;
+    }
+    await database(env).batch([
       database(env).prepare("UPDATE prize_claims SET status='accepted',reviewed_by=?,reviewed_at=? WHERE id=? AND status='submitted'").bind(String(id),stamp,claimId),
-      database(env).prepare("UPDATE winner_prize_entitlements SET status='processing',updated_at=? WHERE id=? AND status='claim_submitted' AND EXISTS(SELECT 1 FROM prize_claims WHERE id=? AND status='accepted')").bind(stamp,Number(claim.entitlement_id),claimId),
-      database(env).prepare("INSERT OR IGNORE INTO prize_deliveries(entitlement_id,status,created_at) SELECT ?, 'pending',? WHERE EXISTS(SELECT 1 FROM winner_prize_entitlements WHERE id=? AND status='processing')").bind(Number(claim.entitlement_id),stamp,Number(claim.entitlement_id))
+      database(env).prepare("UPDATE winner_prize_entitlements SET status='processing',updated_at=? WHERE id=? AND status='claim_submitted' AND EXISTS(SELECT 1 FROM prize_claims WHERE id=? AND status='accepted')").bind(stamp,entitlementId,claimId),
+      database(env).prepare("INSERT OR IGNORE INTO prize_deliveries(entitlement_id,status,created_at) SELECT ?, 'pending',? WHERE EXISTS(SELECT 1 FROM winner_prize_entitlements WHERE id=? AND status='processing')").bind(entitlementId,stamp,entitlementId)
     ]);
     await send(env,claim.telegram_id,"✅ قبلت الإدارة مطالبتك بالجائزة، وبدأت مرحلة التجهيز. سنبلغك عند إتمام التسليم.");
     const view=await adminPrizeClaimDetailView(env,claimId);await edit(env,chat,messageId,view.text,view.keyboard);return;
