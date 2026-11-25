@@ -8389,7 +8389,7 @@ async function handleCallback(env, c, publicOrigin) {
   }
   const manualStart=data.match(/^adm_raffle_manual_start_(\d+)$/);
   if(manualStart){
-    if(!admin)return;const rid=Number(manualStart[1]),r=await database(env).prepare("SELECT title,status,mode,ends_at FROM raffles WHERE id=?").bind(rid).first();
+    if(!admin)return;const rid=Number(manualStart[1]),r=await database(env).prepare("SELECT title,status,mode,ends_at,prevent_repeat_winners FROM raffles WHERE id=?").bind(rid).first();
     if(!r||r.status!=="published"||r.mode!=="admin_selected"||!r.ends_at||Date.parse(r.ends_at)>Date.now()){await edit(env,chat,messageId,"⚠️ المسابقة غير جاهزة للتحديد الإداري.",(await raffleCampaignView(env,rid))?.keyboard||(await raffleAdminView(env)).keyboard);return;}
     const pr=await database(env).prepare("SELECT id,prize_rank,title,winner_count FROM raffle_prizes WHERE raffle_id=? ORDER BY prize_rank").bind(rid).all();
     const slots=[];for(const p of pr.results||[])for(let i=0;i<Number(p.winner_count);i++)slots.push({prizeId:Number(p.id),prizeRank:Number(p.prize_rank),prizeTitle:String(p.title)});
