@@ -2891,7 +2891,7 @@ async function raffleCampaignView(env, raffleId) {
   if(raffle.status==="drawn"){
     const pending=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_winners w LEFT JOIN winner_prize_entitlements e ON e.winner_id=w.id WHERE w.raffle_id=? AND (e.id IS NULL OR e.status<>'delivered')").bind(raffleId).first();
     if(Number(pending?.n||0)===0)rows.push([{text:"📦 أرشفة المسابقة",callback_data:"adm_raffle_archive_"+raffleId}]);
-    else text+="\n📦 لا يمكن الأرشفة قبل حسم جميع الجوائز. المتبقي: <b>"+fmt(pending.n)+"</b>\n";
+    else text+="\\n📦 لا يمكن الأرشفة قبل حسم جميع الجوائز. المتبقي: <b>"+fmt(pending.n)+"</b>\\n";
   }
   if(raffle.status==="archived")rows.push([{text:"↩️ استعادة إلى المسابقات النشطة",callback_data:"adm_raffle_restore_"+raffleId}]);
   if((raffle.status==="draft"||raffle.status==="published")&&!finalizedDraw) {
@@ -5098,7 +5098,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
         const [yy,mm,dd]=dateValue.split("-").map(Number),check=new Date(Date.UTC(yy,mm-1,dd));
         if(check.getUTCFullYear()!==yy||check.getUTCMonth()!==mm-1||check.getUTCDate()!==dd){await bad("هذا التاريخ غير موجود. أعد إدخاله بصيغة يوم-شهر-سنة.");return true;}
         d._manual_date=dateValue;d._manual_stage="time";await setState(env,id,st.state,d);
-        await send(env,chat,"🕒 <b>الخطوة الثانية: أدخل الوقت فقط</b>\n━━━━━━━━━━━━━━━━━━\nمثال: <code>04:30 PM</code>\nAM = صباحاً، PM = مساءً. يمكنك أيضاً إدخال 16:30 بنظام 24 ساعة.\nالتوقيت المعتمد: سوريا (Asia/Damascus).",{inline_keyboard:[[{text:"❌ إلغاء الإدخال اليدوي",callback_data:"adm_rwf_manual_cancel"}]]});return true;
+        await send(env,chat,"🕒 <b>الخطوة الثانية: أدخل الوقت فقط</b>\\n━━━━━━━━━━━━━━━━━━\\nمثال: <code>04:30 PM</code>\\nAM = صباحاً، PM = مساءً. يمكنك أيضاً إدخال 16:30 بنظام 24 ساعة.\\nالتوقيت المعتمد: سوريا (Asia/Damascus).",{inline_keyboard:[[{text:"❌ إلغاء الإدخال اليدوي",callback_data:"adm_rwf_manual_cancel"}]]});return true;
       }
       if(d._manual_stage==="time"){
         const raw=normalizeDigits(value).trim().toUpperCase();let hour,minute,mt=raw.match(/^([0-9]{1,2}):([0-9]{2})\s*(AM|PM)$/);
@@ -5108,7 +5108,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
         if(target==="ends"&&Date.parse(iso)<=Date.parse(d.starts_at||"")){await bad("يجب أن يكون موعد نهاية البيع بعد بداية البيع. أعد إدخال الوقت أو التاريخ.");return true;}
         if(target==="starts"&&d.ends_at&&Date.parse(iso)>=Date.parse(d.ends_at)){await bad("يجب أن يكون موعد بداية البيع قبل نهاية البيع. أعد إدخال الوقت أو التاريخ.");return true;}
         d[target+"_at"]=iso;delete d._manual_time;delete d._manual_stage;delete d._manual_date;delete d._picker_stage;delete d._picker_date;delete d._picker_hour;
-        if(d._return_to_review){delete d._return_to_review;await setState(env,id,"admin_raffle_wizard_review",d);const v=raffleWizardView("review",d);await send(env,chat,"✅ تم تحديث الموعد: <b>"+esc(rafflePickerLabel(iso))+"</b>\n\n"+v.text,v.keyboard);return true;}
+        if(d._return_to_review){delete d._return_to_review;await setState(env,id,"admin_raffle_wizard_review",d);const v=raffleWizardView("review",d);await send(env,chat,"✅ تم تحديث الموعد: <b>"+esc(rafflePickerLabel(iso))+"</b>\\n\\n"+v.text,v.keyboard);return true;}
         if(target==="starts"){d._picker_month=iso.slice(0,7);await next("ends");return true;}
         await next("channel");return true;
       }
@@ -8640,7 +8640,7 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
   if(data==="adm_rwf_manual_time"){
       if(!admin)return;const st=await getState(env,id);if(!st||!["admin_raffle_wizard_starts","admin_raffle_wizard_ends"].includes(st.state))return;
       const d=st.data||{};d._manual_time=true;d._manual_stage="date";delete d._manual_date;await setState(env,id,st.state,d);
-      await edit(env,chat,messageId,"📅 <b>الخطوة الأولى: أدخل التاريخ فقط</b>\n━━━━━━━━━━━━━━━━━━\nأرسل اليوم والشهر والسنة بهذا الشكل:\n<code>25-11-2026</code>\n\nالتاريخ بتوقيت سوريا.",{inline_keyboard:[[{text:"⬅️ العودة إلى التقويم",callback_data:"adm_rwf_picker_date"},{text:"❌ إلغاء الإنشاء",callback_data:"adm_rwf_cancel"}]]});return;
+      await edit(env,chat,messageId,"📅 <b>الخطوة الأولى: أدخل التاريخ فقط</b>\\n━━━━━━━━━━━━━━━━━━\\nأرسل اليوم والشهر والسنة بهذا الشكل:\\n<code>25-11-2026</code>\\n\\nالتاريخ بتوقيت سوريا.",{inline_keyboard:[[{text:"⬅️ العودة إلى التقويم",callback_data:"adm_rwf_picker_date"},{text:"❌ إلغاء الإنشاء",callback_data:"adm_rwf_cancel"}]]});return;
     }
     if(data==="adm_rwf_manual_cancel"){
       if(!admin)return;const st=await getState(env,id);if(!st||!st.state.startsWith("admin_raffle_wizard_"))return;const d=st.data||{};delete d._manual_time;delete d._manual_stage;delete d._manual_date;await setState(env,id,st.state,d);const step=st.state.endsWith("starts")?"starts":"ends",v=raffleWizardView(step,d);await edit(env,chat,messageId,v.text,v.keyboard);return;
