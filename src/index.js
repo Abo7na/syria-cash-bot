@@ -5155,7 +5155,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if(!res.meta?.changes){await clearState(env,id);await send(env,chat,"⚠️ لم يتم حفظ التعديل.");return true;}
     await database(env).prepare("UPDATE raffles SET winner_count=(SELECT COALESCE(SUM(winner_count),0) FROM raffle_prizes WHERE raffle_id=?) WHERE id=?").bind(rid,rid).run();
     await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"prize_updated",JSON.stringify({prize_id:pid,field,old:String(old),new:String(parsed)})).run();
-    await clearState(env,id);const v=await raffleCampaignView(env,rid);await send(env,chat,"✅ تم تعديل الجائزة وحفظ التغيير.\n\n"+v.text,v.keyboard);return true;
+    await clearState(env,id);let note="";if(p.status==="published"){const pub=await refreshRaffleAnnouncement(env,rid);note=pub.ok?"\n📢 تم تحديث الإعلان المنشور.":"\n⚠️ تم حفظ الجائزة لكن تعذر تحديث منشور القناة.";}const v=await raffleCampaignView(env,rid);await send(env,chat,"✅ تم تعديل الجائزة وحفظ التغيير."+note+"\n\n"+v.text,v.keyboard);return true;
   }
   if(st.state==="admin_raffle_edit_field" && admin && text){
     const d=st.data||{},rid=Number(d.raffle_id),field=String(d.field||""),value=String(text).trim();
@@ -8590,6 +8590,7 @@ async function handleCallback(env, c, publicOrigin) {
       [{text:(x.show_multi_ticket_buyers?"🙈 إخفاء":"👁 إظهار")+" مشتري عدة تذاكر",callback_data:"adm_raffle_visibility_multi_"+rid}],
       [{text:(x.show_ticket_price?"🙈 إخفاء":"👁 إظهار")+" سعر التذكرة",callback_data:"adm_raffle_visibility_price_"+rid}],
       [{text:(x.show_prizes?"🙈 إخفاء":"👁 إظهار")+" الجوائز",callback_data:"adm_raffle_visibility_prizes_"+rid}],
+      [{text:"🟢 تفعيل جميع العناصر",callback_data:"adm_raffle_visibility_all_on_"+rid},{text:"🔴 تعطيل جميع العناصر",callback_data:"adm_raffle_visibility_all_off_"+rid}],
       [{text:"⬅️ رجوع",callback_data:"adm_raffle_view_"+rid}]
     ];
     await edit(env,chat,messageId,"🎛 <b>التحكم بعناصر إعلان المسابقة</b>\nكل عنصر مستقل ويمكن تشغيله أو إخفاؤه.",{inline_keyboard:rows});return;
@@ -8602,7 +8603,9 @@ async function handleCallback(env, c, publicOrigin) {
     const rid=Number(rvis[2]),columns={participants:"show_participant_count",tickets:"show_tickets_sold",multi:"show_multi_ticket_buyers",price:"show_ticket_price",prizes:"show_prizes"},column=columns[rvis[1]];
     const before=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();
     if(!before||!["draft","published"].includes(before.status)||await raffleHasFinalDraw(env,rid)){await edit(env,chat,messageId,"⚠️ لا يمكن تعديل الإعلان بعد تثبيت السحب.",(await raffleCampaignView(env,rid))?.keyboard);return;}
-    const result=await database(env).prepare("UPDATE raffles SET "+column+"=CASE WHEN "+column+"=1 THEN 0 ELSE 1 END WHERE id=? AND status IN ('draft','published') AND NOT EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized')").bind(rid,rid).run();
+    const result=rvis[1]==="all_on"||rvis[1]==="all_off"
+      ? await database(env).prepare("UPDATE raffles SET show_participant_count=?,show_tickets_sold=?,show_multi_ticket_buyers=?,show_ticket_price=?,show_prizes=? WHERE id=? AND status IN ('draft','published') AND NOT EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized')").bind(...Array(5).fill(rvis[1]==="all_on"?1:0),rid,rid).run()
+      : await database(env).prepare("UPDATE raffles SET "+column+"=CASE WHEN "+column+"=1 THEN 0 ELSE 1 END WHERE id=? AND status IN ('draft','published') AND NOT EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized')").bind(rid,rid).run();
     if(!result.meta?.changes){await edit(env,chat,messageId,"⚠️ لا يمكن تعديل إعدادات إعلان هذه المسابقة الآن.",(await raffleAdminView(env)).keyboard);return;}
     await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"announcement_visibility","field="+rvis[1]).run();
     let note="";
