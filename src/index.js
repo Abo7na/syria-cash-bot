@@ -2466,6 +2466,7 @@ async function adminKeyboard(env) {
       [{ text: "⭐ إدارة النقاط", callback_data: "adm_section_points" }],
       [{ text: "🎟 إدارة المسابقات", callback_data: "adm_section_raffles" }],
       [{ text: "🎁 مطالبات وتسليم الجوائز", callback_data: "adm_prize_claims" }],
+      [{ text: "🔐 مخزون الأكواد الرقمية", callback_data: "adm_digital_inventory" }],
       [{ text: "🗑️ تصفير بيانات البوت", callback_data: "adm_section_data" }],
       [
         { text: "🏠 القائمة الرئيسية", callback_data: "home" }
@@ -2514,6 +2515,35 @@ async function raffleMyWinsView(env,userId,lang="ar") {
   return {text:(en?"🏆 <b>My winning history</b>":"🏆 <b>سجل فوزي بالمسابقات</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No prizes won yet. Good luck next time!":"لا توجد جوائز فزت بها حتى الآن. نتمنى لك التوفيق!")),keyboard:{inline_keyboard:[[{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}],[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
 }
 
+async function digitalPrizeKey(env){
+ const secret=String(env.DIGITAL_PRIZE_ENCRYPTION_KEY||"");
+ if(secret.length<32)throw new Error("DIGITAL_PRIZE_ENCRYPTION_KEY must contain at least 32 characters");
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(secret));
+ return crypto.subtle.importKey("raw",digest,{name:"AES-GCM"},false,["encrypt","decrypt"]);
+}
+function bytesToB64(bytes){let bin="";for(const b of bytes)bin+=String.fromCharCode(b);return btoa(bin);}
+function b64ToBytes(value){const bin=atob(value);return Uint8Array.from(bin,c=>c.charCodeAt(0));}
+async function encryptDigitalPrizeCode(env,plain){
+ const iv=crypto.getRandomValues(new Uint8Array(12)),key=await digitalPrizeKey(env);
+ const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(plain));
+ return "v1."+bytesToB64(iv)+"."+bytesToB64(new Uint8Array(cipher));
+}
+async function decryptDigitalPrizeCode(env,payload){
+ const parts=String(payload||"").split(".");if(parts.length!==3||parts[0]!=="v1")throw new Error("Invalid encrypted prize payload");
+ const key=await digitalPrizeKey(env),plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64ToBytes(parts[1])},key,b64ToBytes(parts[2]));
+ return new TextDecoder().decode(plain);
+}
+async function sha256Hex(value){
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(String(value)));
+ return [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+}
+async function digitalPrizeInventoryView(env){
+ const rows=await database(env).prepare("SELECT p.id,p.title,COUNT(i.id) AS total,SUM(CASE WHEN i.status='available' THEN 1 ELSE 0 END) AS available,SUM(CASE WHEN i.status IN ('assigned','delivered') THEN 1 ELSE 0 END) AS used FROM raffle_prizes p LEFT JOIN digital_prize_inventory i ON i.prize_id=p.id WHERE p.prize_type='digital' GROUP BY p.id,p.title ORDER BY p.id DESC LIMIT 30").all();
+ const buttons=[],lines=[];
+ for(const x of rows.results||[]){lines.push("• <b>"+esc(x.title)+"</b> — الإجمالي: "+fmt(x.total||0)+" | المتاح: <b>"+fmt(x.available||0)+"</b> | المخصص/المسلّم: "+fmt(x.used||0));buttons.push([{text:"➕ إضافة كود — "+String(x.title).slice(0,30),callback_data:"adm_digital_add_"+x.id}]);}
+ buttons.push([{text:"⬅️ مطالبات وتسليم الجوائز",callback_data:"adm_prize_claims"}],[{text:"⬅️ لوحة الإدارة",callback_data:"adm_panel"}]);
+ return {text:"🔐 <b>مخزون الأكواد الرقمية</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد جوائز رقمية معرفة. أنشئ جائزة رقمية من إعدادات المسابقة أولاً.")+"\n\nالأكواد محفوظة مشفّرة ولا تظهر في قوائم الإدارة.",keyboard:{inline_keyboard:buttons}};
+}
 async function raffleMyPrizesView(env,userId,lang="ar") {
   const rows=await database(env).prepare("SELECT id,title_snapshot,prize_type,status,created_at FROM winner_prize_entitlements WHERE telegram_id=? ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
   const labels={physical:"جائزة مادية",digital:"جائزة رقمية",cash:"جائزة نقدية",points:"نقاط"};
@@ -2522,6 +2552,7 @@ async function raffleMyPrizesView(env,userId,lang="ar") {
   for(const x of rows.results||[]){
     lines.push("🎁 <b>"+esc(x.title_snapshot)+"</b> — "+(labels[x.prize_type]||esc(x.prize_type))+"\nالحالة: <b>"+(statuses[x.status]||esc(x.status))+"</b>");
     if(x.status==="pending_claim")buttons.push([{text:"📩 المطالبة بالجائزة #"+x.id,callback_data:"prize_claim_"+x.id}]);
+    if(x.prize_type==="digital"&&x.status==="ready")buttons.push([{text:"🔐 استلام الكود الرقمي #"+x.id,callback_data:"digital_prize_reveal_"+x.id}]);
   }
   buttons.push([{text:"🏆 سجل الفوز",callback_data:"raffle_my_wins"}],[{text:"🏠 الرئيسية",callback_data:"home"}]);
   return {text:"🎁 <b>جوائزي ومطالباتي</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد جوائز مستحقة لك حالياً."),keyboard:{inline_keyboard:buttons}};
@@ -4960,6 +4991,13 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     const summary=d.winners.map((w,i)=>(i+1)+". "+esc(w.prizeTitle)+" — <code>"+esc(w.ticketNumber)+"</code> — <code>"+esc(w.telegramId)+"</code>").join("\n");
     await send(env,chat,"🧾 <b>مراجعة الفائزين قبل التثبيت</b>\n━━━━━━━━━━━━━━━━━━\n"+summary+"\n\nطريقة الاختيار: <b>تحديد إداري معلن</b> وليس سحباً عشوائياً. لن تُثبت النتيجة قبل التأكيد.",{inline_keyboard:[[{text:"✅ تثبيت النتيجة",callback_data:"adm_raffle_manual_confirm"},{text:"❌ إلغاء",callback_data:"adm_raffle_manual_cancel"}]]});return true;
   }
+  if(st.state==="admin_digital_code_input" && admin && text){
+    const code=String(text).trim();if(code.length<4||code.length>500){await send(env,chat,"⚠️ طول الكود يجب أن يكون بين 4 و500 حرفاً.");return true;}
+    const duplicate=await database(env).prepare("SELECT id FROM digital_prize_inventory WHERE payload_fingerprint=? LIMIT 1").bind(await sha256Hex(code)).first();
+    if(duplicate){await send(env,chat,"⚠️ هذا الكود موجود مسبقاً ولن نضيفه مرة ثانية.");return true;}
+    await setState(env,id,"admin_digital_code_review",{prize_id:Number(st.data?.prize_id),prize_title:st.data?.prize_title,code});
+    await send(env,chat,"🧾 <b>مراجعة الكود — خطوة 2</b>\nالجائزة: <b>"+esc(st.data?.prize_title||"")+"</b>\nالكود: <code>"+esc(code.length>8?code.slice(0,3)+"••••"+code.slice(-3):"••••")+"</code>\nسيحفظ مشفّراً ولن يظهر مجدداً بعد التسليم.",{inline_keyboard:[[{text:"✅ تأكيد الحفظ",callback_data:"adm_digital_code_confirm"}],[{text:"❌ إلغاء",callback_data:"adm_digital_cancel"}]]});return true;
+  }
   if(st.state==="prize_claim_input" && text){
     const entitlementId=Number(st.data?.entitlement_id),details=String(text).trim();
     if(!details||details.length>1500){await send(env,chat,"⚠️ أرسل بيانات المطالبة بحد أقصى 1,500 حرف.");return true;}
@@ -6673,18 +6711,73 @@ async function handleCallback(env, c, publicOrigin) {
   if(data==="adm_prize_claims"){
     if(!admin)return;const view=await adminPrizeClaimsView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
+  if(data==="adm_digital_inventory"){
+    if(!admin)return;await clearState(env,id);const view=await digitalPrizeInventoryView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
+  }
+  const digitalAddMatch=data.match(/^adm_digital_add_([0-9]+)$/);
+  if(digitalAddMatch){
+    if(!admin)return;const prizeId=Number(digitalAddMatch[1]),prize=await database(env).prepare("SELECT id,title FROM raffle_prizes WHERE id=? AND prize_type='digital'").bind(prizeId).first();
+    if(!prize){await edit(env,chat,messageId,"⚠️ الجائزة الرقمية غير موجودة.",(await digitalPrizeInventoryView(env)).keyboard);return;}
+    try{await digitalPrizeKey(env);}catch(e){await edit(env,chat,messageId,"⚠️ لم يتم إعداد مفتاح تشفير الأكواد في Cloudflare Worker. أضف Secret باسم DIGITAL_PRIZE_ENCRYPTION_KEY بطول 32 حرفاً على الأقل قبل إضافة الأكواد.",(await digitalPrizeInventoryView(env)).keyboard);return;}
+    await setState(env,id,"admin_digital_code_input",{prize_id:prizeId,prize_title:prize.title});
+    await edit(env,chat,messageId,"🔐 <b>إضافة كود رقمي — خطوة 1</b>\nالجائزة: <b>"+esc(prize.title)+"</b>\nأرسل كوداً واحداً فقط. بعد حفظه يمكنك إضافة الكود التالي.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_digital_cancel"}]]});return;
+  }
+  if(data==="adm_digital_cancel"){
+    if(!admin)return;await clearState(env,id);const view=await digitalPrizeInventoryView(env);await edit(env,chat,messageId,"تم الإلغاء دون حفظ الكود.\n"+view.text,view.keyboard);return;
+  }
+  if(data==="adm_digital_code_confirm"){
+    if(!admin)return;const st=await getState(env,id),d=st?.data||{};
+    if(!st||st.state!=="admin_digital_code_review"||!d.code||!d.prize_id){await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت جلسة إضافة الكود.",(await digitalPrizeInventoryView(env)).keyboard);return;}
+    try{
+      const encrypted=await encryptDigitalPrizeCode(env,d.code),fingerprint=await sha256Hex(d.code.trim());
+      await database(env).prepare("INSERT INTO digital_prize_inventory(prize_id,encrypted_payload,payload_fingerprint,status,created_by,created_at) SELECT ?,?,?, 'available',?,? WHERE EXISTS(SELECT 1 FROM raffle_prizes WHERE id=? AND prize_type='digital')").bind(Number(d.prize_id),encrypted,fingerprint,String(id),now(),Number(d.prize_id)).run();
+    }catch(e){await edit(env,chat,messageId,"⚠️ تعذر حفظ الكود. قد يكون مكرراً أو حدث خطأ بالتشفير. لم نعرض محتوى الكود في السجل.",(await digitalPrizeInventoryView(env)).keyboard);return;}
+    await clearState(env,id);await log(env,"digital_prize_code_added","prize="+d.prize_id+";admin="+id);
+    const view=await digitalPrizeInventoryView(env);await edit(env,chat,messageId,"✅ تمت إضافة الكود وتخزينه مشفّراً. يمكنك إضافة أكواد أخرى من القائمة.\n"+view.text,view.keyboard);return;
+  }
+  const digitalRevealMatch=data.match(/^digital_prize_reveal_([0-9]+)$/);
+  if(digitalRevealMatch){
+    const entitlementId=Number(digitalRevealMatch[1]),row=await database(env).prepare("SELECT e.id,e.title_snapshot,e.status,i.id AS inventory_id,i.encrypted_payload FROM winner_prize_entitlements e JOIN digital_prize_inventory i ON i.assigned_entitlement_id=e.id WHERE e.id=? AND e.telegram_id=? AND e.prize_type='digital' AND e.status='ready' AND i.status='assigned'").bind(entitlementId,String(id)).first();
+    if(!row){await edit(env,chat,messageId,"⚠️ الكود غير متاح أو سبق استلامه.",(await raffleMyPrizesView(env,id,lang)).keyboard);return;}
+    let code;try{code=await decryptDigitalPrizeCode(env,row.encrypted_payload);}catch(e){await edit(env,chat,messageId,"⚠️ تعذر فك تشفير الكود. تواصل مع الإدارة دون مشاركة بيانات الدخول.");return;}
+    const stamp=now();
+    const results=await database(env).batch([
+      database(env).prepare("UPDATE digital_prize_inventory SET status='delivered',delivered_at=? WHERE id=? AND status='assigned' AND assigned_entitlement_id=?").bind(stamp,row.inventory_id,entitlementId),
+      database(env).prepare("UPDATE winner_prize_entitlements SET status='delivered',updated_at=? WHERE id=? AND telegram_id=? AND status='ready' AND EXISTS(SELECT 1 FROM digital_prize_inventory WHERE id=? AND status='delivered' AND assigned_entitlement_id=?)").bind(stamp,entitlementId,String(id),row.inventory_id,entitlementId),
+      database(env).prepare("UPDATE prize_deliveries SET delivery_method='digital_code',delivery_reference='revealed_in_bot',delivered_by='system',delivered_at=?,status='delivered',notes='One-time encrypted code reveal' WHERE entitlement_id=? AND status='ready'").bind(stamp,entitlementId)
+    ]);
+    if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ تعذر تأكيد استلام الكود. يرجى مراجعة الإدارة.");return;}
+    await log(env,"digital_prize_code_revealed","entitlement="+entitlementId+";user="+id);
+    await edit(env,chat,messageId,"🎉 <b>كود جائزتك الرقمية</b>\nالجائزة: <b>"+esc(row.title_snapshot)+"</b>\n<code>"+esc(code)+"</code>\n\nاحتفظ بالكود في مكان آمن. لن يظهر مرة أخرى داخل البوت.",{inline_keyboard:[[{text:"🎁 جوائزي",callback_data:"my_prizes"}],[{text:"🏠 الرئيسية",callback_data:"home"}]]});return;
+  }
   const claimViewMatch=data.match(/^adm_prize_claim_view_([0-9]+)$/);
   if(claimViewMatch){
     if(!admin)return;const view=await adminPrizeClaimDetailView(env,Number(claimViewMatch[1]));if(!view){await edit(env,chat,messageId,"⚠️ المطالبة غير موجودة.",(await adminPrizeClaimsView(env)).keyboard);return;}await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   const claimAcceptMatch=data.match(/^adm_prize_claim_accept_([0-9]+)$/);
   if(claimAcceptMatch){
-    if(!admin)return;const claimId=Number(claimAcceptMatch[1]),claim=await database(env).prepare("SELECT entitlement_id,telegram_id FROM prize_claims WHERE id=? AND status='submitted'").bind(claimId).first();
+    if(!admin)return;const claimId=Number(claimAcceptMatch[1]),claim=await database(env).prepare("SELECT c.entitlement_id,c.telegram_id,e.prize_type,e.title_snapshot FROM prize_claims c JOIN winner_prize_entitlements e ON e.id=c.entitlement_id WHERE c.id=? AND c.status='submitted'").bind(claimId).first();
     if(!claim){await edit(env,chat,messageId,"⚠️ المطالبة لم تعد بانتظار المراجعة.",(await adminPrizeClaimsView(env)).keyboard);return;}
-    const stamp=now();await database(env).batch([
+    const stamp=now(),entitlementId=Number(claim.entitlement_id);
+    if(claim.prize_type==="digital"){
+      const stock=await database(env).prepare("SELECT id,encrypted_payload FROM digital_prize_inventory WHERE prize_id=(SELECT prize_id FROM winner_prize_entitlements WHERE id=?) AND status='available' ORDER BY id LIMIT 1").bind(entitlementId).first();
+      if(!stock){await edit(env,chat,messageId,"⚠️ لا يوجد كود متاح لهذه الجائزة. أضف أكواداً من «مخزون الأكواد الرقمية» ثم أعد المحاولة.",{inline_keyboard:[[{text:"🔐 فتح مخزون الأكواد",callback_data:"adm_digital_inventory"}],[{text:"⬅️ المطالبة",callback_data:"adm_prize_claim_view_"+claimId}]]});return;}
+      try{await decryptDigitalPrizeCode(env,stock.encrypted_payload);}catch(e){await edit(env,chat,messageId,"⚠️ مفتاح التشفير غير مضبوط أو لا يطابق مفتاح حفظ الأكواد. لم يتم تسليم الكود.",{inline_keyboard:[[{text:"⬅️ المطالبة",callback_data:"adm_prize_claim_view_"+claimId}]]});return;}
+      const results=await database(env).batch([
+        database(env).prepare("UPDATE prize_claims SET status='accepted',reviewed_by=?,reviewed_at=? WHERE id=? AND status='submitted'").bind(String(id),stamp,claimId),
+        database(env).prepare("UPDATE digital_prize_inventory SET status='assigned',assigned_entitlement_id=?,assigned_at=? WHERE id=? AND status='available' AND NOT EXISTS(SELECT 1 FROM digital_prize_inventory WHERE assigned_entitlement_id=?)").bind(entitlementId,stamp,stock.id,entitlementId),
+        database(env).prepare("UPDATE winner_prize_entitlements SET status='ready',updated_at=? WHERE id=? AND status='claim_submitted' AND EXISTS(SELECT 1 FROM prize_claims WHERE id=? AND status='accepted') AND EXISTS(SELECT 1 FROM digital_prize_inventory WHERE id=? AND status='assigned' AND assigned_entitlement_id=?)").bind(stamp,entitlementId,claimId,stock.id,entitlementId),
+        database(env).prepare("INSERT OR IGNORE INTO prize_deliveries(entitlement_id,delivery_method,status,created_at) SELECT ?,'digital_code','ready',? WHERE EXISTS(SELECT 1 FROM winner_prize_entitlements WHERE id=? AND status='ready')").bind(entitlementId,stamp,entitlementId)
+      ]);
+      if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1||Number(results?.[2]?.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ تعذر تخصيص الكود بسبب تغيير متزامن. لم يتم تأكيد التسليم؛ أعد فتح المطالبة.");return;}
+      await send(env,claim.telegram_id,"🎉 تمت الموافقة على مطالبتك بالجائزة الرقمية <b>"+esc(claim.title_snapshot)+"</b>. أصبح الكود جاهزاً للاستلام من زر «جوائزي» داخل البوت.");
+      await log(env,"digital_prize_code_assigned","entitlement="+entitlementId+";inventory="+stock.id+";admin="+id);
+      const view=await adminPrizeClaimDetailView(env,claimId);await edit(env,chat,messageId,"✅ تم تخصيص كود حصري للفائز. سيظهر له زر استلام الكود.\n"+view.text,view.keyboard);return;
+    }
+    await database(env).batch([
       database(env).prepare("UPDATE prize_claims SET status='accepted',reviewed_by=?,reviewed_at=? WHERE id=? AND status='submitted'").bind(String(id),stamp,claimId),
-      database(env).prepare("UPDATE winner_prize_entitlements SET status='processing',updated_at=? WHERE id=? AND status='claim_submitted' AND EXISTS(SELECT 1 FROM prize_claims WHERE id=? AND status='accepted')").bind(stamp,Number(claim.entitlement_id),claimId),
-      database(env).prepare("INSERT OR IGNORE INTO prize_deliveries(entitlement_id,status,created_at) SELECT ?, 'pending',? WHERE EXISTS(SELECT 1 FROM winner_prize_entitlements WHERE id=? AND status='processing')").bind(Number(claim.entitlement_id),stamp,Number(claim.entitlement_id))
+      database(env).prepare("UPDATE winner_prize_entitlements SET status='processing',updated_at=? WHERE id=? AND status='claim_submitted' AND EXISTS(SELECT 1 FROM prize_claims WHERE id=? AND status='accepted')").bind(stamp,entitlementId,claimId),
+      database(env).prepare("INSERT OR IGNORE INTO prize_deliveries(entitlement_id,status,created_at) SELECT ?, 'pending',? WHERE EXISTS(SELECT 1 FROM winner_prize_entitlements WHERE id=? AND status='processing')").bind(entitlementId,stamp,entitlementId)
     ]);
     await send(env,claim.telegram_id,"✅ قبلت الإدارة مطالبتك بالجائزة، وبدأت مرحلة التجهيز. سنبلغك عند إتمام التسليم.");
     const view=await adminPrizeClaimDetailView(env,claimId);await edit(env,chat,messageId,view.text,view.keyboard);return;
