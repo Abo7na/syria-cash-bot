@@ -5142,9 +5142,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       const result=await database(env).prepare("UPDATE raffles SET "+(field==="starts"?"starts_at":"ends_at")+"=? WHERE id=? AND status IN ('draft','published') AND NOT EXISTS(SELECT 1 FROM raffle_draws WHERE raffle_id=? AND status='finalized')").bind(iso,rid,rid).run();
       if(!result.meta?.changes){await clearState(env,id);await send(env,chat,"⚠️ تغيرت حالة المسابقة ولم يُحفظ الموعد.");return true;}
       await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"schedule_updated",JSON.stringify({field,old:row[field+"_at"],new:iso})).run();
-      await clearState(env,id);let note="";
-      if(row.status==="published"){const pub=await refreshRaffleAnnouncement(env,rid);note=pub.ok?"\n📢 تم تحديث الإعلان المنشور.":"\n⚠️ تم حفظ الموعد لكن تعذر تحديث الإعلان؛ راجع القناة.";}
-      const v=await raffleCampaignView(env,rid);await send(env,chat,"✅ تم تحديث الموعد: <b>"+esc(rafflePickerLabel(iso))+"</b>"+note+"\n\n"+v.text,v.keyboard);return true;
+      await clearState(env,id);const v=await raffleCampaignView(env,rid);await send(env,chat,"✅ تم تحديث الموعد: <b>"+esc(rafflePickerLabel(iso))+"</b>"+(row.status==="published"?"\n👁 عاين الإعلان ثم أكد تطبيق التغيير من شاشة التحكم بعناصر الإعلان.":"")+"\n\n"+v.text,v.keyboard);return true;
     }
     return bad("انتهت خطوة إدخال الموعد. أعد المحاولة.");
   }
@@ -5165,7 +5163,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if(!res.meta?.changes){await clearState(env,id);await send(env,chat,"⚠️ لم يتم حفظ التعديل.");return true;}
     await database(env).prepare("UPDATE raffles SET winner_count=(SELECT COALESCE(SUM(winner_count),0) FROM raffle_prizes WHERE raffle_id=?) WHERE id=?").bind(rid,rid).run();
     await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"prize_updated",JSON.stringify({prize_id:pid,field,old:String(old),new:String(parsed)})).run();
-    await clearState(env,id);let note="";if(p.status==="published"){const pub=await refreshRaffleAnnouncement(env,rid);note=pub.ok?"\n📢 تم تحديث الإعلان المنشور.":"\n⚠️ تم حفظ الجائزة لكن تعذر تحديث منشور القناة.";}const v=await raffleCampaignView(env,rid);await send(env,chat,"✅ تم تعديل الجائزة وحفظ التغيير."+note+"\n\n"+v.text,v.keyboard);return true;
+    await clearState(env,id);const v=await raffleCampaignView(env,rid);await send(env,chat,"✅ تم تعديل الجائزة وحفظ التغيير."+(p.status==="published"?"\n👁 عاين الإعلان ثم أكد تطبيق التغييرات من شاشة التحكم بعناصر الإعلان.":"")+"\n\n"+v.text,v.keyboard);return true;
   }
   if(st.state==="admin_raffle_edit_field" && admin && text){
     const d=st.data||{},rid=Number(d.raffle_id),field=String(d.field||""),value=String(text).trim();
