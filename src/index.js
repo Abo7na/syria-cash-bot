@@ -5067,6 +5067,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if(!/^[A-Z0-9-]{6,40}$/.test(code)){await send(env,chat,"⚠️ أدخل رمز التذكرة كما هو تماماً.");return true;}
     const ticket=await database(env).prepare("SELECT id,telegram_id,ticket_number FROM raffle_tickets WHERE raffle_id=? AND ticket_number=? AND is_test=0 AND ticket_type='paid'").bind(Number(d.raffle_id),code).first();
     if(!ticket||used.has(Number(ticket.id))){await send(env,chat,"⚠️ التذكرة غير موجودة أو غير مؤهلة أو سبق اختيارها. أرسل رمز تذكرة أخرى.");return true;}
+    if(Number(d.prevent_repeat_winners??1)===1&&(d.winners||[]).some(w=>String(w.telegramId)===String(ticket.telegram_id))){await send(env,chat,"⚠️ منع تكرار الفائزين مفعّل. هذا المشترك اختير سابقاً؛ أرسل تذكرة لمشترك آخر.");return true;}
     const slot=(d.slots||[])[Number(d.winners?.length||0)];
     if(!slot){await clearState(env,id);await send(env,chat,"⚠️ انتهت قائمة الجوائز. ابدأ التحديد الإداري من جديد.");return true;}
     d.winners=[...(d.winners||[]),{ticketId:Number(ticket.id),telegramId:String(ticket.telegram_id),ticketNumber:String(ticket.ticket_number),prizeId:Number(slot.prizeId),prizeRank:Number(slot.prizeRank),prizeTitle:String(slot.prizeTitle)}];
