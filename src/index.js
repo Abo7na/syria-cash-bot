@@ -2888,7 +2888,9 @@ async function refreshRaffleAnnouncement(env, raffleId) {
         await database(env).prepare("UPDATE raffle_stage_media SET media_message_id=NULL,updated_at=? WHERE raffle_id=?").bind(now(),Number(raffleId)).run();
       }else if(!media.media_message_id && selectedFile){
         const photo=await tg(env,"sendPhoto",{chat_id:r.channel_id,photo:selectedFile});
-        await database(env).prepare("UPDATE raffle_stage_media SET media_message_id=?,updated_at=? WHERE raffle_id=?").bind(Number(photo?.message_id||0)||null,now(),Number(raffleId)).run();
+        const replacement=await tg(env,"sendMessage",{chat_id:r.channel_id,text:safeHtmlSlice(announcement,3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:await raffleAnnouncementKeyboard(env,r)});
+        await tg(env,"deleteMessage",{chat_id:r.channel_id,message_id:Number(media.details_message_id)}).catch(()=>{});
+        await database(env).prepare("UPDATE raffle_stage_media SET media_message_id=?,details_message_id=?,updated_at=? WHERE raffle_id=?").bind(Number(photo?.message_id||0)||null,Number(replacement?.message_id||0)||null,now(),Number(raffleId)).run();
       }
     }else{
       await tg(env,"editMessageText",{chat_id:r.channel_id,message_id:Number(r.channel_message_id),text:safeHtmlSlice(announcement,3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:await raffleAnnouncementKeyboard(env,r)});
@@ -8903,14 +8905,14 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
     try{
       const media=await database(env).prepare("SELECT start_file_id FROM raffle_stage_media WHERE raffle_id=?").bind(rid).first();
       let mid=0,mediaMid=null,detailsMid=null;
-      if(media?.start_file_id){
+      if(media && (media.start_file_id||media.end_file_id||media.winners_file_id)){
         const intro=await tg(env,"sendMessage",{chat_id:v.raffle.channel_id,text:"🎟 <b>"+esc(v.raffle.title)+"</b>\n━━━━━━━━━━━━━━━━━━\n🚀 <b>بدأت المسابقة!</b>\nشارك الآن واربح جوائز رائعة من Syria Cash.",parse_mode:"HTML",disable_web_page_preview:true});
         mid=Number(intro?.message_id||0);
-        const imagePost=await tg(env,"sendPhoto",{chat_id:v.raffle.channel_id,photo:media.start_file_id});mediaMid=Number(imagePost?.message_id||0);
+        if(media.start_file_id){const imagePost=await tg(env,"sendPhoto",{chat_id:v.raffle.channel_id,photo:media.start_file_id});mediaMid=Number(imagePost?.message_id||0);}
         const details=await tg(env,"sendMessage",{chat_id:v.raffle.channel_id,text:safeHtmlSlice(raffleAnnouncementText(v.raffle,v.prizes),3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:await raffleAnnouncementKeyboard(env,v.raffle)});detailsMid=Number(details?.message_id||0);
       }else{const post=await tg(env,"sendMessage",{chat_id:v.raffle.channel_id,text:safeHtmlSlice(raffleAnnouncementText(v.raffle,v.prizes),3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:await raffleAnnouncementKeyboard(env,v.raffle)});mid=Number(post?.message_id||0);detailsMid=mid;}
       const saved=await database(env).prepare("UPDATE raffles SET status='published',published_at=?,channel_message_id=?,announcement_status='published' WHERE id=? AND status='draft' AND announcement_status='previewed' AND channel_message_id=-1").bind(now(),mid||null,rid).run();
-      if(media?.start_file_id)await database(env).prepare("UPDATE raffle_stage_media SET text_message_id=?,media_message_id=?,details_message_id=?,updated_at=? WHERE raffle_id=?").bind(mid||null,mediaMid,detailsMid,now(),rid).run();
+      if(media && (media.start_file_id||media.end_file_id||media.winners_file_id))await database(env).prepare("UPDATE raffle_stage_media SET text_message_id=?,media_message_id=?,details_message_id=?,updated_at=? WHERE raffle_id=?").bind(mid||null,mediaMid,detailsMid,now(),rid).run();
       if(!saved.meta?.changes){await log(env,"raffle_publish_needs_review","raffle_id="+rid+";admin="+id+";message_id="+mid).catch(()=>{});await edit(env,chat,messageId,"⚠️ أُرسل الإعلان لكن تعذّر تأكيد حفظه في قاعدة البيانات. لا تعاود النشر قبل مراجعة القناة.",v.keyboard);return;}
       await log(env,"raffle_announcement_published","raffle_id="+rid+";admin="+id+";message_id="+mid);
       const updated=await raffleCampaignView(env,rid);
