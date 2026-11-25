@@ -8608,13 +8608,12 @@ async function handleCallback(env, c, publicOrigin) {
     rows.push([{text:"♻️ استعادة الافتراضي",callback_data:"adm_raffle_visibility_defaults_"+rid}]);
     rows.push([{text:"👁 معاينة التغييرات",callback_data:"adm_raffle_visibility_preview_"+rid}]);
     rows.push([{text:"📝 تعديل قالب الإعلان",callback_data:"adm_raffle_template_"+rid},{text:"✏️ تعديل النص الإضافي",callback_data:"adm_raffle_footer_"+rid}]);
-    rows.push([{text:"📝 تعديل قالب الإعلان",callback_data:"adm_raffle_template_"+rid},{text:"✏️ تعديل النص الإضافي",callback_data:"adm_raffle_footer_"+rid}]);
     rows.push([{text:"⬅️ رجوع",callback_data:"adm_raffle_view_"+rid}]);
     await edit(env,chat,messageId,"🎛 <b>التحكم بعناصر إعلان المسابقة</b>\nكل عنصر مستقل ويمكن تشغيله أو إخفاؤه.",{inline_keyboard:rows});return;
   }
     const rp=data.match(/^adm_raffle_prize_(\d+)$/);
   if(rp){if(!admin)return;const rid=Number(rp[1]);const r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();if(!r||r.status!=="draft")return;const d={raffle_id:rid,prizes:[],current_prize:{}};await setState(env,id,"admin_raffle_wizard_prize_rank",d);const v=raffleWizardView("prize_rank",d);await edit(env,chat,messageId,v.text,v.keyboard);return;}
-  const rvis=data.match(/^adm_raffle_visibility_(participants|tickets|multi|price|prizes|all_on|all_off)_(\d+)$/);
+  const rvis=data.match(/^adm_raffle_visibility_([a-z_]+)_(\d+)$/);
   if(rvis){
     if(!admin)return;
     const rid=Number(rvis[2]),action=rvis[1],row=await database(env).prepare("SELECT * FROM raffles WHERE id=?").bind(rid).first();
