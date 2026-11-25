@@ -254,3 +254,13 @@ This is a communication and handoff convention for assistant-to-owner instructio
 - After a valid start time, proceed directly to end time; after a valid end time, proceed to channel entry or return to review when editing.
 - Preserve the current button-based calendar/hour/minute picker, review/edit flow, draft-only creation behavior, and no-publication/no-sales guarantees.
 - This is a code-only usability change: no D1 schema migration and no production data mutation.
+
+
+### 16.1 RTL-friendly manual date formats
+
+- Because Telegram's right-to-left message rendering can visually reorder the year-first sample, accept all of:
+  - `YYYY-MM-DD HH:MM AM/PM`
+  - `DD-MM-YYYY HH:MM AM/PM`
+  - `AM/PM HH:MM DD-MM-YYYY` (the visual/input order shown in RTL clients)
+- The parser must use digit classes such as `[0-9]` and must be covered by tests for each accepted order, including 12 AM, 12 PM, invalid dates, and start/end ordering.
+- Show the day-first and AM/PM-first examples in the admin prompt so the administrator can copy the order that appears naturally in Telegram.

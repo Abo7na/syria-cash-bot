@@ -2820,13 +2820,23 @@ function rafflePickerLocalIso(dateText,hour,minute) {
 }
 function rafflePickerLabel(iso){return new Intl.DateTimeFormat("ar-SY",{timeZone:SYRIA_TZ,year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(iso))+" (توقيت سوريا)";}
 function parseRaffleManualDateTime(input){
-  const value=normalizeDigits(String(input||"").trim());
-  const match=value.match(/^(\\d{4})-(\\d{2})-(\\d{2})\\s+(\\d{1,2}):(\\d{2})\\s*(AM|PM)$/i);
-  if(!match)return null;
-  const [,ys,ms,ds,hs,mins,meridiem]=match,y=Number(ys),m=Number(ms),day=Number(ds),hour12=Number(hs),minute=Number(mins);
+  const value=normalizeDigits(String(input||"").trim()).replace(/ +/g," ").toUpperCase();
+  let match=value.match(/^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{1,2}):([0-9]{2}) (AM|PM)$/);
+  let ys,ms,ds,hs,mins,meridiem;
+  if(match){[,ys,ms,ds,hs,mins,meridiem]=match;}
+  else{
+    match=value.match(/^([0-9]{1,2})-([0-9]{1,2})-([0-9]{4}) ([0-9]{1,2}):([0-9]{2}) (AM|PM)$/);
+    if(match){let day,month;[,day,month,ys,hs,mins,meridiem]=match;ds=day.padStart(2,"0");ms=month.padStart(2,"0");}
+    else{
+      match=value.match(/^(AM|PM) ([0-9]{1,2}):([0-9]{2}) ([0-9]{1,2})-([0-9]{1,2})-([0-9]{4})$/);
+      if(!match)return null;
+      let day,month;[,meridiem,hs,mins,day,month,ys]=match;ds=day.padStart(2,"0");ms=month.padStart(2,"0");
+    }
+  }
+  const y=Number(ys),m=Number(ms),day=Number(ds),hour12=Number(hs),minute=Number(mins);
   const check=new Date(Date.UTC(y,m-1,day));
   if(check.getUTCFullYear()!==y||check.getUTCMonth()!==m-1||check.getUTCDate()!==day||hour12<1||hour12>12||minute<0||minute>59)return null;
-  const hour24=(hour12%12)+(meridiem.toUpperCase()==="PM"?12:0);
+  const hour24=(hour12%12)+(meridiem==="PM"?12:0);
   return rafflePickerLocalIso(ys+"-"+ms+"-"+ds,hour24,minute);
 }
 function raffleWizardView(step,draft={}){
@@ -8323,7 +8333,7 @@ async function handleCallback(env, c, publicOrigin) {
      if(!admin)return;const st=await getState(env,id);if(!st||!["admin_raffle_wizard_starts","admin_raffle_wizard_ends"].includes(st.state))return;
      const d=st.data||{};d._manual_time=true;const step=st.state.endsWith("starts")?"starts":"ends";
      await setState(env,id,st.state,d);
-     await edit(env,chat,messageId,"⌨️ <b>إدخال الموعد يدوياً</b>\\n━━━━━━━━━━━━━━━━━━\\nأرسل التاريخ والوقت بهذا الشكل تماماً:\\n<code>2026-11-25 04:30 PM</code>\\n\\nAM = صباحاً، PM = مساءً. الوقت بتوقيت سوريا (Asia/Damascus).", {inline_keyboard:[[{text:"⬅️ العودة إلى التقويم",callback_data:"adm_rwf_picker_date"},{text:"❌ إلغاء الإنشاء",callback_data:"adm_rwf_cancel"}]]});return;
+     await edit(env,chat,messageId,"⌨️ <b>إدخال الموعد يدوياً</b>\\n━━━━━━━━━━━━━━━━━━\\nأرسل الموعد بإحدى الصيغ التالية:\\n<code>25-11-2026 04:30 PM</code>\\n<code>PM 04:30 25-11-2026</code>\\n\\nAM = صباحاً، PM = مساءً. الوقت بتوقيت سوريا (Asia/Damascus).", {inline_keyboard:[[{text:"⬅️ العودة إلى التقويم",callback_data:"adm_rwf_picker_date"},{text:"❌ إلغاء الإنشاء",callback_data:"adm_rwf_cancel"}]]});return;
    }
    if(data==="adm_rwf_picker_noop")return;
   if(data==="adm_rwf_month_today"||data==="adm_rwf_month_prev"||data==="adm_rwf_month_next"){
