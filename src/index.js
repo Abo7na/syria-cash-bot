@@ -8810,7 +8810,7 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
     }
     await clearState(env,id);await log(env,"raffle_draft_created","raffle_id="+rid+";admin="+id+";mode="+d.mode+";prizes="+prizes.length);
     await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"draft_created","prizes="+prizes.length+";mode="+d.mode).run().catch(()=>{});
-    const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"✅ أُنشئت المسابقة كمسودة #"+rid+". لم يُنشر إعلان ولم تُفتح المبيعات.\n\n"+v.text,v.keyboard);return;
+    await edit(env,chat,messageId,"✅ أُنشئت المسابقة كمسودة #"+rid+". لم يُنشر إعلان ولم تُفتح المبيعات.\n\n🖼️ <b>الآن أضف صور مراحل المسابقة (اختياري)</b>\nأرسل صورة البداية، أو اضغط تخطي للانتقال إلى صورة الانتهاء ثم صورة الفائزين.",{inline_keyboard:[[{text:"⏭️ تخطي صورة البداية",callback_data:"adm_raffle_media_skip_start_"+rid}],[{text:"❌ إنهاء إعداد الصور",callback_data:"adm_raffle_media_skip_winners_"+rid}]]});return;
   }
   const dateEdit=data.match(/^adm_raffle_edit_(starts|ends)_(\d+)$/);
   if(dateEdit){
