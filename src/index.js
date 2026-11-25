@@ -8469,7 +8469,15 @@ async function handleCallback(env, c, publicOrigin) {
     await log(env,"raffle_setting_changed","setting="+d.key+";from="+d.current+";to="+d.next+";admin="+id);
     const v=await raffleAdminView(env);await edit(env,chat,messageId,"✅ تم تحديث الإعداد بنجاح.\n\n"+v.text,v.keyboard);return;
   }
-  if (data === "adm_raffles") {
+  if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)){
+     if(!admin)return;await clearState(env,id);const filter=data==="adm_raffles"?"active":data.slice("adm_raffles_filter_".length),v=await raffleAdminView(env,filter);await edit(env,chat,messageId,v.text,v.keyboard);return;
+   }
+   if(data==="adm_raffles_search"){if(!admin)return;await setState(env,id,"admin_raffle_search");await edit(env,chat,messageId,"🔎 أرسل اسم المسابقة أو رقمها للبحث.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_raffles"}]]});return;}
+   const archiveMatch=data.match(/^adm_raffle_archive_(\\d+)$/);
+   if(archiveMatch){if(!admin)return;const rid=Number(archiveMatch[1]),pending=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_winners w LEFT JOIN winner_prize_entitlements e ON e.winner_id=w.id WHERE w.raffle_id=? AND (e.id IS NULL OR e.status NOT IN ('delivered','rejected','cancelled'))").bind(rid).first();if(!(await raffleHasFinalDraw(env,rid))||Number(pending?.n||0)>0){await edit(env,chat,messageId,"⚠️ لا يمكن الأرشفة قبل تثبيت السحب وحسم جميع الجوائز.",(await raffleCampaignView(env,rid))?.keyboard);return;}const changed=await database(env).prepare("UPDATE raffles SET status='archived',archived_at=?,archived_by=? WHERE id=? AND status='drawn'").bind(now(),String(id),rid).run();if(Number(changed.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ تغيرت حالة المسابقة.");return;}await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"raffle_archived","manual").run();const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"✅ تمت أرشفة المسابقة مع الاحتفاظ بسجلاتها.\\n\\n"+v.text,v.keyboard);return;}
+   const restoreMatch=data.match(/^adm_raffle_restore_(\\d+)$/);
+   if(restoreMatch){if(!admin)return;const rid=Number(restoreMatch[1]),changed=await database(env).prepare("UPDATE raffles SET status='drawn',archived_at=NULL,archived_by='' WHERE id=? AND status='archived'").bind(rid).run();if(Number(changed.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ لم يمكن استعادة المسابقة.");return;}await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"raffle_restored","manual").run();const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"↩️ تمت استعادة المسابقة.\\n\\n"+v.text,v.keyboard);return;}
+   if (data === "adm_raffles") {
     if (!admin) return;
     await clearState(env,id);
     const view=await raffleAdminView(env);
