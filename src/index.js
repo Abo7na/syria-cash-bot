@@ -452,6 +452,7 @@ const SCHEMA = [
  max_tickets_per_user INTEGER NOT NULL DEFAULT 0 CHECK(max_tickets_per_user >= 0),
  max_tickets_total INTEGER NOT NULL DEFAULT 0 CHECK(max_tickets_total >= 0),
  winner_count INTEGER NOT NULL DEFAULT 1 CHECK(winner_count > 0),
+ prevent_repeat_winners INTEGER NOT NULL DEFAULT 1 CHECK(prevent_repeat_winners IN (0,1)),
  mode TEXT NOT NULL DEFAULT 'random',
  status TEXT NOT NULL DEFAULT 'draft',
  starts_at TEXT,
@@ -934,6 +935,7 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE support_messages ADD COLUMN admin_reply TEXT NOT NULL DEFAULT \"\"");
     await safeAlter(env, "ALTER TABLE support_messages ADD COLUMN replied_at TEXT");
     await safeAlter(env, "ALTER TABLE price_alerts ADD COLUMN paused INTEGER NOT NULL DEFAULT 0");
+    await safeAlter(env, "ALTER TABLE raffles ADD COLUMN prevent_repeat_winners INTEGER NOT NULL DEFAULT 1 CHECK(prevent_repeat_winners IN (0,1))");
 
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_amount REAL");
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_currency TEXT NOT NULL DEFAULT ''");
