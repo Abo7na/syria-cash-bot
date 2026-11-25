@@ -2542,7 +2542,7 @@ async function digitalPrizeInventoryView(env){
  const buttons=[],lines=[];
  for(const x of rows.results||[]){lines.push("• <b>"+esc(x.title)+"</b> — الإجمالي: "+fmt(x.total||0)+" | المتاح: <b>"+fmt(x.available||0)+"</b> | المخصص/المسلّم: "+fmt(x.used||0));buttons.push([{text:"➕ إضافة كود — "+String(x.title).slice(0,30),callback_data:"adm_digital_add_"+x.id}]);}
  buttons.push([{text:"⬅️ مطالبات وتسليم الجوائز",callback_data:"adm_prize_claims"}],[{text:"⬅️ لوحة الإدارة",callback_data:"adm_panel"}]);
- return {text:"🔐 <b>مخزون الأكواد الرقمية</b>\\n━━━━━━━━━━━━━━━━━━\\n"+(lines.join("\\n\\n")||"لا توجد جوائز رقمية معرفة. أنشئ جائزة رقمية من إعدادات المسابقة أولاً.")+"\\n\\nالأكواد محفوظة مشفّرة ولا تظهر في قوائم الإدارة.",keyboard:{inline_keyboard:buttons}};
+ return {text:"🔐 <b>مخزون الأكواد الرقمية</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد جوائز رقمية معرفة. أنشئ جائزة رقمية من إعدادات المسابقة أولاً.")+"\n\nالأكواد محفوظة مشفّرة ولا تظهر في قوائم الإدارة.",keyboard:{inline_keyboard:buttons}};
 }
 async function raffleMyPrizesView(env,userId,lang="ar") {
   const rows=await database(env).prepare("SELECT id,title_snapshot,prize_type,status,created_at FROM winner_prize_entitlements WHERE telegram_id=? ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
@@ -4996,7 +4996,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     const duplicate=await database(env).prepare("SELECT id FROM digital_prize_inventory WHERE payload_fingerprint=? LIMIT 1").bind(await sha256Hex(code)).first();
     if(duplicate){await send(env,chat,"⚠️ هذا الكود موجود مسبقاً ولن نضيفه مرة ثانية.");return true;}
     await setState(env,id,"admin_digital_code_review",{prize_id:Number(st.data?.prize_id),prize_title:st.data?.prize_title,code});
-    await send(env,chat,"🧾 <b>مراجعة الكود — خطوة 2</b>\\nالجائزة: <b>"+esc(st.data?.prize_title||"")+"</b>\\nالكود: <code>"+esc(code.length>8?code.slice(0,3)+"••••"+code.slice(-3):"••••")+"</code>\\nسيحفظ مشفّراً ولن يظهر مجدداً بعد التسليم.",{inline_keyboard:[[{text:"✅ تأكيد الحفظ",callback_data:"adm_digital_code_confirm"}],[{text:"❌ إلغاء",callback_data:"adm_digital_cancel"}]]});return true;
+    await send(env,chat,"🧾 <b>مراجعة الكود — خطوة 2</b>\nالجائزة: <b>"+esc(st.data?.prize_title||"")+"</b>\nالكود: <code>"+esc(code.length>8?code.slice(0,3)+"••••"+code.slice(-3):"••••")+"</code>\nسيحفظ مشفّراً ولن يظهر مجدداً بعد التسليم.",{inline_keyboard:[[{text:"✅ تأكيد الحفظ",callback_data:"adm_digital_code_confirm"}],[{text:"❌ إلغاء",callback_data:"adm_digital_cancel"}]]});return true;
   }
   if(st.state==="prize_claim_input" && text){
     const entitlementId=Number(st.data?.entitlement_id),details=String(text).trim();
@@ -6720,10 +6720,10 @@ async function handleCallback(env, c, publicOrigin) {
     if(!prize){await edit(env,chat,messageId,"⚠️ الجائزة الرقمية غير موجودة.",(await digitalPrizeInventoryView(env)).keyboard);return;}
     try{await digitalPrizeKey(env);}catch(e){await edit(env,chat,messageId,"⚠️ لم يتم إعداد مفتاح تشفير الأكواد في Cloudflare Worker. أضف Secret باسم DIGITAL_PRIZE_ENCRYPTION_KEY بطول 32 حرفاً على الأقل قبل إضافة الأكواد.",(await digitalPrizeInventoryView(env)).keyboard);return;}
     await setState(env,id,"admin_digital_code_input",{prize_id:prizeId,prize_title:prize.title});
-    await edit(env,chat,messageId,"🔐 <b>إضافة كود رقمي — خطوة 1</b>\\nالجائزة: <b>"+esc(prize.title)+"</b>\\nأرسل كوداً واحداً فقط. بعد حفظه يمكنك إضافة الكود التالي.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_digital_cancel"}]]});return;
+    await edit(env,chat,messageId,"🔐 <b>إضافة كود رقمي — خطوة 1</b>\nالجائزة: <b>"+esc(prize.title)+"</b>\nأرسل كوداً واحداً فقط. بعد حفظه يمكنك إضافة الكود التالي.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_digital_cancel"}]]});return;
   }
   if(data==="adm_digital_cancel"){
-    if(!admin)return;await clearState(env,id);const view=await digitalPrizeInventoryView(env);await edit(env,chat,messageId,"تم الإلغاء دون حفظ الكود.\\n"+view.text,view.keyboard);return;
+    if(!admin)return;await clearState(env,id);const view=await digitalPrizeInventoryView(env);await edit(env,chat,messageId,"تم الإلغاء دون حفظ الكود.\n"+view.text,view.keyboard);return;
   }
   if(data==="adm_digital_code_confirm"){
     if(!admin)return;const st=await getState(env,id),d=st?.data||{};
@@ -6733,7 +6733,7 @@ async function handleCallback(env, c, publicOrigin) {
       await database(env).prepare("INSERT INTO digital_prize_inventory(prize_id,encrypted_payload,payload_fingerprint,status,created_by,created_at) SELECT ?,?,?, 'available',?,? WHERE EXISTS(SELECT 1 FROM raffle_prizes WHERE id=? AND prize_type='digital')").bind(Number(d.prize_id),encrypted,fingerprint,String(id),now(),Number(d.prize_id)).run();
     }catch(e){await edit(env,chat,messageId,"⚠️ تعذر حفظ الكود. قد يكون مكرراً أو حدث خطأ بالتشفير. لم نعرض محتوى الكود في السجل.",(await digitalPrizeInventoryView(env)).keyboard);return;}
     await clearState(env,id);await log(env,"digital_prize_code_added","prize="+d.prize_id+";admin="+id);
-    const view=await digitalPrizeInventoryView(env);await edit(env,chat,messageId,"✅ تمت إضافة الكود وتخزينه مشفّراً. يمكنك إضافة أكواد أخرى من القائمة.\\n"+view.text,view.keyboard);return;
+    const view=await digitalPrizeInventoryView(env);await edit(env,chat,messageId,"✅ تمت إضافة الكود وتخزينه مشفّراً. يمكنك إضافة أكواد أخرى من القائمة.\n"+view.text,view.keyboard);return;
   }
   const digitalRevealMatch=data.match(/^digital_prize_reveal_([0-9]+)$/);
   if(digitalRevealMatch){
@@ -6748,7 +6748,7 @@ async function handleCallback(env, c, publicOrigin) {
     ]);
     if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ تعذر تأكيد استلام الكود. يرجى مراجعة الإدارة.");return;}
     await log(env,"digital_prize_code_revealed","entitlement="+entitlementId+";user="+id);
-    await edit(env,chat,messageId,"🎉 <b>كود جائزتك الرقمية</b>\\nالجائزة: <b>"+esc(row.title_snapshot)+"</b>\\n<code>"+esc(code)+"</code>\\n\\nاحتفظ بالكود في مكان آمن. لن يظهر مرة أخرى داخل البوت.",{inline_keyboard:[[{text:"🎁 جوائزي",callback_data:"my_prizes"}],[{text:"🏠 الرئيسية",callback_data:"home"}]]});return;
+    await edit(env,chat,messageId,"🎉 <b>كود جائزتك الرقمية</b>\nالجائزة: <b>"+esc(row.title_snapshot)+"</b>\n<code>"+esc(code)+"</code>\n\nاحتفظ بالكود في مكان آمن. لن يظهر مرة أخرى داخل البوت.",{inline_keyboard:[[{text:"🎁 جوائزي",callback_data:"my_prizes"}],[{text:"🏠 الرئيسية",callback_data:"home"}]]});return;
   }
   const claimViewMatch=data.match(/^adm_prize_claim_view_([0-9]+)$/);
   if(claimViewMatch){
@@ -6772,7 +6772,7 @@ async function handleCallback(env, c, publicOrigin) {
       if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1||Number(results?.[2]?.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ تعذر تخصيص الكود بسبب تغيير متزامن. لم يتم تأكيد التسليم؛ أعد فتح المطالبة.");return;}
       await send(env,claim.telegram_id,"🎉 تمت الموافقة على مطالبتك بالجائزة الرقمية <b>"+esc(claim.title_snapshot)+"</b>. أصبح الكود جاهزاً للاستلام من زر «جوائزي» داخل البوت.");
       await log(env,"digital_prize_code_assigned","entitlement="+entitlementId+";inventory="+stock.id+";admin="+id);
-      const view=await adminPrizeClaimDetailView(env,claimId);await edit(env,chat,messageId,"✅ تم تخصيص كود حصري للفائز. سيظهر له زر استلام الكود.\\n"+view.text,view.keyboard);return;
+      const view=await adminPrizeClaimDetailView(env,claimId);await edit(env,chat,messageId,"✅ تم تخصيص كود حصري للفائز. سيظهر له زر استلام الكود.\n"+view.text,view.keyboard);return;
     }
     await database(env).batch([
       database(env).prepare("UPDATE prize_claims SET status='accepted',reviewed_by=?,reviewed_at=? WHERE id=? AND status='submitted'").bind(String(id),stamp,claimId),
