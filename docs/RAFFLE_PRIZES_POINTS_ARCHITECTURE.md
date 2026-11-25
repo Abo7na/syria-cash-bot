@@ -229,3 +229,15 @@ The exact schema, indexes, foreign keys, migration order, and compatibility with
 - Public disclosure of winners' private claim or payout details.
 
 **Implementation gate:** This specification is approved as architecture. Runtime code, D1 migrations, and production changes remain separate implementation steps and must be reviewed and tested before release.
+
+## 15. User-facing manual instruction formatting
+
+When the assistant asks the project owner to perform a manual action outside the bot or repository (for example, configuring a Cloudflare Worker secret, changing a dashboard setting, or running a command on their device):
+
+- Display the actionable instruction text itself in yellow font so it is easy to notice.
+- Do not place the instruction inside a yellow box, colored card, or highlighted container.
+- Keep explanations, status updates, and other non-actionable text in the normal text color.
+- Provide a direct link to the relevant dashboard or resource whenever a reliable direct URL is available.
+- Never ask the owner to disclose secret values, passwords, tokens, or private credentials in chat.
+
+This is a communication and handoff convention for assistant-to-owner instructions; it does not prescribe the visual design of the Telegram bot UI.
