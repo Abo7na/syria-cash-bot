@@ -8657,7 +8657,7 @@ async function handleCallback(env, c, publicOrigin) {
     const claimed=await database(env).prepare("UPDATE raffles SET channel_message_id=-1 WHERE id=? AND status='draft' AND announcement_status='previewed' AND channel_message_id IS NULL").bind(rid).run();
     if(!claimed.meta?.changes){await edit(env,chat,messageId,"⚠️ سبق بدء عملية نشر لهذا الإعلان أو أن حالته تغيرت. راجع القناة وسجل المسابقة قبل أي محاولة أخرى.",v.keyboard);return;}
     try{
-      const post=await tg(env,"sendMessage",{chat_id:v.raffle.channel_id,text:safeHtmlSlice(raffleAnnouncementText(v.raffle,v.prizes),3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:styledKeyboard({inline_keyboard:[[{text:"🎟 فتح البوت",url:await botLink(env)}]]})});
+      const post=await tg(env,"sendMessage",{chat_id:v.raffle.channel_id,text:safeHtmlSlice(raffleAnnouncementText(v.raffle,v.prizes),3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:await raffleAnnouncementKeyboard(env,v.raffle)});
       const mid=Number(post?.message_id||0);
       const saved=await database(env).prepare("UPDATE raffles SET status='published',published_at=?,channel_message_id=?,announcement_status='published' WHERE id=? AND status='draft' AND announcement_status='previewed' AND channel_message_id=-1").bind(now(),mid||null,rid).run();
       if(!saved.meta?.changes){await log(env,"raffle_publish_needs_review","raffle_id="+rid+";admin="+id+";message_id="+mid).catch(()=>{});await edit(env,chat,messageId,"⚠️ أُرسل الإعلان لكن تعذّر تأكيد حفظه في قاعدة البيانات. لا تعاود النشر قبل مراجعة القناة.",v.keyboard);return;}
