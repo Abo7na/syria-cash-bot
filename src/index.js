@@ -4995,8 +4995,10 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     const code=String(text).trim();if(code.length<4||code.length>500){await send(env,chat,"⚠️ طول الكود يجب أن يكون بين 4 و500 حرفاً.");return true;}
     const duplicate=await database(env).prepare("SELECT id FROM digital_prize_inventory WHERE payload_fingerprint=? LIMIT 1").bind(await sha256Hex(code)).first();
     if(duplicate){await send(env,chat,"⚠️ هذا الكود موجود مسبقاً ولن نضيفه مرة ثانية.");return true;}
-    await setState(env,id,"admin_digital_code_review",{prize_id:Number(st.data?.prize_id),prize_title:st.data?.prize_title,code});
-    await send(env,chat,"🧾 <b>مراجعة الكود — خطوة 2</b>\nالجائزة: <b>"+esc(st.data?.prize_title||"")+"</b>\nالكود: <code>"+esc(code.length>8?code.slice(0,3)+"••••"+code.slice(-3):"••••")+"</code>\nسيحفظ مشفّراً ولن يظهر مجدداً بعد التسليم.",{inline_keyboard:[[{text:"✅ تأكيد الحفظ",callback_data:"adm_digital_code_confirm"}],[{text:"❌ إلغاء",callback_data:"adm_digital_cancel"}]]});return true;
+    const encryptedPayload=await encryptDigitalPrizeCode(env,code);
+    const fingerprint=await sha256Hex(code.trim());
+    await setState(env,id,"admin_digital_code_review",{prize_id:Number(st.data?.prize_id),prize_title:st.data?.prize_title,encrypted_payload:encryptedPayload,fingerprint});
+    await send(env,chat,"🧾 <b>مراجعة الكود — خطوة 2</b>\nالجائزة: <b>"+esc(st.data?.prize_title||"")+"</b>\nالكود: <code>"+esc(code.length>8?code.slice(0,3)+"••••"+code.slice(-3):"••••")+"</code>\nتم تشفيره قبل حفظ جلسة المراجعة، ولن يظهر مجدداً بعد التسليم.",{inline_keyboard:[[{text:"✅ تأكيد الحفظ",callback_data:"adm_digital_code_confirm"}],[{text:"❌ إلغاء",callback_data:"adm_digital_cancel"}]]});return true;
   }
   if(st.state==="prize_claim_input" && text){
     const entitlementId=Number(st.data?.entitlement_id),details=String(text).trim();
@@ -6727,10 +6729,9 @@ async function handleCallback(env, c, publicOrigin) {
   }
   if(data==="adm_digital_code_confirm"){
     if(!admin)return;const st=await getState(env,id),d=st?.data||{};
-    if(!st||st.state!=="admin_digital_code_review"||!d.code||!d.prize_id){await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت جلسة إضافة الكود.",(await digitalPrizeInventoryView(env)).keyboard);return;}
+    if(!st||st.state!=="admin_digital_code_review"||!d.encrypted_payload||!d.fingerprint||!d.prize_id){await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت جلسة إضافة الكود.",(await digitalPrizeInventoryView(env)).keyboard);return;}
     try{
-      const encrypted=await encryptDigitalPrizeCode(env,d.code),fingerprint=await sha256Hex(d.code.trim());
-      await database(env).prepare("INSERT INTO digital_prize_inventory(prize_id,encrypted_payload,payload_fingerprint,status,created_by,created_at) SELECT ?,?,?, 'available',?,? WHERE EXISTS(SELECT 1 FROM raffle_prizes WHERE id=? AND prize_type='digital')").bind(Number(d.prize_id),encrypted,fingerprint,String(id),now(),Number(d.prize_id)).run();
+      await database(env).prepare("INSERT INTO digital_prize_inventory(prize_id,encrypted_payload,payload_fingerprint,status,created_by,created_at) SELECT ?,?,?, 'available',?,? WHERE EXISTS(SELECT 1 FROM raffle_prizes WHERE id=? AND prize_type='digital')").bind(Number(d.prize_id),d.encrypted_payload,d.fingerprint,String(id),now(),Number(d.prize_id)).run();
     }catch(e){await edit(env,chat,messageId,"⚠️ تعذر حفظ الكود. قد يكون مكرراً أو حدث خطأ بالتشفير. لم نعرض محتوى الكود في السجل.",(await digitalPrizeInventoryView(env)).keyboard);return;}
     await clearState(env,id);await log(env,"digital_prize_code_added","prize="+d.prize_id+";admin="+id);
     const view=await digitalPrizeInventoryView(env);await edit(env,chat,messageId,"✅ تمت إضافة الكود وتخزينه مشفّراً. يمكنك إضافة أكواد أخرى من القائمة.\n"+view.text,view.keyboard);return;
