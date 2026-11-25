@@ -5200,9 +5200,9 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     const view=await raffleCampaignView(env,rid);await send(env,chat,"✅ تم تعديل "+cfg.label+"."+note+"\n\n"+view.text,view.keyboard);return true;
   }
   if(st.state==="admin_raffle_template" && admin && text){
-    const rid=Number(st.data?.raffle_id),template=String(text).trim(),row=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();
-    if(!row||row.status!=="draft"||!template||template.length>3500){await send(env,chat,"⚠️ النص فارغ أو أطول من 3,500 حرف، أو أن المسابقة لم تعد مسودة. أعد الإرسال.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_raffle_view_"+rid}]]});return true;}
-    await database(env).prepare("UPDATE raffles SET announcement_template=?,announcement_status='draft',announcement_previewed_at=NULL WHERE id=? AND status='draft'").bind(template,rid).run();
+    const rid=Number(st.data?.raffle_id),template=String(text).trim(),row=await database(env).prepare("SELECT * FROM raffles WHERE id=?").bind(rid).first();
+    if(!row||!["draft","published"].includes(row.status)||await raffleHasFinalDraw(env,rid)||template.length>3500){await send(env,chat,"⚠️ النص أطول من 3,500 حرف أو أن المسابقة لم تعد قابلة للتعديل. أعد الإرسال.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_raffle_view_"+rid}]]});return true;}
+    const cfg=raffleAnnouncementConfig(row);cfg.template=template;await database(env).prepare("UPDATE raffles SET announcement_template=? WHERE id=? AND status IN ('draft','published')").bind(packRaffleAnnouncementConfig(cfg),rid).run();
     await clearState(env,id);await log(env,"raffle_announcement_template","raffle_id="+rid+";admin="+id+";chars="+template.length);
     const view=await raffleCampaignView(env,rid);await send(env,chat,"✅ تم حفظ نص الإعلان. أعد معاينته قبل النشر.\n\n"+view.text,view.keyboard);return true;
   }
@@ -8599,6 +8599,8 @@ async function handleCallback(env, c, publicOrigin) {
     rows.push([{text:"🟢 تفعيل الكل",callback_data:"adm_raffle_visibility_all_on_"+rid},{text:"🔴 تعطيل الكل",callback_data:"adm_raffle_visibility_all_off_"+rid}]);
     rows.push([{text:"♻️ استعادة الافتراضي",callback_data:"adm_raffle_visibility_defaults_"+rid}]);
     rows.push([{text:"👁 معاينة التغييرات",callback_data:"adm_raffle_visibility_preview_"+rid}]);
+    rows.push([{text:"📝 تعديل قالب الإعلان",callback_data:"adm_raffle_template_"+rid},{text:"✏️ تعديل النص الإضافي",callback_data:"adm_raffle_footer_"+rid}]);
+    rows.push([{text:"📝 تعديل قالب الإعلان",callback_data:"adm_raffle_template_"+rid},{text:"✏️ تعديل النص الإضافي",callback_data:"adm_raffle_footer_"+rid}]);
     rows.push([{text:"⬅️ رجوع",callback_data:"adm_raffle_view_"+rid}]);
     await edit(env,chat,messageId,"🎛 <b>التحكم بعناصر إعلان المسابقة</b>\nكل عنصر مستقل ويمكن تشغيله أو إخفاؤه.",{inline_keyboard:rows});return;
   }
@@ -8630,7 +8632,7 @@ async function handleCallback(env, c, publicOrigin) {
   if(rtemplate){
     if(!admin)return;
     const rid=Number(rtemplate[1]),row=await database(env).prepare("SELECT status,announcement_template FROM raffles WHERE id=?").bind(rid).first();
-    if(!row||row.status!=="draft")return;
+    if(!row||!["draft","published"].includes(row.status)||await raffleHasFinalDraw(env,rid))return;
     await setState(env,id,"admin_raffle_template",{raffle_id:rid});
     await edit(env,chat,messageId,"📝 <b>تعديل نص الإعلان</b>\nأرسل النص كاملاً. يمكنك استخدام المتغيرات:\n<code>{title} {description} {prizes} {ticket_price} {participants} {tickets_sold} {multi_ticket_buyers} {selection_method} {starts_at} {ends_at}</code>\nسيتم عرض النص ككتابة آمنة دون تفسير وسوم HTML. الحد الأقصى 3,500 حرف.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_raffle_view_"+rid}]]});return;
   }
