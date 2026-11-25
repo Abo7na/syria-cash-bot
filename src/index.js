@@ -3165,7 +3165,8 @@ async function adminSectionKeyboard(env, section) {
     settings: [
       [{ text: fSub ? "🔓 إيقاف الاشتراك الإجباري" : "🔒 تفعيل الاشتراك الإجباري", callback_data: "adm_fsub_toggle" }, { text: "📢 قناة الاشتراك الإجباري", callback_data: "adm_fsub_edit" }],
       [{ text: maint ? "🟢 إيقاف الصيانة" : "🔴 تشغيل الصيانة", callback_data: "adm_maint_toggle" }, { text: "✏️ رسالة الصيانة", callback_data: "adm_maint_msg" }],
-      [{ text: showMenu ? "🙈 إخفاء قائمة المستخدم" : "👁 إظهار قائمة المستخدم", callback_data: "adm_menu_toggle" }, { text: "🎛 تفعيل/تعطيل الأزرار", callback_data: "adm_features" }],\n      [{ text: "👁️‍🗨️ إظهار وإخفاء أقسام المستخدم", callback_data: "adm_user_ui" }],
+      [{ text: showMenu ? "🙈 إخفاء قائمة المستخدم" : "👁 إظهار قائمة المستخدم", callback_data: "adm_menu_toggle" }, { text: "🎛 تفعيل/تعطيل الأزرار", callback_data: "adm_features" }],
+      [{ text: "👁️‍🗨️ إظهار وإخفاء أقسام المستخدم", callback_data: "adm_user_ui" }],
     ],
     data: [
       [{ text: "🔴 تصفير شامل", callback_data: "adm_reset_db_confirm" }],
