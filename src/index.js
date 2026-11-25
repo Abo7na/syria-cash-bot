@@ -5116,7 +5116,8 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     await clearState(env,id);await log(env,"prize_claim_submitted","entitlement="+entitlementId+";user="+id);
     await send(env,chat,"✅ تم إرسال مطالبتك بالجائزة <b>"+esc(owned.title_snapshot)+"</b>. ستراجع الإدارة بياناتك وتتابع التسليم.",{inline_keyboard:[[{text:"🎁 جوائزي",callback_data:"my_prizes"}],[{text:"🏠 الرئيسية",callback_data:"home"}]]});return true;
   }
-  if(st.state==="admin_prize_delivery_note" && admin && text){
+  if(st.state==="admin_raffle_search" && admin && text){const query=String(text).trim().slice(0,80);await clearState(env,id);const v=await raffleAdminView(env,"all",query);await send(env,chat,v.text,v.keyboard);return true;}
+   if(st.state==="admin_prize_delivery_note" && admin && text){
     const entitlementId=Number(st.data?.entitlement_id),reference=String(text).trim();
     if(!reference||reference.length>500){await send(env,chat,"⚠️ أدخل مرجع التسليم أو ملاحظته بحد أقصى 500 حرف.");return true;}
     const ent=await database(env).prepare("SELECT telegram_id,title_snapshot,status FROM winner_prize_entitlements WHERE id=?").bind(entitlementId).first();
@@ -5126,7 +5127,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       database(env).prepare("UPDATE winner_prize_entitlements SET status='delivered',updated_at=? WHERE id=? AND status='processing' AND EXISTS(SELECT 1 FROM prize_deliveries WHERE entitlement_id=? AND status='delivered')").bind(now(),entitlementId,entitlementId)
     ]);
     await clearState(env,id);await send(env,ent.telegram_id,"🎉 <b>تم تسليم جائزتك!</b>\nالجائزة: <b>"+esc(ent.title_snapshot)+"</b>\nشكراً لثقتك بسوريا كاش.");
-    await log(env,"prize_delivery_confirmed","entitlement="+entitlementId+";admin="+id);
+    await log(env,"prize_delivery_confirmed","entitlement="+entitlementId+";admin="+id);const rr=await database(env).prepare("SELECT raffle_id FROM winner_prize_entitlements WHERE id=?").bind(entitlementId).first();if(rr?.raffle_id)await maybeAutoArchiveRaffle(env,rr.raffle_id,id);
     const v=await adminPrizeClaimsView(env);await send(env,chat,"✅ تم تسجيل التسليم وإبلاغ الفائز.\n\n"+v.text,v.keyboard);return true;
   }
   if(st.state==="raffle_buy_quantity" && text){
@@ -6943,7 +6944,7 @@ async function handleCallback(env, c, publicOrigin) {
       database(env).prepare("UPDATE prize_deliveries SET delivery_method='digital_code',delivery_reference='revealed_in_bot',delivered_by='system',delivered_at=?,status='delivered',notes='One-time encrypted code reveal' WHERE entitlement_id=? AND status='ready'").bind(stamp,entitlementId)
     ]);
     if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ تعذر تأكيد استلام الكود. يرجى مراجعة الإدارة.");return;}
-    await log(env,"digital_prize_code_revealed","entitlement="+entitlementId+";user="+id);
+    await log(env,"digital_prize_code_revealed","entitlement="+entitlementId+";user="+id);const rr=await database(env).prepare("SELECT raffle_id FROM winner_prize_entitlements WHERE id=?").bind(entitlementId).first();if(rr?.raffle_id)await maybeAutoArchiveRaffle(env,rr.raffle_id,"system");
     await edit(env,chat,messageId,"🎉 <b>كود جائزتك الرقمية</b>\nالجائزة: <b>"+esc(row.title_snapshot)+"</b>\n<code>"+esc(code)+"</code>\n\nاحتفظ بالكود في مكان آمن. لن يظهر مرة أخرى داخل البوت.",{inline_keyboard:[[{text:"🎁 جوائزي",callback_data:"my_prizes"}],[{text:"🏠 الرئيسية",callback_data:"home"}]]});return;
   }
   const claimViewMatch=data.match(/^adm_prize_claim_view_([0-9]+)$/);
