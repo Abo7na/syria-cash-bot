@@ -2758,13 +2758,62 @@ async function sendRaffleWinnerNotifications(env,raffleId,limit=10) {
   const left=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_winners WHERE raffle_id=? AND notification_status IN ('pending','failed')").bind(rid).first();
   return {sent,failed,claimed,remaining:Number(left?.n||0)};
 }
-async function raffleAdminView(env,filter="active",search="") {
- const mode=["active","archived","all"].includes(filter)?filter:"active",needle=String(search||"").trim().slice(0,80),where=mode==="archived"?"status='archived'":mode==="active"?"status<>'archived'":"1=1";
- const result=await database(env).prepare("SELECT id,title,status,mode,genuine_participant_count,genuine_tickets_sold FROM raffles WHERE "+where+" AND (?='' OR title LIKE ? OR CAST(id AS TEXT)=?) ORDER BY id DESC LIMIT 30").bind(needle,needle?"%"+needle+"%":"",needle).all();
+
+function raffleAdminFilterMenu(d={}) {
+ const f=d.filters||{};
+ const labels={date:{all:"الكل",today:"اليوم",7d:"آخر 7 أيام",30d:"آخر 30 يوماً",range:(f.date_from||"")+" إلى "+(f.date_to||"")},draw:{all:"الكل",drawn:"تم السحب",not_drawn:"لم يتم السحب"},delivery:{all:"الكل",pending_claim:"بانتظار المطالبة",claim_submitted:"مطالبة مرسلة",processing:"قيد التجهيز",ready:"جاهزة",delivered:"تم التسليم",rejected:"مرفوضة",cancelled:"ملغاة"},type:{all:"الكل",digital:"رقمية",physical:"مادية",points:"نقاط",cash:"نقدية"}};
+ const rows=[
+  [{text:"📅 التاريخ: "+(labels.date[f.date||"all"]||"الكل"),callback_data:"adm_rf_date"}],
+  [{text:"🎲 السحب: "+(labels.draw[f.draw||"all"]||"الكل"),callback_data:"adm_rf_draw"}],
+  [{text:"🎁 التسليم: "+(labels.delivery[f.delivery||"all"]||"الكل"),callback_data:"adm_rf_delivery"}],
+  [{text:"🏷 نوع الجائزة: "+(labels.type[f.type||"all"]||"الكل"),callback_data:"adm_rf_type"}],
+  [{text:"✅ تطبيق",callback_data:"adm_rf_apply"},{text:"🧹 مسح",callback_data:"adm_rf_reset"}],
+  [{text:"⬅️ رجوع",callback_data:"adm_raffles"}]
+ ];
+ return {text:"🔎 <b>تصفية سجلات المسابقات</b>\n━━━━━━━━━━━━━━━━━━\nيمكن الجمع بين الفلاتر الأربعة. التاريخ حسب تاريخ إنشاء المسابقة.",keyboard:{inline_keyboard:rows}};
+}
+function raffleAdminFilterOptions(kind) {
+ const rows=[];
+ if(kind==="date"){
+  rows.push([{text:"الكل",callback_data:"adm_rf_set_date_all"},{text:"اليوم",callback_data:"adm_rf_set_date_today"}]);
+  rows.push([{text:"7 أيام",callback_data:"adm_rf_set_date_7d"},{text:"30 يوماً",callback_data:"adm_rf_set_date_30d"}]);
+  rows.push([{text:"📆 تاريخ مخصص",callback_data:"adm_rf_date_custom"}]);
+ } else if(kind==="draw") rows.push([{text:"الكل",callback_data:"adm_rf_set_draw_all"},{text:"تم السحب",callback_data:"adm_rf_set_draw_drawn"},{text:"لم يتم",callback_data:"adm_rf_set_draw_not_drawn"}]);
+ else if(kind==="delivery"){
+  rows.push([{text:"الكل",callback_data:"adm_rf_set_delivery_all"},{text:"بانتظار المطالبة",callback_data:"adm_rf_set_delivery_pending_claim"}]);
+  rows.push([{text:"مطالبة مرسلة",callback_data:"adm_rf_set_delivery_claim_submitted"},{text:"قيد التجهيز",callback_data:"adm_rf_set_delivery_processing"}]);
+  rows.push([{text:"جاهزة",callback_data:"adm_rf_set_delivery_ready"},{text:"تم التسليم",callback_data:"adm_rf_set_delivery_delivered"}]);
+  rows.push([{text:"مرفوضة",callback_data:"adm_rf_set_delivery_rejected"},{text:"ملغاة",callback_data:"adm_rf_set_delivery_cancelled"}]);
+ } else if(kind==="type"){
+  rows.push([{text:"الكل",callback_data:"adm_rf_set_type_all"},{text:"رقمية",callback_data:"adm_rf_set_type_digital"}]);
+  rows.push([{text:"مادية",callback_data:"adm_rf_set_type_physical"},{text:"نقاط",callback_data:"adm_rf_set_type_points"},{text:"نقدية",callback_data:"adm_rf_set_type_cash"}]);
+ }
+ rows.push([{text:"⬅️ رجوع للفلاتر",callback_data:"adm_rf_menu"}]);
+ const title={date:"التاريخ",draw:"حالة السحب",delivery:"حالة تسليم الجوائز",type:"نوع الجائزة"}[kind]||"الفلاتر";
+ return {text:"🔎 <b>اختر "+title+"</b>",keyboard:{inline_keyboard:rows}};
+}
+
+async function raffleAdminView(env,filter="active",search="",filters={}) {
+ const mode=["active","archived","all"].includes(filter)?filter:"active",needle=String(search||"").trim().slice(0,80),f=filters||{};
+ const where=mode==="archived"?"r.status='archived'":mode==="active"?"r.status<>'archived'":"1=1";
+ const cond=[where,"(?='' OR r.title LIKE ? OR CAST(r.id AS TEXT)=?)"],args=[needle,needle?"%"+needle+"%":"",needle];
+ const date=String(f.date||"all"),draw=String(f.draw||"all"),delivery=String(f.delivery||"all"),type=String(f.type||"all");
+ if(date==="today")cond.push("date(r.created_at)=date('now')");
+ else if(date==="7d")cond.push("date(r.created_at)>=date('now','-6 days')");
+ else if(date==="30d")cond.push("date(r.created_at)>=date('now','-29 days')");
+ else if(date==="range" && /^\d{4}-\d{2}-\d{2}$/.test(String(f.date_from||"")) && /^\d{4}-\d{2}-\d{2}$/.test(String(f.date_to||""))){cond.push("date(r.created_at)>=date(?) AND date(r.created_at)<=date(?)");args.push(f.date_from,f.date_to);}
+ if(draw==="drawn")cond.push("EXISTS(SELECT 1 FROM raffle_draws d WHERE d.raffle_id=r.id AND d.status='finalized')");
+ else if(draw==="not_drawn")cond.push("NOT EXISTS(SELECT 1 FROM raffle_draws d WHERE d.raffle_id=r.id AND d.status='finalized')");
+ const ds=["pending_claim","claim_submitted","processing","ready","delivered","rejected","cancelled"];
+ if(ds.includes(delivery)){cond.push("EXISTS(SELECT 1 FROM winner_prize_entitlements e WHERE e.raffle_id=r.id AND e.status=?)");args.push(delivery);}
+ const ts=["digital","physical","points","cash"];
+ if(ts.includes(type)){cond.push("EXISTS(SELECT 1 FROM raffle_prizes p WHERE p.raffle_id=r.id AND p.prize_type=?)");args.push(type);}
+ const result=await database(env).prepare("SELECT r.id,r.title,r.status,r.mode,r.genuine_participant_count,r.genuine_tickets_sold FROM raffles r WHERE "+cond.join(" AND ")+" ORDER BY r.id DESC LIMIT 30").bind(...args).all();
  const rows=[[{text:"➕ إنشاء مسابقة جديدة",callback_data:"adm_raffle_create"}]],raffleEnabled=(await setting(env,"raffles_enabled","0"))==="1",salesEnabled=(await setting(env,"raffle_ticket_sales_enabled","0"))==="1";
  rows.push([{text:(raffleEnabled?"🔴 إيقاف":"🟢 تفعيل")+" نظام المسابقات",callback_data:"adm_raffle_toggle_enabled"}],[{text:(salesEnabled?"🔴 إيقاف":"🟢 تفعيل")+" شراء التذاكر",callback_data:"adm_raffle_toggle_sales"}]);
- rows.push([{text:"النشطة",callback_data:"adm_raffles_filter_active"},{text:"المؤرشفة",callback_data:"adm_raffles_filter_archived"},{text:"الكل",callback_data:"adm_raffles_filter_all"}],[{text:"🔎 بحث بالاسم أو الرقم",callback_data:"adm_raffles_search"}]);
- let text="🎟 <b>إدارة المسابقات</b>\n━━━━━━━━━━━━━━━━━━\nالقائمة: <b>"+({active:"النشطة",archived:"المؤرشفة",all:"الكل"}[mode])+"</b>"+(needle?"\nالبحث: <code>"+esc(needle)+"</code>":"")+"\n";
+ rows.push([{text:"النشطة",callback_data:"adm_raffles_filter_active"},{text:"المؤرشفة",callback_data:"adm_raffles_filter_archived"},{text:"الكل",callback_data:"adm_raffles_filter_all"}],[{text:"🔎 بحث بالاسم أو الرقم",callback_data:"adm_raffles_search"},{text:"🧰 تصفية متقدمة",callback_data:"adm_raffle_filters"}]);
+ const activeFilters=[date!=="all",draw!=="all",delivery!=="all",type!=="all"].filter(Boolean).length;
+ let text="🎟 <b>إدارة المسابقات</b>\n━━━━━━━━━━━━━━━━━━\nالقائمة: <b>"+({active:"النشطة",archived:"المؤرشفة",all:"الكل"}[mode])+"</b>"+(needle?"\nالبحث: <code>"+esc(needle)+"</code>":"")+"\nالفلاتر النشطة: <b>"+activeFilters+"</b>\n";
  const list=result.results||[];if(!list.length)text+="\nلا توجد نتائج مطابقة.\n";
  for(const r of list){text+="\n<b>#"+r.id+" — "+esc(r.title)+"</b>\nالحالة: "+esc(r.status)+" | الاختيار: "+(r.mode==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي")+"\nالتذاكر: "+fmt(r.genuine_tickets_sold)+" | المشاركون: "+fmt(r.genuine_participant_count)+"\n";rows.push([{text:"⚙️ إدارة المسابقة #"+r.id,callback_data:"adm_raffle_view_"+r.id}]);}
  rows.push([{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]);return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
@@ -5116,7 +5165,14 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     await clearState(env,id);await log(env,"prize_claim_submitted","entitlement="+entitlementId+";user="+id);
     await send(env,chat,"✅ تم إرسال مطالبتك بالجائزة <b>"+esc(owned.title_snapshot)+"</b>. ستراجع الإدارة بياناتك وتتابع التسليم.",{inline_keyboard:[[{text:"🎁 جوائزي",callback_data:"my_prizes"}],[{text:"🏠 الرئيسية",callback_data:"home"}]]});return true;
   }
-  if(st.state==="admin_raffle_search" && admin && text){const query=String(text).trim().slice(0,80);await clearState(env,id);const v=await raffleAdminView(env,"all",query);await send(env,chat,v.text,v.keyboard);return true;}
+  
+if(st.state==="admin_raffle_filter_date" && admin && text){
+ const raw=normalizeDigits(String(text).trim()),parts=raw.split(/\s+(?:إلى|الى|to|\.\.)\s+/i),from=parts[0],to=parts[1]||parts[0];
+ const valid=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v+"T00:00:00Z"))&&new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v;
+ if(parts.length>2||!valid(from)||!valid(to)||from>to){await send(env,chat,"⚠️ التاريخ غير صالح. استخدم YYYY-MM-DD أو فترة من تاريخ إلى تاريخ.");return true;}
+ const d=st.data||{mode:"active",search:"",filters:{}},f={...(d.filters||{}),date:"range",date_from:from,date_to:to};d.filters=f;await setState(env,id,"admin_raffle_filters",d);const v=raffleAdminFilterMenu(d);await send(env,chat,"✅ تم حفظ الفترة الزمنية.\n\n"+v.text,v.keyboard);return true;
+}
+if(st.state==="admin_raffle_search" && admin && text){const query=String(text).trim().slice(0,80),filters=st.data?.filters||{};await clearState(env,id);const v=await raffleAdminView(env,"all",query,filters);await send(env,chat,v.text,v.keyboard);return true;}
    if(st.state==="admin_prize_delivery_note" && admin && text){
     const entitlementId=Number(st.data?.entitlement_id),reference=String(text).trim();
     if(!reference||reference.length>500){await send(env,chat,"⚠️ أدخل مرجع التسليم أو ملاحظته بحد أقصى 500 حرف.");return true;}
@@ -8479,10 +8535,34 @@ async function handleCallback(env, c, publicOrigin) {
     await log(env,"raffle_setting_changed","setting="+d.key+";from="+d.current+";to="+d.next+";admin="+id);
     const v=await raffleAdminView(env);await edit(env,chat,messageId,"✅ تم تحديث الإعداد بنجاح.\n\n"+v.text,v.keyboard);return;
   }
-  if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)){
+  
+if(data==="adm_raffle_filters"){
+ if(!admin)return;const st=await getState(env,id),d=st?.state==="admin_raffle_filters"?(st.data||{}):{mode:"active",search:"",filters:{}};await setState(env,id,"admin_raffle_filters",d);const v=raffleAdminFilterMenu(d);await edit(env,chat,messageId,v.text,v.keyboard);return;
+}
+if(["adm_rf_menu","adm_rf_date","adm_rf_draw","adm_rf_delivery","adm_rf_type"].includes(data)){
+ if(!admin)return;const st=await getState(env,id),d=st?.data||{mode:"active",search:"",filters:{}};
+ if(data==="adm_rf_menu"){const v=raffleAdminFilterMenu(d);await edit(env,chat,messageId,v.text,v.keyboard);return;}
+ const kind=data.slice("adm_rf_".length),v=raffleAdminFilterOptions(kind);await edit(env,chat,messageId,v.text,v.keyboard);return;
+}
+const rfSet=data.match(/^adm_rf_set_(date|draw|delivery|type)_([a-z0-9_]+)$/);
+if(rfSet){
+ if(!admin)return;const st=await getState(env,id),d=st?.data||{mode:"active",search:"",filters:{}},f={...(d.filters||{})},kind=rfSet[1],value=rfSet[2];
+ const allowed={date:["all","today","7d","30d"],draw:["all","drawn","not_drawn"],delivery:["all","pending_claim","claim_submitted","processing","ready","delivered","rejected","cancelled"],type:["all","digital","physical","points","cash"]};
+ if(!(allowed[kind]||[]).includes(value))return;f[kind]=value;if(kind==="date"){delete f.date_from;delete f.date_to;}d.filters=f;await setState(env,id,"admin_raffle_filters",d);const v=raffleAdminFilterMenu(d);await edit(env,chat,messageId,v.text,v.keyboard);return;
+}
+if(data==="adm_rf_date_custom"){
+ if(!admin)return;const st=await getState(env,id),d=st?.data||{mode:"active",search:"",filters:{}};await setState(env,id,"admin_raffle_filter_date",d);await edit(env,chat,messageId,"📅 أدخل تاريخاً واحداً أو فترة بصيغة YYYY-MM-DD أو YYYY-MM-DD إلى YYYY-MM-DD.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_rf_menu"}]]});return;
+}
+if(data==="adm_rf_reset"){
+ if(!admin)return;const st=await getState(env,id),d=st?.data||{mode:"active",search:""};d.filters={};await setState(env,id,"admin_raffle_filters",d);const v=raffleAdminFilterMenu(d);await edit(env,chat,messageId,"🧹 تم مسح الفلاتر.\n\n"+v.text,v.keyboard);return;
+}
+if(data==="adm_rf_apply"){
+ if(!admin)return;const st=await getState(env,id),d=st?.data||{mode:"active",search:"",filters:{}};await clearState(env,id);const v=await raffleAdminView(env,d.mode||"active",d.search||"",d.filters||{});await edit(env,chat,messageId,v.text,v.keyboard);return;
+}
+if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)){
      if(!admin)return;await clearState(env,id);const filter=data==="adm_raffles"?"active":data.slice("adm_raffles_filter_".length),v=await raffleAdminView(env,filter);await edit(env,chat,messageId,v.text,v.keyboard);return;
    }
-   if(data==="adm_raffles_search"){if(!admin)return;await setState(env,id,"admin_raffle_search");await edit(env,chat,messageId,"🔎 أرسل اسم المسابقة أو رقمها للبحث.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_raffles"}]]});return;}
+   if(data==="adm_raffles_search"){if(!admin)return;const fs=await getState(env,id),fd=fs?.state==="admin_raffle_filters"?(fs.data||{}):{};await setState(env,id,"admin_raffle_search",{filters:fd.filters||{}});await edit(env,chat,messageId,"🔎 أرسل اسم المسابقة أو رقمها للبحث.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_raffles"}]]});return;}
    const archiveMatch=data.match(/^adm_raffle_archive_(\d+)$/);
    if(archiveMatch){if(!admin)return;const rid=Number(archiveMatch[1]),pending=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_winners w LEFT JOIN winner_prize_entitlements e ON e.winner_id=w.id WHERE w.raffle_id=? AND (e.id IS NULL OR e.status<>'delivered')").bind(rid).first();if(!(await raffleHasFinalDraw(env,rid))||Number(pending?.n||0)>0){await edit(env,chat,messageId,"⚠️ لا يمكن الأرشفة قبل تثبيت السحب وحسم جميع الجوائز.",(await raffleCampaignView(env,rid))?.keyboard);return;}const changed=await database(env).prepare("UPDATE raffles SET status='archived',archived_at=?,archived_by=? WHERE id=? AND status='drawn'").bind(now(),String(id),rid).run();if(Number(changed.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ تغيرت حالة المسابقة.");return;}await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"raffle_archived","manual").run();const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"✅ تمت أرشفة المسابقة مع الاحتفاظ بسجلاتها.\n\n"+v.text,v.keyboard);return;}
    const restoreMatch=data.match(/^adm_raffle_restore_(\d+)$/);
