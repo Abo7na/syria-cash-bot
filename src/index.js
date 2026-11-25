@@ -5485,9 +5485,9 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
   if (st.state === "admin_points_promo_wizard" && admin && text) {
     const d={...(st.data||{})};
     if(d.step==="code"){
-      const code=String(text).trim().toUpperCase();
-      if(!/^[A-Z0-9_-]{4,24}$/.test(code)){const view=pointsPromoWizardView("code",d);await send(env,chat,"⚠️ صيغة الكود غير صحيحة. استخدم 4 إلى 24 حرفاً أو رقماً، مع السماح بـ _ و -.\n\n"+view.text,view.keyboard);return true;}
-      const duplicate=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE NOCASE LIMIT 1").bind(code).first();
+      const code=String(text).trim();
+      if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)){const view=pointsPromoWizardView("code",d);await send(env,chat,"⚠️ صيغة الكود غير صحيحة. استخدم 4 إلى 24 حرفاً أو رقماً، مع السماح بـ _ و -.\n\n"+view.text,view.keyboard);return true;}
+      const duplicate=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE BINARY LIMIT 1").bind(code).first();
       if(duplicate){const view=pointsPromoWizardView("code",d);await send(env,chat,"⚠️ هذا الكود موجود مسبقاً. أرسل كوداً مختلفاً.\n\n"+view.text,view.keyboard);return true;}
       d.code=code;d.step="reward";
     } else if(d.step==="reward"){
@@ -6451,15 +6451,15 @@ function pointsPromoWizardView(step, draft = {}) {
 }
 
 async function redeemPointsPromoCode(env,userId,rawCode) {
-  const uid=String(userId), code=String(rawCode||"").trim().toUpperCase();
-  if(!/^[A-Z0-9_-]{4,24}$/.test(code)) return {ok:false,error:"صيغة الكود غير صحيحة. تحقق من الحروف والأرقام."};
+  const uid=String(userId), code=String(rawCode||"").trim();
+  if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)) return {ok:false,error:"صيغة الكود غير صحيحة. تحقق من الحروف والأرقام."};
   if((await setting(env,"points_promo_enabled","0"))!=="1") return {ok:false,error:"خدمة الأكواد الترويجية متوقفة حالياً."};
-  const row=await database(env).prepare("SELECT id,reward_points,max_uses,used_count,is_active FROM points_promo_codes WHERE code=? COLLATE NOCASE").bind(code).first();
+  const row=await database(env).prepare("SELECT id,reward_points,max_uses,used_count,is_active FROM points_promo_codes WHERE code=? COLLATE BINARY").bind(code).first();
   if(!row) return {ok:false,error:"الكود غير صحيح أو غير موجود."};
   const codeId=Number(row.id);
   const result=await database(env).batch([
     database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid),
-    database(env).prepare("INSERT OR IGNORE INTO points_promo_redemptions(code_id,telegram_id,reward_points) SELECT id,telegram_id,reward_points FROM points_promo_codes WHERE id=? AND code=? COLLATE NOCASE AND is_active=1 AND used_count<max_uses AND NOT EXISTS(SELECT 1 FROM points_promo_redemptions WHERE code_id=? AND telegram_id=?)").bind(codeId,code,codeId,uid),
+    database(env).prepare("INSERT OR IGNORE INTO points_promo_redemptions(code_id,telegram_id,reward_points) SELECT id,telegram_id,reward_points FROM points_promo_codes WHERE id=? AND code=? COLLATE BINARY AND is_active=1 AND used_count<max_uses AND NOT EXISTS(SELECT 1 FROM points_promo_redemptions WHERE code_id=? AND telegram_id=?)").bind(codeId,code,codeId,uid),
     database(env).prepare("UPDATE points_promo_codes SET used_count=used_count+1 WHERE id=? AND is_active=1 AND used_count<max_uses AND changes()=1").bind(codeId),
     database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+(SELECT reward_points FROM points_promo_redemptions WHERE code_id=? AND telegram_id=?) ,updated_at=? WHERE telegram_id=? AND changes()=1").bind(codeId,uid,now(),uid),
     database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key,created_at) SELECT telegram_id,reward_points,'credit','promo_code',CAST(code_id AS TEXT),'مكافأة كود ترويجي: '||?,'promo_code:'||code_id||':'||telegram_id,? FROM points_promo_redemptions WHERE code_id=? AND telegram_id=? AND changes()=1 AND ledger_entry_id IS NULL").bind(code,now(),codeId,uid),
@@ -8316,8 +8316,8 @@ async function handleCallback(env, c, publicOrigin) {
       await edit(env,chat,messageId,"⚠️ انتهت جلسة إنشاء الكود أو لم تكتمل الخطوات. ابدأ من جديد.",(await pointsPromoAdminView(env)).keyboard);
       return;
     }
-    const d=st.data||{},code=String(d.code||"").toUpperCase(),reward=Number(d.reward_points),maxUses=Number(d.max_uses);
-    if(!/^[A-Z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<1||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>1000000000){
+    const d=st.data||{},code=String(d.code||""),reward=Number(d.reward_points),maxUses=Number(d.max_uses);
+    if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<1||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>1000000000){
       const retry={...d,step:"code"};await setState(env,id,"admin_points_promo_wizard",retry);
       const view=pointsPromoWizardView("code",retry);
       await edit(env,chat,messageId,"⚠️ بيانات المسودة غير مكتملة. أعد إدخال الكود.\n\n"+view.text,view.keyboard);return;
@@ -8325,7 +8325,7 @@ async function handleCallback(env, c, publicOrigin) {
     try {
       await database(env).prepare("INSERT INTO points_promo_codes(code,reward_points,max_uses,created_by) VALUES(?,?,?,?)").bind(code,reward,maxUses,String(id)).run();
     } catch(e) {
-      const duplicate=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE NOCASE LIMIT 1").bind(code).first().catch(()=>null);
+      const duplicate=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE BINARY LIMIT 1").bind(code).first().catch(()=>null);
       if(duplicate){const retry={...d,step:"code"};await setState(env,id,"admin_points_promo_wizard",retry);const view=pointsPromoWizardView("code",retry);await edit(env,chat,messageId,"⚠️ يوجد كود بهذا الاسم مسبقاً. اختر كوداً مختلفاً.\n\n"+view.text,view.keyboard);}
       else {const view=pointsPromoWizardView("review",d);await edit(env,chat,messageId,"⚠️ تعذر إنشاء الكود حالياً. بقيت بياناتك محفوظة؛ حاول التأكيد مجدداً.\n\n"+view.text,view.keyboard);}
       return;
