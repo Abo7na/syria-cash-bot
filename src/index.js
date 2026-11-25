@@ -8903,7 +8903,7 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
     const claimed=await database(env).prepare("UPDATE raffles SET channel_message_id=-1 WHERE id=? AND status='draft' AND announcement_status='previewed' AND channel_message_id IS NULL").bind(rid).run();
     if(!claimed.meta?.changes){await edit(env,chat,messageId,"⚠️ سبق بدء عملية نشر لهذا الإعلان أو أن حالته تغيرت. راجع القناة وسجل المسابقة قبل أي محاولة أخرى.",v.keyboard);return;}
     try{
-      const media=await database(env).prepare("SELECT start_file_id FROM raffle_stage_media WHERE raffle_id=?").bind(rid).first();
+      const media=await database(env).prepare("SELECT * FROM raffle_stage_media WHERE raffle_id=?").bind(rid).first();
       let mid=0,mediaMid=null,detailsMid=null;
       if(media && (media.start_file_id||media.end_file_id||media.winners_file_id)){
         const intro=await tg(env,"sendMessage",{chat_id:v.raffle.channel_id,text:"🎟 <b>"+esc(v.raffle.title)+"</b>\n━━━━━━━━━━━━━━━━━━\n🚀 <b>بدأت المسابقة!</b>\nشارك الآن واربح جوائز رائعة من Syria Cash.",parse_mode:"HTML",disable_web_page_preview:true});
