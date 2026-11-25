@@ -2740,11 +2740,11 @@ async function raffleCampaignView(env, raffleId) {
   }
   if(raffle.status==="drawn"){
     const notificationStats=await database(env).prepare("SELECT SUM(CASE WHEN notification_status='sent' THEN 1 ELSE 0 END) AS sent,SUM(CASE WHEN notification_status IN ('pending','failed') THEN 1 ELSE 0 END) AS remaining FROM raffle_winners WHERE raffle_id=?").bind(raffleId).first();
-    text+="\\n📨 إشعارات الفائزين: <b>"+fmt(notificationStats?.sent||0)+" مرسلة</b> | <b>"+fmt(notificationStats?.remaining||0)+" متبقية</b>\\n";
+    text+="\n📨 إشعارات الفائزين: <b>"+fmt(notificationStats?.sent||0)+" مرسلة</b> | <b>"+fmt(notificationStats?.remaining||0)+" متبقية</b>\n";
     if(Number(notificationStats?.remaining||0)>0) rows.push([{text:"📨 إرسال/إعادة محاولة إشعارات الفائزين",callback_data:"adm_raffle_notify_"+raffleId}]);
     const winners=await database(env).prepare("SELECT w.telegram_id,w.prize_rank,t.ticket_number,p.title AS prize_title FROM raffle_winners w LEFT JOIN raffle_tickets t ON t.id=w.ticket_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id WHERE w.raffle_id=? ORDER BY w.prize_rank,w.id").bind(raffleId).all();
-    text+="\\n🏆 <b>نتيجة السحب المثبتة</b>\\n";
-    for(const w of winners.results||[]) text+="\\n• الجائزة: <b>"+esc(w.prize_title||("رقم "+w.prize_rank))+"</b>\\nالفائز: <code>"+esc(w.telegram_id)+"</code>\\nالتذكرة: <code>"+esc(w.ticket_number||"—")+"</code>\\n";
+    text+="\n🏆 <b>نتيجة السحب المثبتة</b>\n";
+    for(const w of winners.results||[]) text+="\n• الجائزة: <b>"+esc(w.prize_title||("رقم "+w.prize_rank))+"</b>\nالفائز: <code>"+esc(w.telegram_id)+"</code>\nالتذكرة: <code>"+esc(w.ticket_number||"—")+"</code>\n";
   }
   if(raffle.status==="draft") {
     rows.push([{text:"➕ إضافة جائزة",callback_data:"adm_raffle_prize_"+raffleId}]);
@@ -4935,7 +4935,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
           ]);
         }catch{await bad("تعذرت إضافة الجائزة. تأكد أن ترتيبها غير مستخدم.");return true;}
         const rid=Number(d.raffle_id);await clearState(env,id);await log(env,"raffle_prize_added","raffle_id="+rid+";rank="+d.current_prize.rank+";count="+n+";admin="+id);
-        const view=await raffleCampaignView(env,rid);await send(env,chat,"✅ تمت إضافة الجائزة خطوة بخطوة.\\n\\n"+view.text,view.keyboard);return true;
+        const view=await raffleCampaignView(env,rid);await send(env,chat,"✅ تمت إضافة الجائزة خطوة بخطوة.\n\n"+view.text,view.keyboard);return true;
       }
       const prizes=[...(d.prizes||[]),{...(d.current_prize||{}),winner_count:n}];const totalWinners=prizes.reduce((s,p)=>s+Number(p.winner_count||0),0);
       if(totalWinners>d.total){await bad("مجموع الفائزين لا يمكن أن يتجاوز الحد الإجمالي لتذاكر المسابقة.");return true;}
@@ -5036,6 +5036,14 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     return true;
   }
 
+  if (st.state === "admin_payout_method_name" && admin && text) {
+    const name=String(text).trim();if(name.length<2||name.length>60){await send(env,chat,"⚠️ الاسم بين 2 و60 حرفاً.");return true;}
+    await setState(env,id,"admin_payout_method_instructions",{name});await send(env,chat,"أرسل تعليمات وسيلة الاستلام (أرسل — إن لم توجد).",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_payout_cancel"}]]});return true;
+  }
+  if (st.state === "admin_payout_method_instructions" && admin && text) {
+    const d=st.data||{},instructions=String(text).trim()==="—"?"":String(text).trim();if(instructions.length>700){await send(env,chat,"⚠️ الحد الأقصى 700 حرف.");return true;}
+    await setState(env,id,"admin_payout_method_review",{name:d.name,instructions});await send(env,chat,"🧾 <b>مراجعة الوسيلة</b>\n"+esc(d.name)+"\n"+esc(instructions||"لا توجد تعليمات"),{inline_keyboard:[[{text:"✅ تأكيد الإضافة",callback_data:"adm_payout_method_confirm"}],[{text:"❌ إلغاء",callback_data:"adm_payout_cancel"}]]});return true;
+  }
   if (st.state === "points_redeem_amount" && text) {
     const points=Number(normalizeDigits(text));
     const rate=Number(await setting(env,"points_per_currency_unit","0"));
@@ -5052,8 +5060,8 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if(points>balance){await send(env,chat,"⚠️ رصيدك الحالي لا يكفي. رصيدك المتاح: <b>"+fmt(balance)+" نقطة</b>.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return true;}
     const payout=Math.floor(points/rate);
     if(!Number.isSafeInteger(payout)||payout<=0){await send(env,chat,"⚠️ عدد النقاط لا ينتج عنه مبلغ تحويل صالح وفق سعر التحويل الحالي.");return true;}
-    await setState(env,id,"points_redeem_details",{points_amount:points,rate_snapshot:rate,payout_amount:payout});
-    await send(env,chat,lang==="en"?"💳 <b>Sham Cash receiving details</b>\n━━━━━━━━━━━━━━━━━━\nSend the phone number or Sham Cash account details where you want to receive the payout.\n\nPoints are reserved when you submit the request and fully returned if the request is rejected.":"💳 <b>بيانات استلام شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nأرسل رقم الهاتف أو بيانات حساب شام كاش الذي تريد استلام المبلغ عليه.\n\nسيتم حجز النقاط عند إرسال الطلب، وتُعاد كاملة إذا رفضت الإدارة الطلب.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
+    await setState(env,id,"points_redeem_details",{...(st.data||{}),points_amount:points,rate_snapshot:rate,payout_amount:payout});
+    await send(env,chat,"💳 <b>بيانات الاستلام — "+esc(st.data?.payout_method_name||"شام كاش")+"</b>\n"+esc(st.data?.payout_method_instructions||"أرسل بيانات الحساب أو الهاتف.")+"\nأرسل بياناتك لهذه الوسيلة.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
     return true;
   }
   if (st.state === "points_redeem_details" && text) {
@@ -5066,7 +5074,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       await clearState(env,id);await send(env,chat,"⚠️ تغيرت إعدادات الاستبدال أو لم يعد رصيدك كافياً. ابدأ طلباً جديداً من محفظة النقاط.");return true;
     }
     await setState(env,id,"points_redeem_confirm",{...d,sham_cash_details:details,request_token:crypto.randomUUID()});
-    await send(env,chat,lang==="en"?"🧾 <b>Review points redemption</b>\n━━━━━━━━━━━━━━━━━━\n⭐ Points to redeem: <b>"+fmt(points)+"</b>\n💸 Estimated payout: <b>"+fmt(Math.floor(points/rate))+" SYP</b>\n📊 Rate: <b>"+fmt(rate)+" points per 1 SYP</b>\n📱 Receiving details: <code>"+esc(details)+"</code>\n\nPoints will be reserved when you submit. Confirm?":"🧾 <b>مراجعة طلب استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n⭐ النقاط المطلوب استبدالها: <b>"+fmt(points)+"</b>\n💸 المبلغ المتوقع: <b>"+fmt(Math.floor(points/rate))+" ل.س</b>\n📊 سعر التحويل: <b>"+fmt(rate)+" نقطة لكل 1 ل.س</b>\n📱 بيانات الاستلام: <code>"+esc(details)+"</code>\n\nسيتم حجز النقاط فور إرسال الطلب. هل تؤكد؟",{inline_keyboard:[[{text:lang==="en"?"✅ Confirm request":"✅ تأكيد الطلب",callback_data:"points_redeem_confirm"},{text:lang==="en"?"❌ Cancel":"❌ إلغاء",callback_data:"points_redeem_cancel"}]]});
+    await send(env,chat,lang==="en"?"🧾 <b>Review points redemption</b>\n━━━━━━━━━━━━━━━━━━\n⭐ Points to redeem: <b>"+fmt(points)+"</b>\n💸 Estimated payout: <b>"+fmt(Math.floor(points/rate))+" SYP</b>\n📊 Rate: <b>"+fmt(rate)+" points per 1 SYP</b>\n💳 Payout method: <b>"+esc(d.payout_method_name||"Sham Cash")+"</b>\n📱 Receiving details: <code>"+esc(details)+"</code>\n\nPoints will be reserved when you submit. Confirm?":"🧾 <b>مراجعة طلب استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n⭐ النقاط المطلوب استبدالها: <b>"+fmt(points)+"</b>\n💸 المبلغ المتوقع: <b>"+fmt(Math.floor(points/rate))+" ل.س</b>\n📊 سعر التحويل: <b>"+fmt(rate)+" نقطة لكل 1 ل.س</b>\n💳 وسيلة الاستلام: <b>"+esc(d.payout_method_name||"شام كاش")+"</b>\n📱 بيانات الاستلام: <code>"+esc(details)+"</code>\n📌 التعليمات: "+esc(d.payout_method_instructions||"—")+"\n\nسيتم حجز النقاط فور إرسال الطلب. هل تؤكد؟",{inline_keyboard:[[{text:lang==="en"?"✅ Confirm request":"✅ تأكيد الطلب",callback_data:"points_redeem_confirm"},{text:lang==="en"?"❌ Cancel":"❌ إلغاء",callback_data:"points_redeem_cancel"}]]});
     return true;
   }
   if(st.state==="admin_points_redemption_review" && admin && text){
@@ -6079,6 +6087,13 @@ async function pointsWalletView(env, userId, lang = "ar") {
   return { text, keyboard };
 }
 
+async function payoutMethodsAdminView(env) {
+ const rows=await database(env).prepare("SELECT id,method_key,display_name,instructions,is_enabled FROM payout_methods ORDER BY sort_order,id").all(),list=rows.results||[];
+ const lines=list.map(x=>"• <b>"+esc(x.display_name)+"</b> — "+(Number(x.is_enabled)?"🟢 مفعّلة":"🔴 متوقفة")+"\n"+esc(x.instructions||"—"));
+ const buttons=list.map(x=>[{text:(Number(x.is_enabled)?"🔴 تعطيل ":"🟢 تفعيل ")+x.display_name,callback_data:"adm_payout_toggle_"+x.id}]);
+ buttons.unshift([{text:"➕ إضافة وسيلة استلام",callback_data:"adm_payout_add"}]);buttons.push([{text:"⬅️ رجوع",callback_data:"adm_points_home"}]);
+ return {text:"💳 <b>وسائل استلام الأموال</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد وسائل."),keyboard:{inline_keyboard:buttons}};
+}
 async function pointsPromoAdminView(env) {
   const [summary, codes, recent] = await Promise.all([
     database(env).prepare("SELECT COUNT(*) AS total, COALESCE(SUM(used_count),0) AS used FROM points_promo_codes").first(),
@@ -6146,7 +6161,7 @@ async function adminPointsView(env) {
     database(env).prepare("SELECT telegram_id,amount_signed,admin_reason,admin_id,created_at FROM points_ledger WHERE operation_type='admin_adjustment' ORDER BY id DESC LIMIT 8").all()
   ]);
   const lines = (recent.results || []).map(r => "• <code>"+esc(r.telegram_id)+"</code> | "+(Number(r.amount_signed)>0?"+":"")+fmt(Number(r.amount_signed))+" | المدير: <code>"+esc(r.admin_id)+"</code> | السبب: "+esc(r.admin_reason)+" | "+esc(r.created_at));
-  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n🎁 المكافآت اليدوية: <b>"+fmt(Number(summary && summary.reward_count || 0))+"</b> عملية | <b>"+fmt(Number(summary && summary.reward_points || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"🎟 إدارة الأكواد الترويجية",callback_data:"adm_points_promo"}],[{text:"👥 إعدادات الإحالات والمكافآت",callback_data:"adm_referral_config"}],[{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],[{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],[{text:"💸 إعدادات استبدال النقاط",callback_data:"adm_points_redemption_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],[{text:"📤 طلبات الاستبدال",callback_data:"adm_points_redemptions"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
+  return { text: "⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary && summary.accounts || 0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary && summary.total || 0))+"</b> نقطة\n🎁 المكافآت اليدوية: <b>"+fmt(Number(summary && summary.reward_count || 0))+"</b> عملية | <b>"+fmt(Number(summary && summary.reward_points || 0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n") || "لا توجد تعديلات إدارية مسجلة."), keyboard: { inline_keyboard: [[{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],[{text:"🎟 إدارة الأكواد الترويجية",callback_data:"adm_points_promo"}],[{text:"👥 إعدادات الإحالات والمكافآت",callback_data:"adm_referral_config"}],[{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],[{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],[{text:"💸 إعدادات استبدال النقاط",callback_data:"adm_points_redemption_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],[{text:"💳 إدارة وسائل الاستلام",callback_data:"adm_payout_methods"}],[{text:"📤 طلبات الاستبدال",callback_data:"adm_points_redemptions"}],[{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]] } };
 }
 
 async function adminPointsConfigWizardView(env, d) {
@@ -6234,15 +6249,17 @@ async function reviewPointsTopup(env, adminId, requestId, decision) {
 }
 
 
-async function createPointsRedemption(env, userId, pointsAmount, shamDetails, rateSnapshot, requestToken) {
+async function createPointsRedemption(env, userId, pointsAmount, shamDetails, rateSnapshot, requestToken, payoutMethod={}) {
   const uid=String(userId), points=Number(pointsAmount), details=String(shamDetails||"").trim();
+  const methodKey=String(payoutMethod.methodKey||"sham_cash"),methodName=String(payoutMethod.methodName||"شام كاش"),detailsSnapshot=String(payoutMethod.detailsSnapshot||details),feeAmountMinor=Number(payoutMethod.feeAmountMinor||0);
+  const method=await database(env).prepare("SELECT display_name FROM payout_methods WHERE method_key=? AND is_enabled=1").bind(methodKey).first();
   const rate=Number(rateSnapshot), configuredRate=Number(await setting(env,"points_per_currency_unit","0")), minimum=Number(await setting(env,"points_min_redemption","0"));
   const maximum=Number(await setting(env,"points_max_redemption","0"));
   if ((await setting(env,"points_redemption_enabled","0"))!=="1") return {ok:false,error:"خدمة الاستبدال متوقفة حالياً."};
   if (!/^\d{1,20}$/.test(uid) || !Number.isSafeInteger(points) || points<=0 || points>1000000000000 ||
       !Number.isSafeInteger(rate) || rate<=0 || rate!==configuredRate || !Number.isSafeInteger(minimum) || minimum<=0 ||
       !Number.isSafeInteger(maximum) || maximum<0 || points<minimum || (maximum>0 && points>maximum) ||
-      details.length<5 || details.length>300) return {ok:false,error:"بيانات طلب الاستبدال غير صالحة أو تغيرت الإعدادات."};
+      details.length<5 || details.length>300 || !method || method.display_name!==methodName || detailsSnapshot.length<5 || detailsSnapshot.length>300 || !Number.isSafeInteger(feeAmountMinor) || feeAmountMinor<0) return {ok:false,error:"بيانات طلب الاستبدال غير صالحة أو تغيرت الإعدادات."};
   const payout=Math.floor(points/rate);
   if (!Number.isSafeInteger(payout) || payout<=0) return {ok:false,error:"عدد النقاط لا ينتج عنه مبلغ تحويل صالح وفق السعر الحالي."};
   const requestKey=String(requestToken||"");
@@ -6256,8 +6273,8 @@ async function createPointsRedemption(env, userId, pointsAmount, shamDetails, ra
   try {
     results=await database(env).batch([
     database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid),
-    database(env).prepare("INSERT INTO points_redemptions(telegram_id,points_amount,payout_amount,payout_currency,conversion_rate,sham_cash_details,status,request_key,created_at) SELECT ?,?,?,'SYP',?,?, 'pending',?,? WHERE EXISTS(SELECT 1 FROM points_accounts WHERE telegram_id=? AND cached_balance>=?)")
-      .bind(uid,points,payout,rate,details,requestKey,stamp,uid,points),
+    database(env).prepare("INSERT INTO points_redemptions(telegram_id,points_amount,payout_amount,payout_currency,conversion_rate,sham_cash_details,status,request_key,created_at,payout_method_key,payout_method_name_snapshot,payout_details_snapshot,fee_amount_minor) SELECT ?,?,?,'SYP',?,?, 'pending',?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM points_accounts WHERE telegram_id=? AND cached_balance>=?) AND EXISTS(SELECT 1 FROM payout_methods WHERE method_key=? AND is_enabled=1)")
+      .bind(uid,points,payout,rate,details,requestKey,stamp,methodKey,methodName,detailsSnapshot,feeAmountMinor,uid,points,methodKey),
     database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance-?,updated_at=? WHERE telegram_id=? AND cached_balance>=? AND EXISTS(SELECT 1 FROM points_redemptions WHERE request_key=? AND status='pending')")
       .bind(points,stamp,uid,points,requestKey),
     database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key,created_at) SELECT telegram_id,-points_amount,'debit','points_redemption',CAST(id AS TEXT),'طلب استبدال نقاط عبر شام كاش','points_redemption:'||id,? FROM points_redemptions WHERE request_key=? AND status='pending' AND changes()=1")
@@ -6290,24 +6307,24 @@ async function createPointsRedemption(env, userId, pointsAmount, shamDetails, ra
 }
 
 async function pointsRedemptionsAdminView(env) {
-  const rows=await database(env).prepare("SELECT id,telegram_id,points_amount,payout_amount,payout_currency,sham_cash_details,status,created_at FROM points_redemptions WHERE status IN ('pending','approved') ORDER BY id ASC LIMIT 15").all();
+  const rows=await database(env).prepare("SELECT id,telegram_id,points_amount,payout_amount,payout_currency,sham_cash_details,payout_method_name_snapshot,payout_details_snapshot,fee_amount_minor,status,created_at FROM points_redemptions WHERE status IN ('pending','approved') ORDER BY id ASC LIMIT 15").all();
   const list=rows.results||[];
   if(!list.length) return {text:"📤 <b>طلبات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\nلا توجد طلبات بانتظار الدفع أو المراجعة حالياً.",keyboard:{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_points_home"}]]}};
-  const lines=list.map(x=>"• <b>طلب #"+x.id+"</b> | <code>"+esc(x.telegram_id)+"</code>\nالنقاط: <b>"+fmt(x.points_amount)+"</b> → المبلغ: <b>"+fmt(x.payout_amount)+" "+esc(x.payout_currency)+"</b>\nبيانات الاستلام: <code>"+esc(x.sham_cash_details)+"</code>\nالحالة: <b>"+(x.status==="approved"?"معتمد — بانتظار تأكيد الدفع":"بانتظار المراجعة")+"</b>\nالتاريخ: "+esc(x.created_at||""));
+  const lines=list.map(x=>"• <b>طلب #"+x.id+"</b> | <code>"+esc(x.telegram_id)+"</code>\nالوسيلة: <b>"+esc(x.payout_method_name_snapshot||"شام كاش")+"</b>\nالنقاط: <b>"+fmt(x.points_amount)+"</b> → المبلغ: <b>"+fmt(x.payout_amount)+" "+esc(x.payout_currency)+"</b>\nبيانات الاستلام: <code>"+esc(x.payout_details_snapshot||x.sham_cash_details)+"</code>\nالرسوم: <b>"+fmt(x.fee_amount_minor||0)+"</b>\nالحالة: <b>"+(x.status==="approved"?"معتمد — بانتظار تأكيد الدفع":"بانتظار المراجعة")+"</b>\nالتاريخ: "+esc(x.created_at||""));
   const buttons=list.map(x=>[{text:"🔎 فتح تفاصيل الطلب #"+x.id,callback_data:"adm_ptr_open_"+x.id}]);
   buttons.push([{text:"⬅️ رجوع إلى إدارة النقاط",callback_data:"adm_points_home"}]);
   return {text:"📤 <b>طلبات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n"+lines.join("\n\n"),keyboard:{inline_keyboard:buttons}};
 }
 
 async function pointsRedemptionReviewView(env, requestId, decision, payoutReference="") {
-  const row=await database(env).prepare("SELECT id,telegram_id,points_amount,payout_amount,payout_currency,sham_cash_details,status,created_at FROM points_redemptions WHERE id=? AND status IN ('pending','approved')").bind(Number(requestId)).first();
+  const row=await database(env).prepare("SELECT id,telegram_id,points_amount,payout_amount,payout_currency,sham_cash_details,payout_method_name_snapshot,payout_details_snapshot,fee_amount_minor,status,created_at FROM points_redemptions WHERE id=? AND status IN ('pending','approved')").bind(Number(requestId)).first();
   if(!row) return {ok:false,error:"الطلب غير موجود أو تمت معالجته مسبقاً."};
   const allowed=(decision==="approve"&&row.status==="pending")||(decision==="reject"&&["pending","approved"].includes(row.status))||(decision==="paid"&&row.status==="approved");
   if(!allowed) return {ok:false,error:"تغيرت حالة الطلب. افتح قائمة الطلبات من جديد."};
   const title=decision==="approve"?"اعتماد الطلب للدفع":decision==="reject"?"رفض الطلب وإعادة النقاط":"تأكيد تنفيذ التحويل";
   const action=decision==="approve"?"سيصبح الطلب معتمداً بانتظار تنفيذ التحويل.":decision==="reject"?"سيُرفض الطلب وتُعاد النقاط المحجوزة مرة واحدة.":"سيُسجل الطلب مدفوعاً بعد إدخال مرجع التحويل.";
   const refLine=decision==="paid"?"\nمرجع التحويل: <code>"+esc(payoutReference)+"</code>":"";
-  return {ok:true,row,text:"🧾 <b>مراجعة القرار — طلب الاستبدال #"+row.id+"</b>\n━━━━━━━━━━━━━━━━━━\nالمستخدم: <code>"+esc(row.telegram_id)+"</code>\nالنقاط المحجوزة: <b>"+fmt(row.points_amount)+"</b>\nمبلغ التحويل: <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b>\nبيانات الاستلام: <code>"+esc(row.sham_cash_details)+"</code>\nالحالة الحالية: <b>"+(row.status==="approved"?"معتمد — بانتظار الدفع":"بانتظار المراجعة")+"</b>"+refLine+"\n\n<b>"+title+"</b>\n"+action+"\nلن يُنفذ أي تغيير قبل ضغط زر التأكيد.",keyboard:{inline_keyboard:[[{text:decision==="approve"?"✅ تأكيد الاعتماد":decision==="reject"?"❌ تأكيد الرفض وإعادة النقاط":"💸 تأكيد تسجيل الدفع",callback_data:"adm_ptr_confirm"}],[{text:"⬅️ رجوع",callback_data:"adm_ptr_back"}],[{text:"إلغاء المراجعة",callback_data:"adm_ptr_cancel"}]]}};
+  return {ok:true,row,text:"🧾 <b>مراجعة القرار — طلب الاستبدال #"+row.id+"</b>\n━━━━━━━━━━━━━━━━━━\nالمستخدم: <code>"+esc(row.telegram_id)+"</code>\nوسيلة الاستلام: <b>"+esc(row.payout_method_name_snapshot||"شام كاش")+"</b>\nالنقاط المحجوزة: <b>"+fmt(row.points_amount)+"</b>\nمبلغ التحويل: <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b>\nبيانات الاستلام: <code>"+esc(row.payout_details_snapshot||row.sham_cash_details)+"</code>\nالرسوم: <b>"+fmt(row.fee_amount_minor||0)+"</b>\nالحالة الحالية: <b>"+(row.status==="approved"?"معتمد — بانتظار الدفع":"بانتظار المراجعة")+"</b>"+refLine+"\n\n<b>"+title+"</b>\n"+action+"\nلن يُنفذ أي تغيير قبل ضغط زر التأكيد.",keyboard:{inline_keyboard:[[{text:decision==="approve"?"✅ تأكيد الاعتماد":decision==="reject"?"❌ تأكيد الرفض وإعادة النقاط":"💸 تأكيد تسجيل الدفع",callback_data:"adm_ptr_confirm"}],[{text:"⬅️ رجوع",callback_data:"adm_ptr_back"}],[{text:"إلغاء المراجعة",callback_data:"adm_ptr_cancel"}]]}};
 }
 
 async function reviewPointsRedemption(env, adminId, requestId, decision, payoutReference="") {
@@ -6326,10 +6343,16 @@ async function reviewPointsRedemption(env, adminId, requestId, decision, payoutR
   if(decision==="paid") {
     const ref=String(payoutReference||"").trim();
     if(row.status!=="approved"||! /^[A-Za-z0-9._:/#-]{3,120}$/.test(ref)) return {ok:false,error:"مرجع التحويل غير صالح أو الطلب لم يعتمد."};
-    const r=await database(env).prepare("UPDATE points_redemptions SET status='paid',admin_id=?,payout_reference=?,paid_at=? WHERE id=? AND status='approved'").bind(admin,ref,stamp,id).run();
-    if(!r.meta?.changes) return {ok:false,error:"تم تأكيد الدفع مسبقاً أو تغيرت حالة الطلب."};
+    let paidResults;
+    try{
+      paidResults=await database(env).batch([
+        database(env).prepare("UPDATE points_redemptions SET status='paid',admin_id=?,payout_reference=?,paid_at=? WHERE id=? AND status='approved'").bind(admin,ref,stamp,id),
+        database(env).prepare("INSERT INTO payout_records(redemption_id,telegram_id,payout_method_key,amount_minor,currency,payout_reference,confirmed_by,confirmed_at,idempotency_key) SELECT id,telegram_id,payout_method_key,payout_amount,payout_currency,payout_reference,?,?,'points_redemption_payout:'||id FROM points_redemptions WHERE id=? AND status='paid' AND payout_reference=? AND changes()=1").bind(admin,stamp,id,ref)
+      ]);
+    }catch(e){return {ok:false,error:"تعذر تسجيل سجل الدفع؛ تحقق من أن مرجع التحويل غير مستخدم."};}
+    if(Number(paidResults?.[0]?.meta?.changes||0)!==1||Number(paidResults?.[1]?.meta?.changes||0)!==1) return {ok:false,error:"تم تأكيد الدفع مسبقاً أو تعذر إنشاء سجل الدفع."};
     await log(env,"points_redemption_paid","id="+id+";user="+row.telegram_id+";amount="+row.payout_amount+";currency="+row.payout_currency+";ref="+ref+";admin="+admin);
-    try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> إلى بيانات شام كاش التي قدمتها."); } catch {}
+    try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> عبر وسيلة الاستلام إلى البيانات التي قدمتها."); } catch {}
     return {ok:true,status:"paid"};
   }
   const previousStatus=row.status;
@@ -6551,13 +6574,23 @@ async function handleCallback(env, c, publicOrigin) {
     const enabled=(await setting(env,"points_redemption_enabled","0"))==="1";
     const rate=Number(await setting(env,"points_per_currency_unit","0")),minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
     if(!enabled||!Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||!Number.isSafeInteger(maximum)||maximum<0){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
-    await setState(env,id,"points_redeem_amount");
-    await edit(env,chat,messageId,lang==="en"?"💸 <b>Redeem points via Sham Cash</b>\n━━━━━━━━━━━━━━━━━━\nRate: <b>"+fmt(rate)+" points = 1 SYP</b>\nMinimum: <b>"+fmt(minimum)+" points</b>"+(maximum>0?"\nMaximum: <b>"+fmt(maximum)+" points</b>":"")+"\n\nSend the number of points to redeem:":"💸 <b>استبدال النقاط عبر شام كاش</b>\n━━━━━━━━━━━━━━━━━━\nسعر التحويل: كل <b>"+fmt(rate)+" نقطة = 1 ل.س</b>\nالحد الأدنى: <b>"+fmt(minimum)+" نقطة</b>"+(maximum>0?"\nالحد الأعلى: <b>"+fmt(maximum)+" نقطة</b>":"")+"\n\nأرسل عدد النقاط التي تريد استبدالها:",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return;
+    const methods=await database(env).prepare("SELECT id,method_key,display_name,instructions FROM payout_methods WHERE is_enabled=1 ORDER BY sort_order,id").all(),available=methods.results||[];
+    if(!available.length){await edit(env,chat,messageId,"⚠️ لا توجد وسائل استلام مفعّلة حالياً.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
+    await setState(env,id,"points_redeem_method",{});
+    await edit(env,chat,messageId,"💳 <b>اختر وسيلة استلام الأموال</b>",{inline_keyboard:[...available.map(m=>[{text:m.display_name,callback_data:"points_redeem_method_"+m.id}]),[{text:"❌ إلغاء",callback_data:"points_redeem_cancel"}]]});return;
+  }
+  const methodChoice=data.match(/^points_redeem_method_(\d+)$/);
+  if(methodChoice){
+    const m=await database(env).prepare("SELECT id,method_key,display_name,instructions FROM payout_methods WHERE id=? AND is_enabled=1").bind(Number(methodChoice[1])).first();
+    if(!m){await edit(env,chat,messageId,"⚠️ الوسيلة غير متاحة. ابدأ من جديد.");return;}
+    const rate=Number(await setting(env,"points_per_currency_unit","0")),minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
+    await setState(env,id,"points_redeem_amount",{payout_method_id:m.id,payout_method_key:m.method_key,payout_method_name:m.display_name,payout_method_instructions:m.instructions||""});
+    await edit(env,chat,messageId,"💸 <b>استبدال النقاط</b>\nالوسيلة: <b>"+esc(m.display_name)+"</b>\nالسعر: "+fmt(rate)+" نقطة لكل 1 ل.س\nالحد الأدنى: "+fmt(minimum)+(maximum>0?"\nالحد الأعلى: "+fmt(maximum):"")+"\nأرسل عدد النقاط:",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return;
   }
   if(data==="points_redeem_confirm"){
     const st=await getState(env,id),d=st?.data||{};
     if(!st||st.state!=="points_redeem_confirm"){await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت صلاحية طلب الاستبدال. ابدأ من جديد.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
-    const res=await createPointsRedemption(env,id,Number(d.points_amount),d.sham_cash_details,Number(d.rate_snapshot),d.request_token);
+    const res=await createPointsRedemption(env,id,Number(d.points_amount),d.sham_cash_details,Number(d.rate_snapshot),d.request_token,{methodKey:d.payout_method_key,methodName:d.payout_method_name,detailsSnapshot:d.sham_cash_details,feeAmountMinor:0});
     await clearState(env,id);
     if(!res.ok){await edit(env,chat,messageId,"⚠️ "+esc(res.error),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
     const adminText="💸 <b>طلب استبدال نقاط جديد #"+res.id+"</b>\nالمستخدم: <code>"+esc(id)+"</code>\nالنقاط المحجوزة: <b>"+fmt(res.points)+"</b>\nالمبلغ: <b>"+fmt(res.payout)+" ل.س</b>\nبيانات الاستلام: <code>"+esc(d.sham_cash_details)+"</code>\nالحالة: بانتظار المراجعة.";
@@ -7510,16 +7543,22 @@ async function handleCallback(env, c, publicOrigin) {
   if(data==="adm_points_redemptions"){
     if(!admin)return;await clearState(env,id);const view=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
+  if(data==="adm_payout_methods"){if(!admin)return;await clearState(env,id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
+  if(data==="adm_payout_add"){if(!admin)return;await setState(env,id,"admin_payout_method_name",{});await edit(env,chat,messageId,"➕ <b>إضافة وسيلة استلام</b>\nأرسل اسم الوسيلة.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_payout_cancel"}]]});return;}
+  if(data==="adm_payout_cancel"){if(!admin)return;await clearState(env,id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,"تم الإلغاء.\n"+v.text,v.keyboard);return;}
+  const pmt=data.match(/^adm_payout_toggle_(\d+)$/);
+  if(pmt){if(!admin)return;const m=await database(env).prepare("SELECT id,display_name,is_enabled FROM payout_methods WHERE id=?").bind(Number(pmt[1])).first();if(!m)return;const next=Number(m.is_enabled)?0:1;await database(env).prepare("UPDATE payout_methods SET is_enabled=?,updated_at=? WHERE id=?").bind(next,now(),m.id).run();await log(env,"payout_method_toggle","id="+m.id+";enabled="+next+";admin="+id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,(next?"🟢 تم التفعيل: ":"🔴 تم التعطيل: ")+esc(m.display_name)+"\n"+v.text,v.keyboard);return;}
+  if(data==="adm_payout_method_confirm"){if(!admin)return;const st=await getState(env,id),d=st?.data||{};if(!st||st.state!=="admin_payout_method_review"){await clearState(env,id);return;}const key="custom_"+crypto.randomUUID().replace(/-/g,"").slice(0,20);await database(env).prepare("INSERT INTO payout_methods(method_key,display_name,instructions,is_enabled,sort_order,created_by) VALUES(?,?,?,?,?,?)").bind(key,d.name,d.instructions||"",1,100,String(id)).run();await clearState(env,id);await log(env,"payout_method_created","key="+key+";admin="+id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,"✅ تمت إضافة الوسيلة.\n"+v.text,v.keyboard);return;}
   const redemptionOpen=data.match(/^adm_ptr_(?:open|ok|no|paid)_(\d+)$/);
   if(redemptionOpen){
     if(!admin)return;
     const requestId=Number(redemptionOpen[1]);
-    const row=await database(env).prepare("SELECT id,telegram_id,points_amount,payout_amount,payout_currency,sham_cash_details,status,created_at FROM points_redemptions WHERE id=? AND status IN ('pending','approved')").bind(requestId).first();
+    const row=await database(env).prepare("SELECT id,telegram_id,points_amount,payout_amount,payout_currency,sham_cash_details,payout_method_name_snapshot,payout_details_snapshot,fee_amount_minor,status,created_at FROM points_redemptions WHERE id=? AND status IN ('pending','approved')").bind(requestId).first();
     if(!row){const list=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,"⚠️ الطلب غير موجود أو تمت معالجته.\n\n"+list.text,list.keyboard);return;}
     await setState(env,id,"admin_points_redemption_review",{request_id:requestId,step:"detail"});
     const options=row.status==="pending"?[[{text:"✅ اعتماد للدفع",callback_data:"adm_ptr_choose_approve_"+requestId},{text:"❌ رفض وإعادة النقاط",callback_data:"adm_ptr_choose_reject_"+requestId}]]:[[ {text:"💸 تسجيل الدفع",callback_data:"adm_ptr_choose_paid_"+requestId},{text:"↩️ رفض وإعادة النقاط",callback_data:"adm_ptr_choose_reject_"+requestId} ]];
     options.push([{text:"⬅️ رجوع للقائمة",callback_data:"adm_ptr_cancel"}]);
-    await edit(env,chat,messageId,"📄 <b>تفاصيل طلب الاستبدال #"+row.id+"</b>\n━━━━━━━━━━━━━━━━━━\nالمستخدم: <code>"+esc(row.telegram_id)+"</code>\nالنقاط المحجوزة: <b>"+fmt(row.points_amount)+"</b>\nمبلغ التحويل: <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b>\nبيانات الاستلام: <code>"+esc(row.sham_cash_details)+"</code>\nالحالة: <b>"+(row.status==="approved"?"معتمد — بانتظار الدفع":"بانتظار المراجعة")+"</b>\nتاريخ الطلب: "+esc(row.created_at||"")+"\n\nاختر الإجراء المطلوب:",{inline_keyboard:options});return;
+    await edit(env,chat,messageId,"📄 <b>تفاصيل طلب الاستبدال #"+row.id+"</b>\n━━━━━━━━━━━━━━━━━━\nالمستخدم: <code>"+esc(row.telegram_id)+"</code>\nوسيلة الاستلام: <b>"+esc(row.payout_method_name_snapshot||"شام كاش")+"</b>\nالنقاط المحجوزة: <b>"+fmt(row.points_amount)+"</b>\nمبلغ التحويل: <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b>\nبيانات الاستلام: <code>"+esc(row.payout_details_snapshot||row.sham_cash_details)+"</code>\nالرسوم: <b>"+fmt(row.fee_amount_minor||0)+"</b>\nالحالة: <b>"+(row.status==="approved"?"معتمد — بانتظار الدفع":"بانتظار المراجعة")+"</b>\nتاريخ الطلب: "+esc(row.created_at||"")+"\n\nاختر الإجراء المطلوب:",{inline_keyboard:options});return;
   }
   const redemptionChoose=data.match(/^adm_ptr_choose_(approve|reject|paid)_(\d+)$/);
   if(redemptionChoose){
@@ -7547,12 +7586,12 @@ async function handleCallback(env, c, publicOrigin) {
       await setState(env,id,"admin_points_redemption_review",{request_id:Number(d.request_id),decision:"paid",step:"reference"});
       await edit(env,chat,messageId,"💸 <b>مرجع التحويل لطلب #"+d.request_id+"</b>\nأرسل مرجع التحويل الذي نفذته فعلياً.",{inline_keyboard:[[ {text:"⬅️ رجوع للتفاصيل",callback_data:"adm_ptr_back"} ],[ {text:"❌ إلغاء",callback_data:"adm_ptr_cancel"} ]]});return;
     }
-    const requestId=Number(d.request_id),row=await database(env).prepare("SELECT id,telegram_id,points_amount,payout_amount,payout_currency,sham_cash_details,status,created_at FROM points_redemptions WHERE id=? AND status IN ('pending','approved')").bind(requestId).first();
+    const requestId=Number(d.request_id),row=await database(env).prepare("SELECT id,telegram_id,points_amount,payout_amount,payout_currency,sham_cash_details,payout_method_name_snapshot,payout_details_snapshot,fee_amount_minor,status,created_at FROM points_redemptions WHERE id=? AND status IN ('pending','approved')").bind(requestId).first();
     if(!row){await clearState(env,id);const list=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,"⚠️ الطلب تغيرت حالته.\n\n"+list.text,list.keyboard);return;}
     await setState(env,id,"admin_points_redemption_review",{request_id:requestId,step:"detail"});
     const options=row.status==="pending"?[[{text:"✅ اعتماد للدفع",callback_data:"adm_ptr_choose_approve_"+requestId},{text:"❌ رفض وإعادة النقاط",callback_data:"adm_ptr_choose_reject_"+requestId}]]:[[ {text:"💸 تسجيل الدفع",callback_data:"adm_ptr_choose_paid_"+requestId},{text:"↩️ رفض وإعادة النقاط",callback_data:"adm_ptr_choose_reject_"+requestId} ]];
     options.push([{text:"⬅️ رجوع للقائمة",callback_data:"adm_ptr_cancel"}]);
-    await edit(env,chat,messageId,"📄 <b>تفاصيل طلب الاستبدال #"+row.id+"</b>\n━━━━━━━━━━━━━━━━━━\nالمستخدم: <code>"+esc(row.telegram_id)+"</code>\nالنقاط المحجوزة: <b>"+fmt(row.points_amount)+"</b>\nمبلغ التحويل: <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b>\nبيانات الاستلام: <code>"+esc(row.sham_cash_details)+"</code>\nالحالة: <b>"+(row.status==="approved"?"معتمد — بانتظار الدفع":"بانتظار المراجعة")+"</b>\nتاريخ الطلب: "+esc(row.created_at||"")+"\n\nاختر الإجراء المطلوب:",{inline_keyboard:options});return;
+    await edit(env,chat,messageId,"📄 <b>تفاصيل طلب الاستبدال #"+row.id+"</b>\n━━━━━━━━━━━━━━━━━━\nالمستخدم: <code>"+esc(row.telegram_id)+"</code>\nوسيلة الاستلام: <b>"+esc(row.payout_method_name_snapshot||"شام كاش")+"</b>\nالنقاط المحجوزة: <b>"+fmt(row.points_amount)+"</b>\nمبلغ التحويل: <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b>\nبيانات الاستلام: <code>"+esc(row.payout_details_snapshot||row.sham_cash_details)+"</code>\nالرسوم: <b>"+fmt(row.fee_amount_minor||0)+"</b>\nالحالة: <b>"+(row.status==="approved"?"معتمد — بانتظار الدفع":"بانتظار المراجعة")+"</b>\nتاريخ الطلب: "+esc(row.created_at||"")+"\n\nاختر الإجراء المطلوب:",{inline_keyboard:options});return;
   }
   if(data==="adm_ptr_confirm"){
     if(!admin)return;
@@ -7610,7 +7649,7 @@ async function handleCallback(env, c, publicOrigin) {
       :latest.rate===baseline.rate&&latest.minimum===baseline.minimum&&latest.maximum===baseline.maximum;
     if(!unchanged){
       await clearState(env,id);const view=await adminPointsView(env);
-      await edit(env,chat,messageId,"⚠️ تغيرت إعدادات النقاط منذ بدء المعالج بواسطة عملية أخرى. لم يتم حفظ القيم؛ افتح الإعدادات مجدداً وراجع القيم الحالية.\\n\\n"+view.text,view.keyboard);return;
+      await edit(env,chat,messageId,"⚠️ تغيرت إعدادات النقاط منذ بدء المعالج بواسطة عملية أخرى. لم يتم حفظ القيم؛ افتح الإعدادات مجدداً وراجع القيم الحالية.\n\n"+view.text,view.keyboard);return;
     }
     const stamp=now();
     const writes=d.kind==="topup"?[
