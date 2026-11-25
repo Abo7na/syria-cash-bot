@@ -5193,9 +5193,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if(!result.meta?.changes){await clearState(env,id);await send(env,chat,"⚠️ تغيرت حالة المسابقة ولم يُحفظ التعديل.");return true;}
     await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"field_updated",JSON.stringify({field,old:String(oldValue??""),new:stored})).run();
     await clearState(env,id);
-    let note="";
-    if(row.status==="published"){const pub=await refreshRaffleAnnouncement(env,rid);note=pub.ok?"\n📢 تم تحديث الإعلان المنشور.":"\n⚠️ تم حفظ التعديل لكن تعذر تحديث منشور القناة؛ راجعه يدوياً.";}
-    const view=await raffleCampaignView(env,rid);await send(env,chat,"✅ تم تعديل "+cfg.label+"."+note+"\n\n"+view.text,view.keyboard);return true;
+    const view=await raffleCampaignView(env,rid);await send(env,chat,"✅ تم تعديل "+cfg.label+"."+(row.status==="published"?"\n👁 عاين الإعلان ثم أكد تطبيق التغيير من شاشة التحكم بعناصر الإعلان.":"")+"\n\n"+view.text,view.keyboard);return true;
   }
   if(st.state==="admin_raffle_footer" && admin && text){
     const rid=Number(st.data?.raffle_id),value=String(text).trim(),row=await database(env).prepare("SELECT * FROM raffles WHERE id=?").bind(rid).first();
