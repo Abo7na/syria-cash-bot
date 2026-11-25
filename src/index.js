@@ -7281,7 +7281,7 @@ async function handleCallback(env, c, publicOrigin) {
     const html = data === "gold" ? await goldText(env, lang) : await ratesText(env, lang, data === "allrates");
     const shareText = await bulletinShareText(env, html);
     const shareLink = await createWhatsAppShareLink(env, publicOrigin, shareText);
-    const bar = actionBar(lang, { back: data === "allrates" ? "hub_market" : "home", cancel: false, includeHome: true });
+    const bar = actionBar(lang, { back: "hub_market", cancel: false, includeHome: true });
     await edit(env, chat, messageId, html, {
       inline_keyboard: [
         [{ text: lang === "en" ? "🟢 Share bulletin on WhatsApp" : "🟢 مشاركة النشرة عبر واتساب", url: shareLink }],
@@ -7304,7 +7304,7 @@ async function handleCallback(env, c, publicOrigin) {
 
   if (data === "calc") {
     await setState(env, id, "currency_amount");
-    await edit(env, chat, messageId, lang === "en" ? "🧮 <b>Currency Calculator</b>\nSend the amount to convert:" : "🧮 <b>حاسبة العملات</b>\nأرسل المبلغ الذي تريد تحويله:", actionBar(lang, { back: "home", cancel: true, includeHome: true }));
+    await edit(env, chat, messageId, lang === "en" ? "🧮 <b>Currency Calculator</b>\nSend the amount to convert:" : "🧮 <b>حاسبة العملات</b>\nأرسل المبلغ الذي تريد تحويله:", actionBar(lang, { back: "hub_calculators", cancel: true, includeHome: true }));
     return;
   }
 
@@ -7335,7 +7335,7 @@ async function handleCallback(env, c, publicOrigin) {
 
   if (data === "goldcalc") {
     await setState(env, id, "gold_weight");
-    await edit(env, chat, messageId, lang === "en" ? "⚖️ <b>Gold Calculator</b>\nSend weight in grams:" : "⚖️ <b>حاسبة الذهب</b>\nأرسل الوزن بالغرام:", actionBar(lang, { back: "home", cancel: true, includeHome: true }));
+    await edit(env, chat, messageId, lang === "en" ? "⚖️ <b>Gold Calculator</b>\nSend weight in grams:" : "⚖️ <b>حاسبة الذهب</b>\nأرسل الوزن بالغرام:", actionBar(lang, { back: "hub_calculators", cancel: true, includeHome: true }));
     return;
   }
 
