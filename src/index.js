@@ -2344,6 +2344,7 @@ async function menu(env, lang = "ar") {
   if (fGoldCalc) items.push({ text: en ? "⚖️ Gold calculator" : "⚖️ حاسبة الذهب", callback_data: "goldcalc" });
   if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف عبر شام كاش", callback_data: "sham_exchange" });
   items.push({ text: en ? "⭐ My points wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
+  items.push({ text: en ? "🎁 My prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
   if ((await setting(env, "raffles_enabled", "0")) === "1") items.push({ text: en ? "🎟 Raffles & tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
   if (fReferrals) items.push({ text: en ? "👥 Invite friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
   items.push({ text: en ? "📋 My Operations" : "📋 سجل عملياتي", callback_data: "my_operations" });
@@ -2464,6 +2465,7 @@ async function adminKeyboard(env) {
       ],
       [{ text: "⭐ إدارة النقاط", callback_data: "adm_section_points" }],
       [{ text: "🎟 إدارة المسابقات", callback_data: "adm_section_raffles" }],
+      [{ text: "🎁 مطالبات وتسليم الجوائز", callback_data: "adm_prize_claims" }],
       [{ text: "🗑️ تصفير بيانات البوت", callback_data: "adm_section_data" }],
       [
         { text: "🏠 القائمة الرئيسية", callback_data: "home" }
@@ -2510,6 +2512,39 @@ async function raffleMyWinsView(env,userId,lang="ar") {
   const rows=await database(env).prepare("SELECT r.title,w.prize_rank,w.selection_method,w.created_at,p.title AS prize_title,t.ticket_number FROM raffle_winners w JOIN raffles r ON r.id=w.raffle_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id LEFT JOIN raffle_tickets t ON t.id=w.ticket_id WHERE w.telegram_id=? ORDER BY w.id DESC LIMIT 30").bind(String(userId)).all();
   const lines=(rows.results||[]).map(w=>"🏆 <b>"+esc(w.prize_title||((en?"Prize ":"الجائزة ")+w.prize_rank))+"</b> — "+esc(w.title)+"\n"+(en?"Ticket: ":"التذكرة: ")+"<code>"+esc(w.ticket_number||"—")+"</code>\n"+(en?(w.selection_method==="admin_selected"?"Admin-selected":"Random draw"):(w.selection_method==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي"))+" | "+esc(w.created_at||""));
   return {text:(en?"🏆 <b>My winning history</b>":"🏆 <b>سجل فوزي بالمسابقات</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No prizes won yet. Good luck next time!":"لا توجد جوائز فزت بها حتى الآن. نتمنى لك التوفيق!")),keyboard:{inline_keyboard:[[{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}],[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+}
+
+async function raffleMyPrizesView(env,userId,lang="ar") {
+  const rows=await database(env).prepare("SELECT id,title_snapshot,prize_type,status,created_at FROM winner_prize_entitlements WHERE telegram_id=? ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
+  const labels={physical:"جائزة مادية",digital:"جائزة رقمية",cash:"جائزة نقدية",points:"نقاط"};
+  const statuses={pending_claim:"بانتظار المطالبة",claim_submitted:"تم إرسال المطالبة",processing:"قيد التجهيز",ready:"جاهزة",delivered:"تم التسليم",rejected:"مرفوضة",cancelled:"ملغاة"};
+  const buttons=[],lines=[];
+  for(const x of rows.results||[]){
+    lines.push("🎁 <b>"+esc(x.title_snapshot)+"</b> — "+(labels[x.prize_type]||esc(x.prize_type))+"\nالحالة: <b>"+(statuses[x.status]||esc(x.status))+"</b>");
+    if(x.status==="pending_claim")buttons.push([{text:"📩 المطالبة بالجائزة #"+x.id,callback_data:"prize_claim_"+x.id}]);
+  }
+  buttons.push([{text:"🏆 سجل الفوز",callback_data:"raffle_my_wins"}],[{text:"🏠 الرئيسية",callback_data:"home"}]);
+  return {text:"🎁 <b>جوائزي ومطالباتي</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد جوائز مستحقة لك حالياً."),keyboard:{inline_keyboard:buttons}};
+}
+async function adminPrizeClaimsView(env) {
+  const rows=await database(env).prepare("SELECT c.id,c.telegram_id,e.title_snapshot,e.prize_type,c.submitted_at FROM prize_claims c JOIN winner_prize_entitlements e ON e.id=c.entitlement_id WHERE c.status='submitted' ORDER BY c.id DESC LIMIT 20").all();
+  const buttons=[],lines=[];
+  for(const x of rows.results||[]){
+    lines.push("• <b>مطالبة #"+x.id+"</b> — "+esc(x.title_snapshot)+"\nالمستخدم: <code>"+esc(x.telegram_id)+"</code> | "+esc(x.submitted_at||""));
+    buttons.push([{text:"📄 مراجعة المطالبة #"+x.id,callback_data:"adm_prize_claim_view_"+x.id}]);
+  }
+  buttons.push([{text:"⬅️ لوحة الإدارة",callback_data:"adm_panel"}]);
+  return {text:"🎁 <b>مطالبات الجوائز</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد مطالبات جديدة."),keyboard:{inline_keyboard:buttons}};
+}
+async function adminPrizeClaimDetailView(env,claimId) {
+  const x=await database(env).prepare("SELECT c.id,c.entitlement_id,c.telegram_id,c.claim_data_json,c.status,e.title_snapshot,e.prize_type,e.status AS entitlement_status FROM prize_claims c JOIN winner_prize_entitlements e ON e.id=c.entitlement_id WHERE c.id=?").bind(Number(claimId)).first();
+  if(!x)return null;
+  let details="";try{const parsed=JSON.parse(x.claim_data_json||"{}");details=String(parsed.details||"");}catch{}
+  const rows=[];
+  if(x.status==="submitted")rows.push([{text:"✅ قبول وبدء التجهيز",callback_data:"adm_prize_claim_accept_"+x.id},{text:"❌ رفض المطالبة",callback_data:"adm_prize_claim_reject_"+x.id}]);
+  if(x.status==="accepted"&&x.entitlement_status==="processing")rows.push([{text:"📦 تأكيد التسليم",callback_data:"adm_prize_deliver_"+x.entitlement_id}]);
+  rows.push([{text:"⬅️ قائمة المطالبات",callback_data:"adm_prize_claims"}]);
+  return {claim:x,text:"🎁 <b>مراجعة مطالبة الجائزة #"+x.id+"</b>\n━━━━━━━━━━━━━━━━━━\nالجائزة: <b>"+esc(x.title_snapshot)+"</b>\nالنوع: "+esc(x.prize_type)+"\nالمستخدم: <code>"+esc(x.telegram_id)+"</code>\nالحالة: <b>"+esc(x.status)+"</b>\n\n<b>بيانات الفائز:</b>\n"+esc(details||"—"),keyboard:{inline_keyboard:rows}};
 }
 
 async function raffleMyTicketsView(env,userId,lang="ar") {
