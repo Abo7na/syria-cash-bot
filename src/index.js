@@ -4954,7 +4954,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
        const iso=parseRaffleManualDateTime(value);
        if(!iso){await bad("صيغة الموعد غير صحيحة. استخدم مثلاً: 2026-11-25 04:30 PM (توقيت سوريا).");return true;}
        const target=step;
-       if(target==="ends"&&Date.parse(iso)<=Date.parse(d.starts_at||"")){await bad("يجب أن يكون موعد نهاية البيع بعد بداية البيع.");return true;}
+       if(target==="ends"&&Date.parse(iso)<=Date.parse(d.starts_at||"")){await bad("يجب أن يكون موعد نهاية البيع بعد بداية البيع.");return true;}if(target==="starts"&&d.ends_at&&Date.parse(iso)>=Date.parse(d.ends_at)){await bad("يجب أن يكون موعد بداية البيع قبل نهاية البيع.");return true;}
        d[target+"_at"]=iso;delete d._manual_time;delete d._picker_stage;delete d._picker_date;delete d._picker_hour;
        if(d._return_to_review){delete d._return_to_review;await setState(env,id,"admin_raffle_wizard_review",d);const v=raffleWizardView("review",d);await send(env,chat,"✅ تم تحديث الموعد: <b>"+esc(rafflePickerLabel(iso))+"</b>\\n\\n"+v.text,v.keyboard);return true;}
        if(target==="starts"){d._picker_month=iso.slice(0,7);await next("ends");return true;}
