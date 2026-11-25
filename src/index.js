@@ -2918,7 +2918,7 @@ async function processRaffleDeadlineAnnouncements(env) {
     try{
       const result=await refreshRaffleAnnouncement(env,rid);
       if(result.ok){
-        await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?,?)".replace("VALUES(?,?,?,?,?)","VALUES(?,?,?,?)"))
+        await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)")
           .bind(rid,"system","deadline_announcement_updated","existing 10-minute scheduled trigger").run();
       }else{
         await log(env,"raffle_deadline_announcement_failed","raffle_id="+rid+";reason="+String(result.reason||"not_updated").slice(0,160)).catch(()=>{});
