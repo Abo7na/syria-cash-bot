@@ -241,3 +241,16 @@ When the assistant asks the project owner to perform a manual action outside the
 - Never ask the owner to disclose secret values, passwords, tokens, or private credentials in chat.
 
 This is a communication and handoff convention for assistant-to-owner instructions; it does not prescribe the visual design of the Telegram bot UI.
+
+
+## 16. Fast manual raffle date/time entry
+
+- Keep the existing graphical calendar picker as the default option.
+- Add a button on both sale-start and sale-end date screens to enter the date/time manually.
+- Accept the explicit format `YYYY-MM-DD HH:MM AM/PM`, for example `2026-11-25 04:30 PM`.
+- Accept AM/PM case-insensitively; validate the calendar date, 12-hour clock (1–12), and minutes (00–59). Convert 12:00 AM to 00:00 and 12:00 PM to 12:00.
+- Interpret entered wall-clock time in the raffle's configured Syria timezone (`Asia/Damascus`), then store the corresponding UTC ISO timestamp. Never interpret it using the server timezone or the administrator's device timezone.
+- Require the end time to be strictly later than the start time. On invalid input, preserve the current wizard state and explain the required format.
+- After a valid start time, proceed directly to end time; after a valid end time, proceed to channel entry or return to review when editing.
+- Preserve the current button-based calendar/hour/minute picker, review/edit flow, draft-only creation behavior, and no-publication/no-sales guarantees.
+- This is a code-only usability change: no D1 schema migration and no production data mutation.
