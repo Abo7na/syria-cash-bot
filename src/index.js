@@ -8597,7 +8597,7 @@ async function handleCallback(env, c, publicOrigin) {
   }
     const rp=data.match(/^adm_raffle_prize_(\d+)$/);
   if(rp){if(!admin)return;const rid=Number(rp[1]);const r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();if(!r||r.status!=="draft")return;const d={raffle_id:rid,prizes:[],current_prize:{}};await setState(env,id,"admin_raffle_wizard_prize_rank",d);const v=raffleWizardView("prize_rank",d);await edit(env,chat,messageId,v.text,v.keyboard);return;}
-  const rvis=data.match(/^adm_raffle_visibility_(participants|tickets|multi|price|prizes)_(\d+)$/);
+  const rvis=data.match(/^adm_raffle_visibility_(participants|tickets|multi|price|prizes|all_on|all_off)_(\d+)$/);
   if(rvis){
     if(!admin)return;
     const rid=Number(rvis[2]),columns={participants:"show_participant_count",tickets:"show_tickets_sold",multi:"show_multi_ticket_buyers",price:"show_ticket_price",prizes:"show_prizes"},column=columns[rvis[1]];
