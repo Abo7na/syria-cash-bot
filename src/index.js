@@ -1456,7 +1456,7 @@ async function userSupportHistoryView(env,userId,lang="ar") {
   const rows=[];
   for(const x of list){
     const status=x.status==="replied"?(en?"Replied":"تم الرد"):(en?"Awaiting reply":"بانتظار الرد");
-    text+="\n\n━━━━━━━━━━━━━━━━━━\n💬 <b>"+(en?"Support request":"طلب دعم")+" #"+x.id+"</b>\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(status)+"</b>\n📝 "+esc(String(x.message||"").replace(/\\s+/g," ").slice(0,150))+"\n🕒 "+esc(fmtSyriaTime(x.created_at))+(x.replied_at?"\n📩 "+(en?"Replied":"تاريخ الرد")+": "+esc(fmtSyriaTime(x.replied_at)):"");
+    text+="\n\n━━━━━━━━━━━━━━━━━━\n💬 <b>"+(en?"Support request":"طلب دعم")+" #"+x.id+"</b>\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(status)+"</b>\n📝 "+esc(String(x.message||"").replace(/\s+/g," ").slice(0,150))+"\n🕒 "+esc(fmtSyriaTime(x.created_at))+(x.replied_at?"\n📩 "+(en?"Replied":"تاريخ الرد")+": "+esc(fmtSyriaTime(x.replied_at)):"");
     rows.push([{text:en?"🔎 View request #"+x.id:"🔎 عرض الطلب #"+x.id,callback_data:"op_support_"+x.id}]);
   }
   rows.push(...actionBar(lang,{back:"hub_help",cancel:false,includeHome:true}).inline_keyboard);
@@ -4991,7 +4991,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
         await send(env,chat,"🕒 <b>الخطوة الثانية: أدخل الوقت فقط</b>\\n━━━━━━━━━━━━━━━━━━\\nمثال: <code>04:30 PM</code>\\nAM = صباحاً، PM = مساءً. يمكنك أيضاً إدخال 16:30 بنظام 24 ساعة.\\nالتوقيت المعتمد: سوريا (Asia/Damascus).",{inline_keyboard:[[{text:"❌ إلغاء الإدخال اليدوي",callback_data:"adm_rwf_manual_cancel"}]]});return true;
       }
       if(d._manual_stage==="time"){
-        const raw=normalizeDigits(value).trim().toUpperCase();let hour,minute,mt=raw.match(/^([0-9]{1,2}):([0-9]{2})\\s*(AM|PM)$/);
+        const raw=normalizeDigits(value).trim().toUpperCase();let hour,minute,mt=raw.match(/^([0-9]{1,2}):([0-9]{2})\s*(AM|PM)$/);
         if(mt){hour=Number(mt[1]);minute=Number(mt[2]);if(hour<1||hour>12||minute>59){await bad("الوقت غير صحيح. مثال: 04:30 PM.");return true;}hour=(hour%12)+(mt[3]==="PM"?12:0);}
         else{mt=raw.match(/^([0-9]{1,2}):([0-9]{2})$/);if(!mt){await bad("أدخل الوقت فقط، مثال 04:30 PM أو 16:30.");return true;}hour=Number(mt[1]);minute=Number(mt[2]);if(hour>23||minute>59){await bad("الوقت غير صحيح. مثال: 04:30 PM.");return true;}}
         const iso=rafflePickerLocalIso(d._manual_date,hour,minute),target=step;
@@ -5124,7 +5124,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       await send(env,chat,"🕒 <b>الخطوة الثانية: أدخل الوقت فقط</b>\nمثال: <code>04:30 PM</code> أو <code>16:30</code>\nAM صباحاً، PM مساءً. التوقيت سوريا (Asia/Damascus).",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_raffle_edit_cancel_"+rid}]]});return true;
     }
     if(d.stage==="time"){
-      const raw=normalizeDigits(String(text).trim()).toUpperCase();let hour,minute,mt=raw.match(/^([0-9]{1,2}):([0-9]{2})\\s*(AM|PM)$/);
+      const raw=normalizeDigits(String(text).trim()).toUpperCase();let hour,minute,mt=raw.match(/^([0-9]{1,2}):([0-9]{2})\s*(AM|PM)$/);
       if(mt){hour=Number(mt[1]);minute=Number(mt[2]);if(hour<1||hour>12||minute>59)return bad("الوقت غير صحيح. مثال 04:30 PM.");hour=(hour%12)+(mt[3]==="PM"?12:0);}
       else{mt=raw.match(/^([0-9]{1,2}):([0-9]{2})$/);if(!mt)return bad("أدخل الوقت فقط مثل 04:30 PM أو 16:30.");hour=Number(mt[1]);minute=Number(mt[2]);if(hour>23||minute>59)return bad("الوقت غير صحيح.");}
       const iso=rafflePickerLocalIso(d.date,hour,minute),other=field==="starts"?row.ends_at:row.starts_at;
@@ -8532,14 +8532,14 @@ async function handleCallback(env, c, publicOrigin) {
     await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"draft_created","prizes="+prizes.length+";mode="+d.mode).run().catch(()=>{});
     const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"✅ أُنشئت المسابقة كمسودة #"+rid+". لم يُنشر إعلان ولم تُفتح المبيعات.\n\n"+v.text,v.keyboard);return;
   }
-  const dateEdit=data.match(/^adm_raffle_edit_(starts|ends)_(\\d+)$/);
+  const dateEdit=data.match(/^adm_raffle_edit_(starts|ends)_(\d+)$/);
   if(dateEdit){
     if(!admin)return;const field=dateEdit[1],rid=Number(dateEdit[2]),r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();
     if(!r||!["draft","published"].includes(r.status)||(field==="starts"&&r.status!=="draft")||await raffleHasFinalDraw(env,rid))return;
     await setState(env,id,"admin_raffle_edit_datetime",{raffle_id:rid,field,stage:"date"});
     await edit(env,chat,messageId,"📅 <b>الخطوة الأولى: أدخل التاريخ فقط</b>\nأرسل التاريخ بصيغة <code>25-11-2026</code>.\nبعدها سنطلب الوقت منفصلاً مع دعم AM/PM بتوقيت سوريا.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_raffle_edit_cancel_"+rid}]]});return;
   }
-  const prizeMenu=data.match(/^adm_raffle_prize_edit_menu_(\\d+)$/);
+  const prizeMenu=data.match(/^adm_raffle_prize_edit_menu_(\d+)$/);
   if(prizeMenu){
     if(!admin)return;const pid=Number(prizeMenu[1]),p=await database(env).prepare("SELECT p.*,r.status FROM raffle_prizes p JOIN raffles r ON r.id=p.raffle_id WHERE p.id=?").bind(pid).first();
     if(!p||!["draft","published"].includes(p.status)||await raffleHasFinalDraw(env,p.raffle_id))return;
@@ -8550,7 +8550,7 @@ async function handleCallback(env, c, publicOrigin) {
     ];
     await edit(env,chat,messageId,"🎁 <b>تعديل الجائزة #"+pid+"</b>\nالاسم: "+esc(p.title)+"\nالترتيب: "+fmt(p.prize_rank)+"\nعدد الفائزين: "+fmt(p.winner_count)+"\nاختر ما تريد تعديله:",{inline_keyboard:rows});return;
   }
-  const prizeField=data.match(/^adm_raffle_prize_edit_(title|description|rank|count)_(\\d+)$/);
+  const prizeField=data.match(/^adm_raffle_prize_edit_(title|description|rank|count)_(\d+)$/);
   if(prizeField){
     if(!admin)return;const pid=Number(prizeField[2]),field=prizeField[1],p=await database(env).prepare("SELECT raffle_id FROM raffle_prizes WHERE id=?").bind(pid).first();if(!p)return;
     await setState(env,id,"admin_raffle_prize_edit_field",{raffle_id:Number(p.raffle_id),prize_id:pid,field});
