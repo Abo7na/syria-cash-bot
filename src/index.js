@@ -2335,34 +2335,31 @@ async function menu(env, lang = "ar") {
     language: fLang, share: fShare, channel: fChannel, referrals: fReferrals
   } = flags;
 
-  const fBotsHub = fMakeBot || fMyBots || fAllRates;
+  const fBotsHub = fMakeBot || fMyBots;
   const fHelpHub = fFaq || fSupport || fContact || fSupportBot;
-  const fSettingsHub = fLang || fShare || fChannel;
+  const fSettingsHub = fLang || fShare;
+  const fMarketHub = fRates || fGold || fAllRates;
+  const fCalcHub = fCalc || fGoldCalc;
 
   const items = [];
-  if (fRates) items.push({ text: en ? "💱 Main rates" : "💱 أسعار العملات الرئيسية", callback_data: "rates" });
-  if (fGold) items.push({ text: en ? "🥇 Gold prices" : "🥇 أسعار الذهب", callback_data: "gold" });
-  if (fCalc) items.push({ text: en ? "🧮 Currency calculator" : "🧮 حاسبة العملات", callback_data: "calc" });
-  if (fGoldCalc) items.push({ text: en ? "⚖️ Gold calculator" : "⚖️ حاسبة الذهب", callback_data: "goldcalc" });
-  if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف عبر شام كاش", callback_data: "sham_exchange" });
-  items.push({ text: en ? "⭐ My points wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
-  items.push({ text: en ? "🎁 My prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
-  if ((await setting(env, "raffles_enabled", "0")) === "1") items.push({ text: en ? "🎟 Raffles & tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
-  if (fReferrals) items.push({ text: en ? "👥 Invite friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
-  items.push({ text: en ? "📋 My Operations" : "📋 سجل عملياتي", callback_data: "my_operations" });
-  items.push({ text: en ? "⭐ My Favorites" : "⭐ خدماتي المفضلة", callback_data: "my_favorites" });
-  items.push({ text: en ? "📊 Account Summary" : "📊 ملخص حسابي", callback_data: "account_summary" });
-  items.push({ text: en ? "🔎 Find Operation" : "🔎 البحث عن عملية", callback_data: "operation_search" });
-  if (fAlerts) items.push({ text: en ? "🎯 Alerts (New/Manage)" : "🎯 التنبيهات (إنشاء/إدارة)", callback_data: "hub_alerts" });
-  if (fAds) items.push({ text: en ? "📣 Ads (Order/My Ads)" : "📣 الإعلانات (طلب/إعلاناتي)", callback_data: "hub_ads" });
+  if (fMarketHub) items.push({ text: en ? "📈 Market Prices" : "📈 أسعار السوق", callback_data: "hub_market", style: "success" });
+  if (fCalcHub) items.push({ text: en ? "🧮 Financial Calculators" : "🧮 الحاسبات المالية", callback_data: "hub_calculators", style: "danger" });
+  if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف شام كاش", callback_data: "sham_exchange", style: "primary" });
+  items.push({ text: en ? "⭐ My Points Wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
+  items.push({ text: en ? "🎁 My Prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
+  if ((await setting(env, "raffles_enabled", "0")) === "1") items.push({ text: en ? "🎟 Raffles & Tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
+  if (fReferrals) items.push({ text: en ? "👥 Invite Friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
+  items.push({ text: en ? "📋 My Operations" : "📋 عملياتي", callback_data: "my_operations" });
+  items.push({ text: en ? "⭐ Favorites" : "⭐ المفضلة", callback_data: "my_favorites" });
+  items.push({ text: en ? "👤 My Account" : "👤 حسابي", callback_data: "hub_account" });
+  if (fAlerts) items.push({ text: en ? "🎯 Alerts" : "🎯 التنبيهات", callback_data: "hub_alerts" });
+  if (fAds) items.push({ text: en ? "📣 Ads" : "📣 الإعلانات", callback_data: "hub_ads" });
   if (fBotsHub) items.push({ text: en ? "🤖 Bots & Services" : "🤖 البوتات والخدمات", callback_data: "hub_bots" });
   if (fHelpHub) items.push({ text: en ? "ℹ️ Help & Support" : "ℹ️ المساعدة والدعم", callback_data: "hub_help" });
-  if (fSettingsHub) items.push({ text: en ? "⚙️ Settings & Channel" : "⚙️ الإعدادات والقناة", callback_data: "hub_settings" });
+  if (fSettingsHub) items.push({ text: en ? "⚙️ Settings" : "⚙️ الإعدادات", callback_data: "hub_settings" });
 
   const rows = [];
-  for (let i = 0; i < items.length; i += 2) {
-    rows.push(items.slice(i, i + 2));
-  }
+  for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
   if (fChannel) {
     rows.push([{ text: en ? "📢 Official Channel" : "📢 القناة الرسمية", url: chUrl }]);
   }
@@ -2398,10 +2395,41 @@ function adsHubKeyboard(lang = "ar") {
   };
 }
 
+function marketHubKeyboard(lang = "ar", flags = {}) {
+  const en = lang === "en";
+  const items = [];
+  if (flags.rates) items.push({ text: en ? "💱 Main currency rates" : "💱 أسعار العملات الرئيسية", callback_data: "rates" });
+  if (flags.gold) items.push({ text: en ? "🥇 Gold prices" : "🥇 أسعار الذهب", callback_data: "gold" });
+
+  const rows = [];
+  for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+  rows.push(...actionBar(lang, { back: "home", cancel: false, includeHome: true }).inline_keyboard);
+  return { inline_keyboard: rows };
+}
+
+async function calculatorsHubKeyboard(env, lang = "ar") {
+  const en = lang === "en", flags = await featuresEnabled(env, ["calc", "goldcalc"]), items = [];
+  if (flags.calc) items.push({ text: en ? "🧮 Currency calculator" : "🧮 حاسبة العملات", callback_data: "calc" });
+  if (flags.goldcalc) items.push({ text: en ? "⚖️ Gold calculator" : "⚖️ حاسبة الذهب", callback_data: "goldcalc" });
+  const rows = [];
+  for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+  rows.push(...actionBar(lang, { back: "home", cancel: false, includeHome: true }).inline_keyboard);
+  return { inline_keyboard: rows };
+}
+
+function accountHubKeyboard(lang = "ar") {
+  const en = lang === "en";
+  return { inline_keyboard: [
+    [{ text: en ? "📊 Account summary" : "📊 ملخص حسابي", callback_data: "account_summary" }],
+    [{ text: en ? "🔎 Find an operation" : "🔎 البحث عن عملية", callback_data: "operation_search" }],
+    ...actionBar(lang, { back: "home", cancel: false, includeHome: true }).inline_keyboard
+  ] };
+}
+
 async function botsHubKeyboard(env, lang = "ar") {
   const en = lang === "en";
   const bar = actionBar(lang, { back: "home", cancel: false, includeHome: true });
-  const flags = await featuresEnabled(env, ["make_bot", "my_bots", "allrates"]);
+  const flags = await featuresEnabled(env, ["make_bot", "my_bots"]);
   const items = [];
   if (flags.make_bot) items.push({ text: en ? "🤖 Order custom bot" : "🤖 اطلب صناعة بوت", callback_data: "make_bot" });
   if (flags.my_bots) items.push({ text: en ? "📂 My bots" : "📂 بوتاتي", callback_data: "my_bots" });
@@ -7155,6 +7183,34 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data === "hub_market") {
+    await clearState(env, id);
+    const flags = await featuresEnabled(env, ["rates", "gold", "allrates"]);
+    await edit(env, chat, messageId,
+      lang === "en" ? "📈 <b>Market Prices</b>\\nChoose what you want to view:" : "📈 <b>أسعار السوق</b>\\nاختر الأسعار التي تريد عرضها:",
+      marketHubKeyboard(lang, flags)
+    );
+    return;
+  }
+
+  if (data === "hub_calculators") {
+    await clearState(env, id);
+    await edit(env, chat, messageId,
+      lang === "en" ? "🧮 <b>Financial Calculators</b>\\nChoose a calculator:" : "🧮 <b>الحاسبات المالية</b>\\nاختر الحاسبة المطلوبة:",
+      await calculatorsHubKeyboard(env, lang)
+    );
+    return;
+  }
+
+  if (data === "hub_account") {
+    await clearState(env, id);
+    await edit(env, chat, messageId,
+      lang === "en" ? "👤 <b>My Account</b>\\nChoose an option:" : "👤 <b>حسابي</b>\\nاختر الخدمة المطلوبة:",
+      accountHubKeyboard(lang)
+    );
+    return;
+  }
+
   if (data === "hub_alerts") {
     await clearState(env, id);
     await edit(
@@ -7225,7 +7281,7 @@ async function handleCallback(env, c, publicOrigin) {
     const html = data === "gold" ? await goldText(env, lang) : await ratesText(env, lang, data === "allrates");
     const shareText = await bulletinShareText(env, html);
     const shareLink = await createWhatsAppShareLink(env, publicOrigin, shareText);
-    const bar = actionBar(lang, { back: data === "allrates" ? "hub_bots" : "home", cancel: false, includeHome: true });
+    const bar = actionBar(lang, { back: data === "allrates" ? "hub_market" : "home", cancel: false, includeHome: true });
     await edit(env, chat, messageId, html, {
       inline_keyboard: [
         [{ text: lang === "en" ? "🟢 Share bulletin on WhatsApp" : "🟢 مشاركة النشرة عبر واتساب", url: shareLink }],
