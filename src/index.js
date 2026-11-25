@@ -8557,10 +8557,10 @@ if(data==="adm_rf_reset"){
  if(!admin)return;const st=await getState(env,id),d=st?.data||{mode:"active",search:""};d.filters={};await setState(env,id,"admin_raffle_filters",d);const v=raffleAdminFilterMenu(d);await edit(env,chat,messageId,"🧹 تم مسح الفلاتر.\n\n"+v.text,v.keyboard);return;
 }
 if(data==="adm_rf_apply"){
- if(!admin)return;const st=await getState(env,id),d=st?.data||{mode:"active",search:"",filters:{}};await clearState(env,id);const v=await raffleAdminView(env,d.mode||"active",d.search||"",d.filters||{});await edit(env,chat,messageId,v.text,v.keyboard);return;
+ if(!admin)return;const st=await getState(env,id),d=st?.data||{mode:"active",search:"",filters:{}};await setState(env,id,"admin_raffle_filters",d);const v=await raffleAdminView(env,d.mode||"active",d.search||"",d.filters||{});await edit(env,chat,messageId,v.text,v.keyboard);return;
 }
 if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)){
-     if(!admin)return;await clearState(env,id);const filter=data==="adm_raffles"?"active":data.slice("adm_raffles_filter_".length),v=await raffleAdminView(env,filter);await edit(env,chat,messageId,v.text,v.keyboard);return;
+     if(!admin)return;const previous=await getState(env,id),filters=data==="adm_raffles"?{}:(previous?.state==="admin_raffle_filters"?(previous.data?.filters||{}):{});await clearState(env,id);const filter=data==="adm_raffles"?"active":data.slice("adm_raffles_filter_".length),d={mode:filter,search:"",filters};if(data!=="adm_raffles")await setState(env,id,"admin_raffle_filters",d);const v=await raffleAdminView(env,filter,"",filters);await edit(env,chat,messageId,v.text,v.keyboard);return;
    }
    if(data==="adm_raffles_search"){if(!admin)return;const fs=await getState(env,id),fd=fs?.state==="admin_raffle_filters"?(fs.data||{}):{};await setState(env,id,"admin_raffle_search",{filters:fd.filters||{}});await edit(env,chat,messageId,"🔎 أرسل اسم المسابقة أو رقمها للبحث.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_raffles"}]]});return;}
    const archiveMatch=data.match(/^adm_raffle_archive_(\d+)$/);
