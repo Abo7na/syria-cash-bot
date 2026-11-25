@@ -2740,11 +2740,11 @@ async function raffleCampaignView(env, raffleId) {
   }
   if(raffle.status==="drawn"){
     const notificationStats=await database(env).prepare("SELECT SUM(CASE WHEN notification_status='sent' THEN 1 ELSE 0 END) AS sent,SUM(CASE WHEN notification_status IN ('pending','failed') THEN 1 ELSE 0 END) AS remaining FROM raffle_winners WHERE raffle_id=?").bind(raffleId).first();
-    text+="\\n📨 إشعارات الفائزين: <b>"+fmt(notificationStats?.sent||0)+" مرسلة</b> | <b>"+fmt(notificationStats?.remaining||0)+" متبقية</b>\\n";
+    text+="\n📨 إشعارات الفائزين: <b>"+fmt(notificationStats?.sent||0)+" مرسلة</b> | <b>"+fmt(notificationStats?.remaining||0)+" متبقية</b>\n";
     if(Number(notificationStats?.remaining||0)>0) rows.push([{text:"📨 إرسال/إعادة محاولة إشعارات الفائزين",callback_data:"adm_raffle_notify_"+raffleId}]);
     const winners=await database(env).prepare("SELECT w.telegram_id,w.prize_rank,t.ticket_number,p.title AS prize_title FROM raffle_winners w LEFT JOIN raffle_tickets t ON t.id=w.ticket_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id WHERE w.raffle_id=? ORDER BY w.prize_rank,w.id").bind(raffleId).all();
-    text+="\\n🏆 <b>نتيجة السحب المثبتة</b>\\n";
-    for(const w of winners.results||[]) text+="\\n• الجائزة: <b>"+esc(w.prize_title||("رقم "+w.prize_rank))+"</b>\\nالفائز: <code>"+esc(w.telegram_id)+"</code>\\nالتذكرة: <code>"+esc(w.ticket_number||"—")+"</code>\\n";
+    text+="\n🏆 <b>نتيجة السحب المثبتة</b>\n";
+    for(const w of winners.results||[]) text+="\n• الجائزة: <b>"+esc(w.prize_title||("رقم "+w.prize_rank))+"</b>\nالفائز: <code>"+esc(w.telegram_id)+"</code>\nالتذكرة: <code>"+esc(w.ticket_number||"—")+"</code>\n";
   }
   if(raffle.status==="draft") {
     rows.push([{text:"➕ إضافة جائزة",callback_data:"adm_raffle_prize_"+raffleId}]);
@@ -4935,7 +4935,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
           ]);
         }catch{await bad("تعذرت إضافة الجائزة. تأكد أن ترتيبها غير مستخدم.");return true;}
         const rid=Number(d.raffle_id);await clearState(env,id);await log(env,"raffle_prize_added","raffle_id="+rid+";rank="+d.current_prize.rank+";count="+n+";admin="+id);
-        const view=await raffleCampaignView(env,rid);await send(env,chat,"✅ تمت إضافة الجائزة خطوة بخطوة.\\n\\n"+view.text,view.keyboard);return true;
+        const view=await raffleCampaignView(env,rid);await send(env,chat,"✅ تمت إضافة الجائزة خطوة بخطوة.\n\n"+view.text,view.keyboard);return true;
       }
       const prizes=[...(d.prizes||[]),{...(d.current_prize||{}),winner_count:n}];const totalWinners=prizes.reduce((s,p)=>s+Number(p.winner_count||0),0);
       if(totalWinners>d.total){await bad("مجموع الفائزين لا يمكن أن يتجاوز الحد الإجمالي لتذاكر المسابقة.");return true;}
@@ -5042,7 +5042,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
   }
   if (st.state === "admin_payout_method_instructions" && admin && text) {
     const d=st.data||{},instructions=String(text).trim()==="—"?"":String(text).trim();if(instructions.length>700){await send(env,chat,"⚠️ الحد الأقصى 700 حرف.");return true;}
-    await setState(env,id,"admin_payout_method_review",{name:d.name,instructions});await send(env,chat,"🧾 <b>مراجعة الوسيلة</b>\\n"+esc(d.name)+"\\n"+esc(instructions||"لا توجد تعليمات"),{inline_keyboard:[[{text:"✅ تأكيد الإضافة",callback_data:"adm_payout_method_confirm"}],[{text:"❌ إلغاء",callback_data:"adm_payout_cancel"}]]});return true;
+    await setState(env,id,"admin_payout_method_review",{name:d.name,instructions});await send(env,chat,"🧾 <b>مراجعة الوسيلة</b>\n"+esc(d.name)+"\n"+esc(instructions||"لا توجد تعليمات"),{inline_keyboard:[[{text:"✅ تأكيد الإضافة",callback_data:"adm_payout_method_confirm"}],[{text:"❌ إلغاء",callback_data:"adm_payout_cancel"}]]});return true;
   }
   if (st.state === "points_redeem_amount" && text) {
     const points=Number(normalizeDigits(text));
@@ -5061,7 +5061,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     const payout=Math.floor(points/rate);
     if(!Number.isSafeInteger(payout)||payout<=0){await send(env,chat,"⚠️ عدد النقاط لا ينتج عنه مبلغ تحويل صالح وفق سعر التحويل الحالي.");return true;}
     await setState(env,id,"points_redeem_details",{...(st.data||{}),points_amount:points,rate_snapshot:rate,payout_amount:payout});
-    await send(env,chat,"💳 <b>بيانات الاستلام — "+esc(st.data?.payout_method_name||"شام كاش")+"</b>\\n"+esc(st.data?.payout_method_instructions||"أرسل بيانات الحساب أو الهاتف.")+"\\nأرسل بياناتك لهذه الوسيلة.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
+    await send(env,chat,"💳 <b>بيانات الاستلام — "+esc(st.data?.payout_method_name||"شام كاش")+"</b>\n"+esc(st.data?.payout_method_instructions||"أرسل بيانات الحساب أو الهاتف.")+"\nأرسل بياناتك لهذه الوسيلة.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
     return true;
   }
   if (st.state === "points_redeem_details" && text) {
@@ -6089,10 +6089,10 @@ async function pointsWalletView(env, userId, lang = "ar") {
 
 async function payoutMethodsAdminView(env) {
  const rows=await database(env).prepare("SELECT id,method_key,display_name,instructions,is_enabled FROM payout_methods ORDER BY sort_order,id").all(),list=rows.results||[];
- const lines=list.map(x=>"• <b>"+esc(x.display_name)+"</b> — "+(Number(x.is_enabled)?"🟢 مفعّلة":"🔴 متوقفة")+"\\n"+esc(x.instructions||"—"));
+ const lines=list.map(x=>"• <b>"+esc(x.display_name)+"</b> — "+(Number(x.is_enabled)?"🟢 مفعّلة":"🔴 متوقفة")+"\n"+esc(x.instructions||"—"));
  const buttons=list.map(x=>[{text:(Number(x.is_enabled)?"🔴 تعطيل ":"🟢 تفعيل ")+x.display_name,callback_data:"adm_payout_toggle_"+x.id}]);
  buttons.unshift([{text:"➕ إضافة وسيلة استلام",callback_data:"adm_payout_add"}]);buttons.push([{text:"⬅️ رجوع",callback_data:"adm_points_home"}]);
- return {text:"💳 <b>وسائل استلام الأموال</b>\\n━━━━━━━━━━━━━━━━━━\\n"+(lines.join("\\n\\n")||"لا توجد وسائل."),keyboard:{inline_keyboard:buttons}};
+ return {text:"💳 <b>وسائل استلام الأموال</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد وسائل."),keyboard:{inline_keyboard:buttons}};
 }
 async function pointsPromoAdminView(env) {
   const [summary, codes, recent] = await Promise.all([
@@ -6579,13 +6579,13 @@ async function handleCallback(env, c, publicOrigin) {
     await setState(env,id,"points_redeem_method",{});
     await edit(env,chat,messageId,"💳 <b>اختر وسيلة استلام الأموال</b>",{inline_keyboard:[...available.map(m=>[{text:m.display_name,callback_data:"points_redeem_method_"+m.id}]),[{text:"❌ إلغاء",callback_data:"points_redeem_cancel"}]]});return;
   }
-  const methodChoice=data.match(/^points_redeem_method_(\\d+)$/);
+  const methodChoice=data.match(/^points_redeem_method_(\d+)$/);
   if(methodChoice){
     const m=await database(env).prepare("SELECT id,method_key,display_name,instructions FROM payout_methods WHERE id=? AND is_enabled=1").bind(Number(methodChoice[1])).first();
     if(!m){await edit(env,chat,messageId,"⚠️ الوسيلة غير متاحة. ابدأ من جديد.");return;}
     const rate=Number(await setting(env,"points_per_currency_unit","0")),minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
     await setState(env,id,"points_redeem_amount",{payout_method_id:m.id,payout_method_key:m.method_key,payout_method_name:m.display_name,payout_method_instructions:m.instructions||""});
-    await edit(env,chat,messageId,"💸 <b>استبدال النقاط</b>\\nالوسيلة: <b>"+esc(m.display_name)+"</b>\\nالسعر: "+fmt(rate)+" نقطة لكل 1 ل.س\\nالحد الأدنى: "+fmt(minimum)+(maximum>0?"\\nالحد الأعلى: "+fmt(maximum):"")+"\\nأرسل عدد النقاط:",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return;
+    await edit(env,chat,messageId,"💸 <b>استبدال النقاط</b>\nالوسيلة: <b>"+esc(m.display_name)+"</b>\nالسعر: "+fmt(rate)+" نقطة لكل 1 ل.س\nالحد الأدنى: "+fmt(minimum)+(maximum>0?"\nالحد الأعلى: "+fmt(maximum):"")+"\nأرسل عدد النقاط:",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return;
   }
   if(data==="points_redeem_confirm"){
     const st=await getState(env,id),d=st?.data||{};
@@ -7544,11 +7544,11 @@ async function handleCallback(env, c, publicOrigin) {
     if(!admin)return;await clearState(env,id);const view=await pointsRedemptionsAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   if(data==="adm_payout_methods"){if(!admin)return;await clearState(env,id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
-  if(data==="adm_payout_add"){if(!admin)return;await setState(env,id,"admin_payout_method_name",{});await edit(env,chat,messageId,"➕ <b>إضافة وسيلة استلام</b>\\nأرسل اسم الوسيلة.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_payout_cancel"}]]});return;}
-  if(data==="adm_payout_cancel"){if(!admin)return;await clearState(env,id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,"تم الإلغاء.\\n"+v.text,v.keyboard);return;}
-  const pmt=data.match(/^adm_payout_toggle_(\\d+)$/);
-  if(pmt){if(!admin)return;const m=await database(env).prepare("SELECT id,display_name,is_enabled FROM payout_methods WHERE id=?").bind(Number(pmt[1])).first();if(!m)return;const next=Number(m.is_enabled)?0:1;await database(env).prepare("UPDATE payout_methods SET is_enabled=?,updated_at=? WHERE id=?").bind(next,now(),m.id).run();await log(env,"payout_method_toggle","id="+m.id+";enabled="+next+";admin="+id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,(next?"🟢 تم التفعيل: ":"🔴 تم التعطيل: ")+esc(m.display_name)+"\\n"+v.text,v.keyboard);return;}
-  if(data==="adm_payout_method_confirm"){if(!admin)return;const st=await getState(env,id),d=st?.data||{};if(!st||st.state!=="admin_payout_method_review"){await clearState(env,id);return;}const key="custom_"+crypto.randomUUID().replace(/-/g,"").slice(0,20);await database(env).prepare("INSERT INTO payout_methods(method_key,display_name,instructions,is_enabled,sort_order,created_by) VALUES(?,?,?,?,?,?)").bind(key,d.name,d.instructions||"",1,100,String(id)).run();await clearState(env,id);await log(env,"payout_method_created","key="+key+";admin="+id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,"✅ تمت إضافة الوسيلة.\\n"+v.text,v.keyboard);return;}
+  if(data==="adm_payout_add"){if(!admin)return;await setState(env,id,"admin_payout_method_name",{});await edit(env,chat,messageId,"➕ <b>إضافة وسيلة استلام</b>\nأرسل اسم الوسيلة.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_payout_cancel"}]]});return;}
+  if(data==="adm_payout_cancel"){if(!admin)return;await clearState(env,id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,"تم الإلغاء.\n"+v.text,v.keyboard);return;}
+  const pmt=data.match(/^adm_payout_toggle_(\d+)$/);
+  if(pmt){if(!admin)return;const m=await database(env).prepare("SELECT id,display_name,is_enabled FROM payout_methods WHERE id=?").bind(Number(pmt[1])).first();if(!m)return;const next=Number(m.is_enabled)?0:1;await database(env).prepare("UPDATE payout_methods SET is_enabled=?,updated_at=? WHERE id=?").bind(next,now(),m.id).run();await log(env,"payout_method_toggle","id="+m.id+";enabled="+next+";admin="+id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,(next?"🟢 تم التفعيل: ":"🔴 تم التعطيل: ")+esc(m.display_name)+"\n"+v.text,v.keyboard);return;}
+  if(data==="adm_payout_method_confirm"){if(!admin)return;const st=await getState(env,id),d=st?.data||{};if(!st||st.state!=="admin_payout_method_review"){await clearState(env,id);return;}const key="custom_"+crypto.randomUUID().replace(/-/g,"").slice(0,20);await database(env).prepare("INSERT INTO payout_methods(method_key,display_name,instructions,is_enabled,sort_order,created_by) VALUES(?,?,?,?,?,?)").bind(key,d.name,d.instructions||"",1,100,String(id)).run();await clearState(env,id);await log(env,"payout_method_created","key="+key+";admin="+id);const v=await payoutMethodsAdminView(env);await edit(env,chat,messageId,"✅ تمت إضافة الوسيلة.\n"+v.text,v.keyboard);return;}
   const redemptionOpen=data.match(/^adm_ptr_(?:open|ok|no|paid)_(\d+)$/);
   if(redemptionOpen){
     if(!admin)return;
@@ -7649,7 +7649,7 @@ async function handleCallback(env, c, publicOrigin) {
       :latest.rate===baseline.rate&&latest.minimum===baseline.minimum&&latest.maximum===baseline.maximum;
     if(!unchanged){
       await clearState(env,id);const view=await adminPointsView(env);
-      await edit(env,chat,messageId,"⚠️ تغيرت إعدادات النقاط منذ بدء المعالج بواسطة عملية أخرى. لم يتم حفظ القيم؛ افتح الإعدادات مجدداً وراجع القيم الحالية.\\n\\n"+view.text,view.keyboard);return;
+      await edit(env,chat,messageId,"⚠️ تغيرت إعدادات النقاط منذ بدء المعالج بواسطة عملية أخرى. لم يتم حفظ القيم؛ افتح الإعدادات مجدداً وراجع القيم الحالية.\n\n"+view.text,view.keyboard);return;
     }
     const stamp=now();
     const writes=d.kind==="topup"?[
