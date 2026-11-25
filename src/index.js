@@ -2355,9 +2355,9 @@ async function menu(env, lang = "ar") {
   if (fMarketHub) items.push({ text: en ? "📈 Market Prices" : "📈 أسعار السوق", callback_data: "hub_market", style: "success" });
   if (fCalcHub) items.push({ text: en ? "🧮 Financial Calculators" : "🧮 الحاسبات المالية", callback_data: "hub_calculators", style: "danger" });
   if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف شام كاش", callback_data: "sham_exchange", style: "primary" });
-  items.push({ text: en ? "⭐ My Points Wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
-  items.push({ text: en ? "🎁 My Prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
-  if ((await setting(env, "raffles_enabled", "0")) === "1") items.push({ text: en ? "🎟 Raffles & Tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
+  if ((await setting(env,"ui_points_wallet_visible","1"))==="1") items.push({ text: en ? "⭐ My Points Wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
+  if ((await setting(env,"ui_my_prizes_visible","1"))==="1") items.push({ text: en ? "🎁 My Prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
+  if ((await setting(env, "raffles_enabled", "0")) === "1" && (await setting(env,"ui_raffles_visible","1"))==="1") items.push({ text: en ? "🎟 Raffles & Tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
   if (fReferrals) items.push({ text: en ? "👥 Invite Friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
   items.push({ text: en ? "📋 My Operations" : "📋 عملياتي", callback_data: "my_operations" });
   items.push({ text: en ? "⭐ Favorites" : "⭐ المفضلة", callback_data: "my_favorites" });
@@ -3102,6 +3102,21 @@ function raffleWizardView(step,draft={}){
   return {text,keyboard:{inline_keyboard:rows}};
 }
 
+async function adminUserUiView(env) {
+  const items=[
+    ["ui_my_prizes_visible","🎁 جوائزي"],
+    ["ui_points_wallet_visible","⭐ محفظة نقاطي"],
+    ["ui_raffles_visible","🎟 المسابقات والتذاكر"]
+  ];
+  const rows=[];
+  for(const [key,label] of items){
+    const visible=(await setting(env,key,"1"))==="1";
+    rows.push([{text:(visible?"✅ إظهار ":"🙈 إخفاء ")+label,callback_data:"adm_user_ui_toggle_"+key}]);
+  }
+  rows.push([{text:"⬅️ رجوع إلى إعدادات البوت",callback_data:"adm_section_settings"}]);
+  return {text:"👁️‍🗨️ <b>التحكم بأقسام واجهة المستخدم</b>\\n━━━━━━━━━━━━━━━━━━\\nاختر القسم لتبديل ظهوره للمستخدمين.\\n\\nالإخفاء يؤثر على القائمة والأزرار المباشرة، ولا يحذف أي بيانات أو أرصدة أو تذاكر.",keyboard:{inline_keyboard:rows}};
+}
+
 async function adminSectionKeyboard(env, section) {
   const maint = await setting(env, "maintenance_mode", "0") === "1";
   const showMenu = await setting(env, "show_menu", "1") === "1";
@@ -3151,6 +3166,7 @@ async function adminSectionKeyboard(env, section) {
       [{ text: fSub ? "🔓 إيقاف الاشتراك الإجباري" : "🔒 تفعيل الاشتراك الإجباري", callback_data: "adm_fsub_toggle" }, { text: "📢 قناة الاشتراك الإجباري", callback_data: "adm_fsub_edit" }],
       [{ text: maint ? "🟢 إيقاف الصيانة" : "🔴 تشغيل الصيانة", callback_data: "adm_maint_toggle" }, { text: "✏️ رسالة الصيانة", callback_data: "adm_maint_msg" }],
       [{ text: showMenu ? "🙈 إخفاء قائمة المستخدم" : "👁 إظهار قائمة المستخدم", callback_data: "adm_menu_toggle" }, { text: "🎛 تفعيل/تعطيل الأزرار", callback_data: "adm_features" }],
+      [{ text: "👁️‍🗨️ إظهار وإخفاء أقسام المستخدم", callback_data: "adm_user_ui" }],
     ],
     data: [
       [{ text: "🔴 تصفير شامل", callback_data: "adm_reset_db_confirm" }],
@@ -7055,9 +7071,11 @@ async function handleCallback(env, c, publicOrigin) {
     await clearState(env,id);const view=await raffleCustomerListView(env,lang);await edit(env,chat,messageId,"تم إلغاء الشراء دون خصم نقاط.\n\n"+view.text,view.keyboard);return;
   }
   if(data==="raffles_list"){
+    if((await setting(env,"ui_raffles_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
     await clearState(env,id);const view=await raffleCustomerListView(env,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   if(data==="my_prizes"){
+    if((await setting(env,"ui_my_prizes_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
     await clearState(env,id);const view=await raffleMyPrizesView(env,id,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   const prizeClaimMatch=data.match(/^prize_claim_([0-9]+)$/);
@@ -7168,9 +7186,11 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,"📦 <b>تأكيد تسليم الجائزة</b>\n"+esc(row.title_snapshot)+"\nأرسل مرجع التسليم أو وصفاً مختصراً يثبت إتمام التسليم (حتى 500 حرف). لن تُسجل كمسلمة قبل هذه الخطوة.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_prize_claims"}]]});return;
   }
   if(data==="raffle_my_wins"){
+    if((await setting(env,"ui_my_prizes_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
     await clearState(env,id);const view=await raffleMyWinsView(env,id,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   if(data==="raffle_my_tickets"){
+    if((await setting(env,"ui_raffles_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
     await clearState(env,id);const view=await raffleMyTicketsView(env,id,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   const raffleCustomerMatch=data.match(/^raffle_customer_(\d+)$/);
@@ -7181,6 +7201,7 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   if (data === "my_points") {
+    if((await setting(env,"ui_points_wallet_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
     await clearState(env,id);
     const view = await pointsWalletView(env, id, lang);
     await edit(env, chat, messageId, view.text, view.keyboard);
@@ -8963,6 +8984,10 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
     await edit(env, chat, messageId, "🛠 <b>لوحة إدارة Syria Cash</b>\nاختر الإجراء:", await adminKeyboard(env));
     return;
   }
+
+  if(data==="adm_user_ui"){if(!admin)return;const v=await adminUserUiView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
+  const uiToggle=data.match(/^adm_user_ui_toggle_(ui_my_prizes_visible|ui_points_wallet_visible|ui_raffles_visible)$/);
+  if(uiToggle){if(!admin)return;const key=uiToggle[1],current=(await setting(env,key,"1"))==="1",next=current?"0":"1";await putSetting(env,key,next);await log(env,"admin_user_ui_visibility_changed","setting="+key+";visible="+next+";admin="+id);const v=await adminUserUiView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
 
   const adminSections = {
     adm_section_reports: ["reports", "📊 الإحصائيات والسجلات"],
