@@ -264,3 +264,13 @@ This is a communication and handoff convention for assistant-to-owner instructio
   - `AM/PM HH:MM DD-MM-YYYY` (the visual/input order shown in RTL clients)
 - The parser must use digit classes such as `[0-9]` and must be covered by tests for each accepted order, including 12 AM, 12 PM, invalid dates, and start/end ordering.
 - Show the day-first and AM/PM-first examples in the admin prompt so the administrator can copy the order that appears naturally in Telegram.
+
+
+### 16.2 Separate manual date and time entry (preferred fallback)
+
+- Manual entry must be a two-message flow to avoid Telegram RTL reordering of mixed date/time strings.
+- First prompt requests only the date in `DD-MM-YYYY` (accept `YYYY-MM-DD` too); validate the actual calendar date.
+- Second prompt requests only the time in `HH:MM AM/PM` (accept `HH:MM` 24-hour time too); validate hour and minute ranges.
+- Convert the combined local wall-clock date/time using `Asia/Damascus` and store UTC ISO timestamps.
+- Validate that sale end is strictly after sale start. Invalid input must retain the current wizard stage and allow correction.
+- Include an explicit cancel-manual-entry action and preserve the existing calendar picker as fallback.
