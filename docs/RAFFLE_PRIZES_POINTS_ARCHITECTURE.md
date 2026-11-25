@@ -315,3 +315,20 @@ This is a communication and handoff convention for assistant-to-owner instructio
 - Review D1 schema before creating migrations. Any required migration must be additive and backward-compatible, with a documented rollback/forward-repair plan.
 - Never modify production raffle rows or apply production migrations as part of code deployment without explicit approval.
 - Release code through a pull request, pass CI, merge, then verify the Worker deployment and runtime compatibility.
+
+
+## 18. Communication and manual-action instructions
+
+- When the assistant asks the project owner to perform a manual action, highlight the instruction text itself in yellow so it is easy to notice.
+- Do not place the instruction inside a yellow box, colored card, or highlighted container. Apply yellow color only to the actual action sentence or steps.
+- Keep ordinary explanations and status updates in normal text; do not color the whole response.
+- Include a direct link beside the instruction whenever a relevant settings page, repository page, or deployment page exists.
+- Give only the minimum manual steps needed, and do not ask the owner to repeat actions already confirmed.
+
+### 17.4 Announcement control implementation notes
+
+- Store the custom template, footer, and independent visibility map in a versioned JSON envelope inside the existing `raffles.announcement_template` TEXT field. This is backward-compatible with existing plain-text templates and does not require a D1 schema migration.
+- Visibility keys: title, description, prizes, ticket_price, total_limit, per_user_limit, participants, tickets_sold, multi, selection, starts, ends, cta, footer.
+- A visibility change is staged and audited. The administrator must preview the exact rendered announcement and explicitly confirm before editing a published channel post.
+- When Telegram cannot edit the original channel post, do not silently publish a replacement; report the failure and leave the original post untouched.
+- Editing a published raffle's data or prize details must also stage the public announcement update; never refresh the channel post automatically before preview and confirmation.
