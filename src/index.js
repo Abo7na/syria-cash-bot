@@ -2898,6 +2898,37 @@ async function refreshRaffleAnnouncement(env, raffleId) {
     return {ok:true};
   } catch(e) { return {ok:false,reason:String(e?.message||e).slice(0,180)}; }
 }
+
+async function processRaffleDeadlineAnnouncements(env) {
+  const due=await database(env).prepare(`
+    SELECT r.id
+    FROM raffles r
+    WHERE r.status='published'
+      AND r.ends_at IS NOT NULL
+      AND r.ends_at<=?
+      AND NOT EXISTS (
+        SELECT 1 FROM raffle_audit a
+        WHERE a.raffle_id=r.id AND a.action='deadline_announcement_updated'
+      )
+    ORDER BY r.ends_at,r.id
+    LIMIT 20
+  `).bind(now()).all();
+  for(const row of due.results||[]){
+    const rid=Number(row.id);
+    try{
+      const result=await refreshRaffleAnnouncement(env,rid);
+      if(result.ok){
+        await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?,?)".replace("VALUES(?,?,?,?,?)","VALUES(?,?,?,?)"))
+          .bind(rid,"system","deadline_announcement_updated","existing 10-minute scheduled trigger").run();
+      }else{
+        await log(env,"raffle_deadline_announcement_failed","raffle_id="+rid+";reason="+String(result.reason||"not_updated").slice(0,160)).catch(()=>{});
+      }
+    }catch(e){
+      await log(env,"raffle_deadline_announcement_failed","raffle_id="+rid+";error="+String(e?.message||e).slice(0,160)).catch(()=>{});
+    }
+  }
+}
+
 async function raffleHasFinalDraw(env, raffleId) {
   const row=await database(env).prepare("SELECT id FROM raffle_draws WHERE raffle_id=? AND status='finalized' LIMIT 1").bind(Number(raffleId)).first();
   return !!row;
@@ -11176,6 +11207,7 @@ export default {
         await recoverStaleAdApprovals(env);
         await syncSafe(env, false);
         await processBroadcastJobs(env, BROADCAST_MAX_MS);
+        await processRaffleDeadlineAnnouncements(env);
       } catch (e) {
         console.error("scheduled error", e);
       }
