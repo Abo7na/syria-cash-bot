@@ -2783,7 +2783,7 @@ async function raffleCampaignView(env, raffleId) {
   if (!raffle) return null;
   const result = await database(env).prepare("SELECT * FROM raffle_prizes WHERE raffle_id=? ORDER BY prize_rank").bind(raffleId).all();
   const prizes = result.results || [];
-  let text = "🎟 <b>"+esc(raffle.title)+"</b>\n━━━━━━━━━━━━━━━━━━\nالوصف: "+esc(raffle.description||"—")+"\nالسعر: <b>"+fmt(raffle.ticket_price_points)+" نقطة</b> | الحد: <b>"+fmt(raffle.max_tickets_total)+"</b> | حد اللاعب: <b>"+fmt(raffle.max_tickets_per_user)+"</b>\nطريقة الاختيار: <b>"+(raffle.mode==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي حقيقي")+"</b>\nالبداية: <code>"+esc(raffle.starts_at||"—")+"</code>\nالنهاية: <code>"+esc(raffle.ends_at||"—")+"</code>\nالقناة: <code>"+esc(raffle.channel_id||"—")+"</code>\nالحالة: <b>"+esc(raffle.status)+"</b>\n\n🎁 <b>الجوائز</b>\n";
+  let text = "🎟 <b>"+esc(raffle.title)+"</b>\n━━━━━━━━━━━━━━━━━━\nالوصف: "+esc(raffle.description||"—")+"\nالسعر: <b>"+fmt(raffle.ticket_price_points)+" نقطة</b> | الحد: <b>"+fmt(raffle.max_tickets_total)+"</b> | حد اللاعب: <b>"+fmt(raffle.max_tickets_per_user)+"</b>\nطريقة الاختيار: <b>"+(raffle.mode==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي حقيقي")+"</b>\nالفائز لكل مشترك: <b>"+(Number(raffle.prevent_repeat_winners??1)===1?"مرة واحدة كحد أقصى":"يمكنه الفوز بأكثر من مرة")+"</b>\nالبداية: <code>"+esc(raffle.starts_at||"—")+"</code>\nالنهاية: <code>"+esc(raffle.ends_at||"—")+"</code>\nالقناة: <code>"+esc(raffle.channel_id||"—")+"</code>\nالحالة: <b>"+esc(raffle.status)+"</b>\n\n🎁 <b>الجوائز</b>\n";
   if(!prizes.length) text+="لم تُضف جوائز بعد.\n";
   for(const p of prizes) text+="• "+esc(p.prize_rank)+". "+esc(p.title)+" — "+fmt(p.winner_count)+" فائز\n";
   const rows=[];
