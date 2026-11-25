@@ -2760,7 +2760,7 @@ async function refreshRaffleAnnouncement(env, raffleId) {
   const view=await raffleCampaignView(env,raffleId);
   if(!view?.raffle || view.raffle.status!=="published" || !view.raffle.channel_id || !Number(view.raffle.channel_message_id||0)) return {ok:false};
   try {
-    await tg(env,"editMessageText",{chat_id:view.raffle.channel_id,message_id:Number(view.raffle.channel_message_id),text:safeHtmlSlice(raffleAnnouncementText(view.raffle,view.prizes),3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:styledKeyboard({inline_keyboard:[[{text:"🎟 فتح البوت",url:await botLink(env)}]]})});
+    await tg(env,"editMessageText",{chat_id:view.raffle.channel_id,message_id:Number(view.raffle.channel_message_id),text:safeHtmlSlice(raffleAnnouncementText(view.raffle,view.prizes),3900),parse_mode:"HTML",disable_web_page_preview:true,reply_markup:await raffleAnnouncementKeyboard(env,view.raffle)});
     return {ok:true};
   } catch(e) { return {ok:false,reason:String(e?.message||e).slice(0,180)}; }
 }
