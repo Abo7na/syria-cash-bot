@@ -2818,7 +2818,6 @@ async function raffleCampaignView(env, raffleId) {
   }
   if(raffle.status==="archived")rows.push([{text:"↩️ استعادة إلى المسابقات النشطة",callback_data:"adm_raffle_restore_"+raffleId}]);
   if((raffle.status==="draft"||raffle.status==="published")&&!finalizedDraw) {
-  if((raffle.status==="draft"||raffle.status==="published")&&!finalizedDraw) {
     rows.push([{text:"🛠 تعديل بيانات المسابقة",callback_data:"adm_raffle_edit_menu_"+raffleId}]);
     rows.push([{text:"🎛 التحكم بعناصر الإعلان",callback_data:"adm_raffle_visibility_menu_"+raffleId}]);
     rows.push([{text:"🕒 تعديل نهاية البيع",callback_data:"adm_raffle_edit_ends_"+raffleId},...(raffle.status==="draft"?[{text:"🕒 تعديل بداية البيع",callback_data:"adm_raffle_edit_starts_"+raffleId}]:[])]);
