@@ -2542,9 +2542,22 @@ async function sha256Hex(value){
 async function digitalPrizeInventoryView(env){
  const rows=await database(env).prepare("SELECT p.id,p.title,COUNT(i.id) AS total,SUM(CASE WHEN i.status='available' THEN 1 ELSE 0 END) AS available,SUM(CASE WHEN i.status IN ('assigned','delivered') THEN 1 ELSE 0 END) AS used FROM raffle_prizes p LEFT JOIN digital_prize_inventory i ON i.prize_id=p.id WHERE p.prize_type='digital' GROUP BY p.id,p.title ORDER BY p.id DESC LIMIT 30").all();
  const buttons=[],lines=[];
- for(const x of rows.results||[]){lines.push("• <b>"+esc(x.title)+"</b> — الإجمالي: "+fmt(x.total||0)+" | المتاح: <b>"+fmt(x.available||0)+"</b> | المخصص/المسلّم: "+fmt(x.used||0));buttons.push([{text:"➕ إضافة كود — "+String(x.title).slice(0,30),callback_data:"adm_digital_add_"+x.id}]);}
- buttons.push([{text:"⬅️ مطالبات وتسليم الجوائز",callback_data:"adm_prize_claims"}],[{text:"⬅️ لوحة الإدارة",callback_data:"adm_panel"}]);
- return {text:"🔐 <b>مخزون الأكواد الرقمية</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد جوائز رقمية معرفة. أنشئ جائزة رقمية من إعدادات المسابقة أولاً.")+"\n\nالأكواد محفوظة مشفّرة ولا تظهر في قوائم الإدارة.",keyboard:{inline_keyboard:buttons}};
+ for(const x of rows.results||[]){lines.push("• <b>"+esc(x.title)+"</b> — الإجمالي: "+fmt(x.total||0)+" | المتاح: <b>"+fmt(x.available||0)+"</b> | المخصص/المسلّم: "+fmt(x.used||0));buttons.push([{text:"➕ إضافة كود — "+String(x.title).slice(0,30),callback_data:"adm_digital_add_"+x.id},...(Number(x.available||0)>0?[{text:"🗑 حذف المتبقي ("+fmt(x.available)+")",callback_data:"adm_digital_delete_available_"+x.id}]:[])]);}
+ buttons.push([{text:"📨 الأكواد المسلّمة وإعادة الإرسال الإدارية",callback_data:"adm_digital_delivered"}],[{text:"⬅️ مطالبات وتسليم الجوائز",callback_data:"adm_prize_claims"}],[{text:"⬅️ لوحة الإدارة",callback_data:"adm_panel"}]);
+ return {text:"🔐 <b>مخزون الأكواد الرقمية</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد جوائز رقمية معرفة. أنشئ جائزة رقمية من إعدادات المسابقة أولاً.")+"\n\nالأكواد محفوظة مشفّرة ولا تظهر في قوائم الإدارة. الحذف يطال المتاح فقط، ولا يمس الأكواد المخصصة أو المسلّمة.",keyboard:{inline_keyboard:buttons}};
+}
+async function adminDeliveredDigitalPrizesView(env){
+ const rows=await database(env).prepare("SELECT e.id,e.telegram_id,e.title_snapshot,e.updated_at FROM winner_prize_entitlements e JOIN digital_prize_inventory i ON i.assigned_entitlement_id=e.id WHERE e.prize_type='digital' AND e.status='delivered' AND i.status='delivered' ORDER BY e.updated_at DESC LIMIT 20").all();
+ const buttons=[],lines=[];
+ for(const x of rows.results||[]){lines.push("• <b>#"+x.id+" — "+esc(x.title_snapshot)+"</b>\nالفائز: <code>"+esc(x.telegram_id)+"</code> | "+esc(x.updated_at||""));buttons.push([{text:"📨 إعادة إرسال #"+x.id,callback_data:"adm_digital_resend_"+x.id}]);}
+ buttons.push([{text:"⬅️ مخزون الأكواد",callback_data:"adm_digital_inventory"}]);
+ return {text:"📨 <b>الأكواد الرقمية المسلّمة</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد أكواد رقمية مسلّمة بعد.")+"\n\nإعادة الإرسال إدارية فقط إلى حساب الفائز الأصلي.",keyboard:{inline_keyboard:buttons}};
+}
+async function maybeAutoArchiveRaffle(env,raffleId,adminId="system"){
+ const rid=Number(raffleId),ready=await database(env).prepare("SELECT r.id FROM raffles r WHERE r.id=? AND r.status='drawn' AND EXISTS(SELECT 1 FROM raffle_draws d WHERE d.raffle_id=r.id AND d.status='finalized') AND NOT EXISTS(SELECT 1 FROM raffle_winners w LEFT JOIN winner_prize_entitlements e ON e.winner_id=w.id WHERE w.raffle_id=r.id AND (e.id IS NULL OR e.status<>'delivered'))").bind(rid).first();
+ if(!ready)return false;
+ const changed=await database(env).prepare("UPDATE raffles SET status='archived',archived_at=?,archived_by=? WHERE id=? AND status='drawn'").bind(now(),String(adminId),rid).run();
+ if(Number(changed.meta?.changes||0)===1){await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(adminId),"raffle_auto_archived","all_prizes_resolved").run();return true;}return false;
 }
 async function raffleMyPrizesView(env,userId,lang="ar") {
   const rows=await database(env).prepare("SELECT id,title_snapshot,prize_type,status,created_at FROM winner_prize_entitlements WHERE telegram_id=? ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
@@ -2745,22 +2758,16 @@ async function sendRaffleWinnerNotifications(env,raffleId,limit=10) {
   const left=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_winners WHERE raffle_id=? AND notification_status IN ('pending','failed')").bind(rid).first();
   return {sent,failed,claimed,remaining:Number(left?.n||0)};
 }
-async function raffleAdminView(env) {
-  const result = await database(env).prepare("SELECT id,title,status,mode,genuine_participant_count,genuine_tickets_sold FROM raffles ORDER BY id DESC LIMIT 20").all();
-  const rows = [[{text:"➕ إنشاء مسابقة جديدة",callback_data:"adm_raffle_create"}]];
-  const raffleEnabled=(await setting(env,"raffles_enabled","0"))==="1";
-  const salesEnabled=(await setting(env,"raffle_ticket_sales_enabled","0"))==="1";
-  rows.push([{text:(raffleEnabled?"🔴 إيقاف":"🟢 تفعيل")+" نظام المسابقات",callback_data:"adm_raffle_toggle_enabled"}]);
-  rows.push([{text:(salesEnabled?"🔴 إيقاف":"🟢 تفعيل")+" شراء التذاكر",callback_data:"adm_raffle_toggle_sales"}]);
-  let text = "🎟 <b>إدارة المسابقات</b>\n━━━━━━━━━━━━━━━━━━\n";
-  const list = result.results || [];
-  if (!list.length) text += "لا توجد مسابقات حتى الآن.\n";
-  for (const r of list) {
-    text += "\n<b>#" + r.id + " — " + esc(r.title) + "</b>\nالحالة: " + esc(r.status) + " | الاختيار: " + (r.mode === "admin_selected" ? "تحديد إداري معلن" : "سحب عشوائي") + "\nالتذاكر: " + fmt(r.genuine_tickets_sold) + " | المشاركون: " + fmt(r.genuine_participant_count) + "\n";
-    rows.push([{text:"⚙️ إدارة المسابقة #"+r.id,callback_data:"adm_raffle_view_"+r.id}]);
-  }
-  rows.push([{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]);
-  return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
+async function raffleAdminView(env,filter="active",search="") {
+ const mode=["active","archived","all"].includes(filter)?filter:"active",needle=String(search||"").trim().slice(0,80),where=mode==="archived"?"status='archived'":mode==="active"?"status<>'archived'":"1=1";
+ const result=await database(env).prepare("SELECT id,title,status,mode,genuine_participant_count,genuine_tickets_sold FROM raffles WHERE "+where+" AND (?='' OR title LIKE ? OR CAST(id AS TEXT)=?) ORDER BY id DESC LIMIT 30").bind(needle,needle?"%"+needle+"%":"",needle).all();
+ const rows=[[{text:"➕ إنشاء مسابقة جديدة",callback_data:"adm_raffle_create"}]],raffleEnabled=(await setting(env,"raffles_enabled","0"))==="1",salesEnabled=(await setting(env,"raffle_ticket_sales_enabled","0"))==="1";
+ rows.push([{text:(raffleEnabled?"🔴 إيقاف":"🟢 تفعيل")+" نظام المسابقات",callback_data:"adm_raffle_toggle_enabled"}],[{text:(salesEnabled?"🔴 إيقاف":"🟢 تفعيل")+" شراء التذاكر",callback_data:"adm_raffle_toggle_sales"}]);
+ rows.push([{text:"النشطة",callback_data:"adm_raffles_filter_active"},{text:"المؤرشفة",callback_data:"adm_raffles_filter_archived"},{text:"الكل",callback_data:"adm_raffles_filter_all"}],[{text:"🔎 بحث بالاسم أو الرقم",callback_data:"adm_raffles_search"}]);
+ let text="🎟 <b>إدارة المسابقات</b>\n━━━━━━━━━━━━━━━━━━\nالقائمة: <b>"+({active:"النشطة",archived:"المؤرشفة",all:"الكل"}[mode])+"</b>"+(needle?"\nالبحث: <code>"+esc(needle)+"</code>":"")+"\n";
+ const list=result.results||[];if(!list.length)text+="\nلا توجد نتائج مطابقة.\n";
+ for(const r of list){text+="\n<b>#"+r.id+" — "+esc(r.title)+"</b>\nالحالة: "+esc(r.status)+" | الاختيار: "+(r.mode==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي")+"\nالتذاكر: "+fmt(r.genuine_tickets_sold)+" | المشاركون: "+fmt(r.genuine_participant_count)+"\n";rows.push([{text:"⚙️ إدارة المسابقة #"+r.id,callback_data:"adm_raffle_view_"+r.id}]);}
+ rows.push([{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]);return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
 }
 async function raffleAnnouncementKeyboard(env,raffle){
  const cfg=raffleAnnouncementConfig(raffle);
@@ -2795,7 +2802,7 @@ async function raffleCampaignView(env, raffleId) {
     const existing=await database(env).prepare("SELECT id FROM raffle_draws WHERE raffle_id=? AND status='finalized' LIMIT 1").bind(raffleId).first();
     if(!existing) rows.push([{text:"🎲 تنفيذ السحب العشوائي",callback_data:"adm_raffle_draw_start_"+raffleId,style:"success"}]);
   }
-  if(raffle.status==="drawn"){
+  if(raffle.status==="drawn"||raffle.status==="archived"){
     const notificationStats=await database(env).prepare("SELECT SUM(CASE WHEN notification_status='sent' THEN 1 ELSE 0 END) AS sent,SUM(CASE WHEN notification_status IN ('pending','failed') THEN 1 ELSE 0 END) AS remaining FROM raffle_winners WHERE raffle_id=?").bind(raffleId).first();
     text+="\n📨 إشعارات الفائزين: <b>"+fmt(notificationStats?.sent||0)+" مرسلة</b> | <b>"+fmt(notificationStats?.remaining||0)+" متبقية</b>\n";
     if(Number(notificationStats?.remaining||0)>0) rows.push([{text:"📨 إرسال/إعادة محاولة إشعارات الفائزين",callback_data:"adm_raffle_notify_"+raffleId}]);
@@ -2804,6 +2811,12 @@ async function raffleCampaignView(env, raffleId) {
     for(const w of winners.results||[]) text+="\n• الجائزة: <b>"+esc(w.prize_title||("رقم "+w.prize_rank))+"</b>\nالفائز: <code>"+esc(w.telegram_id)+"</code>\nالتذكرة: <code>"+esc(w.ticket_number||"—")+"</code>\n";
   }
   const finalizedDraw=await raffleHasFinalDraw(env,raffleId);
+  if(raffle.status==="drawn"){
+    const pending=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_winners w LEFT JOIN winner_prize_entitlements e ON e.winner_id=w.id WHERE w.raffle_id=? AND (e.id IS NULL OR e.status<>'delivered')").bind(raffleId).first();
+    if(Number(pending?.n||0)===0)rows.push([{text:"📦 أرشفة المسابقة",callback_data:"adm_raffle_archive_"+raffleId}]);
+    else text+="\\n📦 لا يمكن الأرشفة قبل حسم جميع الجوائز. المتبقي: <b>"+fmt(pending.n)+"</b>\\n";
+  }
+  if(raffle.status==="archived")rows.push([{text:"↩️ استعادة إلى المسابقات النشطة",callback_data:"adm_raffle_restore_"+raffleId}]);
   if((raffle.status==="draft"||raffle.status==="published")&&!finalizedDraw) {
     rows.push([{text:"🛠 تعديل بيانات المسابقة",callback_data:"adm_raffle_edit_menu_"+raffleId}]);
     rows.push([{text:"🎛 التحكم بعناصر الإعلان",callback_data:"adm_raffle_visibility_menu_"+raffleId}]);
@@ -5103,7 +5116,8 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     await clearState(env,id);await log(env,"prize_claim_submitted","entitlement="+entitlementId+";user="+id);
     await send(env,chat,"✅ تم إرسال مطالبتك بالجائزة <b>"+esc(owned.title_snapshot)+"</b>. ستراجع الإدارة بياناتك وتتابع التسليم.",{inline_keyboard:[[{text:"🎁 جوائزي",callback_data:"my_prizes"}],[{text:"🏠 الرئيسية",callback_data:"home"}]]});return true;
   }
-  if(st.state==="admin_prize_delivery_note" && admin && text){
+  if(st.state==="admin_raffle_search" && admin && text){const query=String(text).trim().slice(0,80);await clearState(env,id);const v=await raffleAdminView(env,"all",query);await send(env,chat,v.text,v.keyboard);return true;}
+   if(st.state==="admin_prize_delivery_note" && admin && text){
     const entitlementId=Number(st.data?.entitlement_id),reference=String(text).trim();
     if(!reference||reference.length>500){await send(env,chat,"⚠️ أدخل مرجع التسليم أو ملاحظته بحد أقصى 500 حرف.");return true;}
     const ent=await database(env).prepare("SELECT telegram_id,title_snapshot,status FROM winner_prize_entitlements WHERE id=?").bind(entitlementId).first();
@@ -5113,7 +5127,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
       database(env).prepare("UPDATE winner_prize_entitlements SET status='delivered',updated_at=? WHERE id=? AND status='processing' AND EXISTS(SELECT 1 FROM prize_deliveries WHERE entitlement_id=? AND status='delivered')").bind(now(),entitlementId,entitlementId)
     ]);
     await clearState(env,id);await send(env,ent.telegram_id,"🎉 <b>تم تسليم جائزتك!</b>\nالجائزة: <b>"+esc(ent.title_snapshot)+"</b>\nشكراً لثقتك بسوريا كاش.");
-    await log(env,"prize_delivery_confirmed","entitlement="+entitlementId+";admin="+id);
+    await log(env,"prize_delivery_confirmed","entitlement="+entitlementId+";admin="+id);const rr=await database(env).prepare("SELECT raffle_id FROM winner_prize_entitlements WHERE id=?").bind(entitlementId).first();if(rr?.raffle_id)await maybeAutoArchiveRaffle(env,rr.raffle_id,id);
     const v=await adminPrizeClaimsView(env);await send(env,chat,"✅ تم تسجيل التسليم وإبلاغ الفائز.\n\n"+v.text,v.keyboard);return true;
   }
   if(st.state==="raffle_buy_quantity" && text){
@@ -6886,7 +6900,16 @@ async function handleCallback(env, c, publicOrigin) {
   if(data==="adm_prize_claims"){
     if(!admin)return;const view=await adminPrizeClaimsView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
-  if(data==="adm_digital_inventory"){
+  if(data==="adm_digital_delivered"){if(!admin)return;await clearState(env,id);const v=await adminDeliveredDigitalPrizesView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
+   const delAvailable=data.match(/^adm_digital_delete_available_(\d+)$/);
+   if(delAvailable){if(!admin)return;const pid=Number(delAvailable[1]),row=await database(env).prepare("SELECT p.title,COUNT(i.id) AS n FROM raffle_prizes p LEFT JOIN digital_prize_inventory i ON i.prize_id=p.id AND i.status='available' WHERE p.id=? AND p.prize_type='digital' GROUP BY p.id").bind(pid).first();if(!row||Number(row.n||0)<1){await edit(env,chat,messageId,"لا توجد أكواد متاحة للحذف.",(await digitalPrizeInventoryView(env)).keyboard);return;}await edit(env,chat,messageId,"⚠️ <b>تأكيد حذف الأكواد المتاحة</b>\nالجائزة: "+esc(row.title)+"\nعدد الأكواد: <b>"+fmt(row.n)+"</b>\nلن تُحذف الأكواد المخصصة أو المسلّمة.",{inline_keyboard:[[{text:"🗑 تأكيد حذف المتاح فقط",callback_data:"adm_digital_delete_confirm_"+pid}],[{text:"❌ إلغاء",callback_data:"adm_digital_inventory"}]]});return;}
+   const delConfirm=data.match(/^adm_digital_delete_confirm_(\d+)$/);
+   if(delConfirm){if(!admin)return;const pid=Number(delConfirm[1]),prize=await database(env).prepare("SELECT id,raffle_id FROM raffle_prizes WHERE id=? AND prize_type='digital'").bind(pid).first();if(!prize){await edit(env,chat,messageId,"⚠️ الجائزة غير موجودة.",(await digitalPrizeInventoryView(env)).keyboard);return;}const deleted=await database(env).prepare("DELETE FROM digital_prize_inventory WHERE prize_id=? AND status='available'").bind(pid).run();await database(env).prepare("INSERT INTO digital_prize_admin_actions(action,prize_id,admin_id,outcome,details) VALUES('inventory_delete',?,?, 'success',?)").bind(pid,String(id),"deleted_available="+Number(deleted.meta?.changes||0)).run();await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(prize.raffle_id,String(id),"digital_codes_available_deleted","prize_id="+pid+";count="+Number(deleted.meta?.changes||0)).run();const v=await digitalPrizeInventoryView(env);await edit(env,chat,messageId,"✅ تم حذف "+fmt(deleted.meta?.changes||0)+" كود متاح. لم يتم المساس بأي كود مخصص أو مسلّم.\n\n"+v.text,v.keyboard);return;}
+   const resend=data.match(/^adm_digital_resend_(\d+)$/);
+   if(resend){if(!admin)return;const eid=Number(resend[1]),row=await database(env).prepare("SELECT e.id,e.telegram_id,e.title_snapshot FROM winner_prize_entitlements e JOIN digital_prize_inventory i ON i.assigned_entitlement_id=e.id WHERE e.id=? AND e.prize_type='digital' AND e.status='delivered' AND i.status='delivered'").bind(eid).first();if(!row){await edit(env,chat,messageId,"⚠️ هذا الكود ليس ضمن الجوائز الرقمية المسلّمة.",(await adminDeliveredDigitalPrizesView(env)).keyboard);return;}await edit(env,chat,messageId,"⚠️ <b>تأكيد إعادة إرسال الكود</b>\nالجائزة: "+esc(row.title_snapshot)+"\nالمستلم الأصلي: <code>"+esc(row.telegram_id)+"</code>\nسيُرسل الكود نفسه إلى حساب الفائز فقط، دون إنشاء تسليم أو خصم جديد.",{inline_keyboard:[[{text:"📨 تأكيد إعادة الإرسال",callback_data:"adm_digital_resend_confirm_"+eid}],[{text:"❌ إلغاء",callback_data:"adm_digital_delivered"}]]});return;}
+   const resendConfirm=data.match(/^adm_digital_resend_confirm_(\d+)$/);
+   if(resendConfirm){if(!admin)return;const eid=Number(resendConfirm[1]),row=await database(env).prepare("SELECT e.id,e.telegram_id,e.title_snapshot,i.id AS inventory_id,i.encrypted_payload FROM winner_prize_entitlements e JOIN digital_prize_inventory i ON i.assigned_entitlement_id=e.id WHERE e.id=? AND e.prize_type='digital' AND e.status='delivered' AND i.status='delivered'").bind(eid).first();if(!row){await edit(env,chat,messageId,"⚠️ لم يعد الكود مؤهلاً لإعادة الإرسال.",(await adminDeliveredDigitalPrizesView(env)).keyboard);return;}try{const code=await decryptDigitalPrizeCode(env,row.encrypted_payload);await send(env,row.telegram_id,"📨 <b>إعادة إرسال كود جائزتك بناءً على مراجعة الإدارة</b>\nالجائزة: <b>"+esc(row.title_snapshot)+"</b>\n<code>"+esc(code)+"</code>\n\nيرجى الاحتفاظ بالكود في مكان آمن.");await database(env).prepare("INSERT INTO digital_prize_admin_actions(action,prize_id,inventory_id,entitlement_id,telegram_id,admin_id,outcome,details) VALUES('resend',(SELECT prize_id FROM digital_prize_inventory WHERE id=?),?,?,?,?,'success','admin_resend')").bind(row.inventory_id,row.inventory_id,eid,String(row.telegram_id),String(id)).run();await log(env,"digital_prize_admin_resend","entitlement="+eid+";user="+row.telegram_id+";admin="+id);await edit(env,chat,messageId,"✅ تمت إعادة إرسال الكود إلى حساب الفائز الأصلي. لم تتغير حالة التسليم ولم يُخصم كود آخر.",(await adminDeliveredDigitalPrizesView(env)).keyboard);return;}catch(e){await database(env).prepare("INSERT INTO digital_prize_admin_actions(action,entitlement_id,telegram_id,admin_id,outcome,details) VALUES('resend',?,?,?,'failed',?)").bind(eid,String(row.telegram_id),String(id),String(e?.message||e).slice(0,180)).run();await edit(env,chat,messageId,"⚠️ فشل إرسال الكود أو تسجيل العملية. لم يتم تغيير حالة الجائزة. راجع سجل الإدارة.",(await adminDeliveredDigitalPrizesView(env)).keyboard);return;}}
+   if(data==="adm_digital_inventory"){
     if(!admin)return;await clearState(env,id);const view=await digitalPrizeInventoryView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   const digitalAddMatch=data.match(/^adm_digital_add_([0-9]+)$/);
@@ -6921,7 +6944,7 @@ async function handleCallback(env, c, publicOrigin) {
       database(env).prepare("UPDATE prize_deliveries SET delivery_method='digital_code',delivery_reference='revealed_in_bot',delivered_by='system',delivered_at=?,status='delivered',notes='One-time encrypted code reveal' WHERE entitlement_id=? AND status='ready'").bind(stamp,entitlementId)
     ]);
     if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ تعذر تأكيد استلام الكود. يرجى مراجعة الإدارة.");return;}
-    await log(env,"digital_prize_code_revealed","entitlement="+entitlementId+";user="+id);
+    await log(env,"digital_prize_code_revealed","entitlement="+entitlementId+";user="+id);const rr=await database(env).prepare("SELECT raffle_id FROM winner_prize_entitlements WHERE id=?").bind(entitlementId).first();if(rr?.raffle_id)await maybeAutoArchiveRaffle(env,rr.raffle_id,"system");
     await edit(env,chat,messageId,"🎉 <b>كود جائزتك الرقمية</b>\nالجائزة: <b>"+esc(row.title_snapshot)+"</b>\n<code>"+esc(code)+"</code>\n\nاحتفظ بالكود في مكان آمن. لن يظهر مرة أخرى داخل البوت.",{inline_keyboard:[[{text:"🎁 جوائزي",callback_data:"my_prizes"}],[{text:"🏠 الرئيسية",callback_data:"home"}]]});return;
   }
   const claimViewMatch=data.match(/^adm_prize_claim_view_([0-9]+)$/);
@@ -8456,7 +8479,15 @@ async function handleCallback(env, c, publicOrigin) {
     await log(env,"raffle_setting_changed","setting="+d.key+";from="+d.current+";to="+d.next+";admin="+id);
     const v=await raffleAdminView(env);await edit(env,chat,messageId,"✅ تم تحديث الإعداد بنجاح.\n\n"+v.text,v.keyboard);return;
   }
-  if (data === "adm_raffles") {
+  if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)){
+     if(!admin)return;await clearState(env,id);const filter=data==="adm_raffles"?"active":data.slice("adm_raffles_filter_".length),v=await raffleAdminView(env,filter);await edit(env,chat,messageId,v.text,v.keyboard);return;
+   }
+   if(data==="adm_raffles_search"){if(!admin)return;await setState(env,id,"admin_raffle_search");await edit(env,chat,messageId,"🔎 أرسل اسم المسابقة أو رقمها للبحث.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_raffles"}]]});return;}
+   const archiveMatch=data.match(/^adm_raffle_archive_(\d+)$/);
+   if(archiveMatch){if(!admin)return;const rid=Number(archiveMatch[1]),pending=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_winners w LEFT JOIN winner_prize_entitlements e ON e.winner_id=w.id WHERE w.raffle_id=? AND (e.id IS NULL OR e.status<>'delivered')").bind(rid).first();if(!(await raffleHasFinalDraw(env,rid))||Number(pending?.n||0)>0){await edit(env,chat,messageId,"⚠️ لا يمكن الأرشفة قبل تثبيت السحب وحسم جميع الجوائز.",(await raffleCampaignView(env,rid))?.keyboard);return;}const changed=await database(env).prepare("UPDATE raffles SET status='archived',archived_at=?,archived_by=? WHERE id=? AND status='drawn'").bind(now(),String(id),rid).run();if(Number(changed.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ تغيرت حالة المسابقة.");return;}await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"raffle_archived","manual").run();const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"✅ تمت أرشفة المسابقة مع الاحتفاظ بسجلاتها.\n\n"+v.text,v.keyboard);return;}
+   const restoreMatch=data.match(/^adm_raffle_restore_(\d+)$/);
+   if(restoreMatch){if(!admin)return;const rid=Number(restoreMatch[1]),changed=await database(env).prepare("UPDATE raffles SET status='drawn',archived_at=NULL,archived_by='' WHERE id=? AND status='archived'").bind(rid).run();if(Number(changed.meta?.changes||0)!==1){await edit(env,chat,messageId,"⚠️ لم يمكن استعادة المسابقة.");return;}await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"raffle_restored","manual").run();const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"↩️ تمت استعادة المسابقة.\n\n"+v.text,v.keyboard);return;}
+   if (data === "adm_raffles") {
     if (!admin) return;
     await clearState(env,id);
     const view=await raffleAdminView(env);
