@@ -8394,9 +8394,11 @@ async function handleCallback(env, c, publicOrigin) {
     const pr=await database(env).prepare("SELECT id,prize_rank,title,winner_count FROM raffle_prizes WHERE raffle_id=? ORDER BY prize_rank").bind(rid).all();
     const slots=[];for(const p of pr.results||[])for(let i=0;i<Number(p.winner_count);i++)slots.push({prizeId:Number(p.id),prizeRank:Number(p.prize_rank),prizeTitle:String(p.title)});
     const count=await database(env).prepare("SELECT COUNT(*) AS n FROM raffle_tickets WHERE raffle_id=? AND is_test=0 AND ticket_type='paid'").bind(rid).first();
+    const unique=await database(env).prepare("SELECT COUNT(DISTINCT telegram_id) AS n FROM raffle_tickets WHERE raffle_id=? AND is_test=0 AND ticket_type='paid'").bind(rid).first();
+    const preventRepeat=Number(r.prevent_repeat_winners??1)===1;
     const prior=await database(env).prepare("SELECT id FROM raffle_draws WHERE raffle_id=? AND status='finalized' LIMIT 1").bind(rid).first();
-    if(prior||!slots.length||Number(count?.n||0)<slots.length){await edit(env,chat,messageId,"⚠️ لا توجد تذاكر مؤهلة كافية أو أن النتيجة مثبتة مسبقاً.",(await raffleCampaignView(env,rid))?.keyboard);return;}
-    await setState(env,id,"admin_raffle_manual_draw_ticket",{raffle_id:rid,slots,winners:[]});
+    if(prior||!slots.length||Number(count?.n||0)<slots.length||(preventRepeat&&Number(unique?.n||0)<slots.length)){await edit(env,chat,messageId,"⚠️ لا توجد تذاكر/مشتركون فريدون مؤهلون بعدد كافٍ أو أن النتيجة مثبتة مسبقاً. عدد المشتركين الفريدين: "+fmt(unique?.n||0)+"، وعدد الفائزين المطلوب: "+fmt(slots.length)+".",(await raffleCampaignView(env,rid))?.keyboard);return;}
+    await setState(env,id,"admin_raffle_manual_draw_ticket",{raffle_id:rid,slots,winners:[],prevent_repeat_winners:preventRepeat?1:0});
     await edit(env,chat,messageId,"🧑‍⚖️ <b>التحديد الإداري للفائزين</b>\nالمسابقة: <b>"+esc(r.title)+"</b>\nعدد التذاكر المؤهلة: <b>"+fmt(count.n)+"</b>\nعدد الاختيارات المطلوبة: <b>"+fmt(slots.length)+"</b>\n\nالجائزة الأولى: <b>"+esc(slots[0].prizeTitle)+"</b>\nأرسل رمز التذكرة الفائزة الأولى. يجب أن تكون التذكرة حقيقية ومدفوعة.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_raffle_manual_cancel"}]]});return;
   }
   if(data==="adm_raffle_manual_cancel"){
