@@ -593,6 +593,16 @@ const SCHEMA = [
 const now = () => new Date().toISOString();
 const database = env => env.DB;
 
+function fmtSyriaShortDate(input,lang="ar") {
+  try {
+    const d=input instanceof Date?input:new Date(input);
+    if(Number.isNaN(d.getTime()))return "—";
+    return new Intl.DateTimeFormat(lang==="en"?"en-GB":"ar-SY",{
+      timeZone:SYRIA_TZ,year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false
+    }).format(d);
+  } catch { return "—"; }
+}
+
 function fmtSyriaTime(input = new Date()) {
   try {
     const d = input instanceof Date ? input : new Date(input);
@@ -1243,7 +1253,8 @@ async function accountSummaryView(env,userId,period="all",lang="ar"){
   const rows=amounts.results||[];
   out+=rows.length?rows.map(x=>"• "+esc(x.currency_code)+": <b>"+fmt(Number(x.amount||0),2)+"</b> ("+Number(x.total||0)+")").join("\n"):(en?"No exchange amounts in this period.":"لا توجد مبالغ تصريف ضمن هذه الفترة.");
   return {text:out,keyboard:{inline_keyboard:[
-    [{text:en?"Today":"اليوم",callback_data:"summary_day"},{text:en?"This month":"هذا الشهر",callback_data:"summary_month"},{text:en?"All time":"كل المدة",callback_data:"summary_all"}],
+    [{text:en?"📅 Today":"📅 اليوم",callback_data:"summary_day"},{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"summary_month"}],
+    [{text:en?"📚 All time":"كل المدة",callback_data:"summary_all"}],
     [{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]
   ]}};
 }
@@ -1274,7 +1285,9 @@ async function searchOperationView(env,userId,query,lang="ar"){
   found.sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||"")));
   const results=found.slice(0,10);
   if(!results.length)return {text:en?"🔎 No matching operations found. Try another number or amount.":"🔎 لم نعثر على عملية مطابقة. جرّب رقم عملية أو مبلغاً آخر.",keyboard:{inline_keyboard:[[{text:en?"🔎 Search again":"🔎 بحث جديد",callback_data:"operation_search"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
-  const rows=results.map(x=>[{text:(x.kind==="sham"?"💸 ":x.kind==="ad"?"📣 ":x.kind==="support"?"💬 ":"🎯 ")+(en?"Record ":"عملية ")+x.id+" · "+String(x.status||"").slice(0,12),callback_data:"op_"+x.kind+"_"+x.id}]);
+  const resultButtons=results.map(x=>({text:(x.kind==="sham"?"💸 ":x.kind==="ad"?"📣 ":x.kind==="support"?"💬 ":"🎯 ")+(en?"Record ":"عملية ")+x.id+" · "+String(x.status||"").slice(0,12),callback_data:"op_"+x.kind+"_"+x.id}));
+  const rows=[];
+  for(let i=0;i<resultButtons.length;i+=2)rows.push(resultButtons.slice(i,i+2));
   rows.push([{text:en?"🔎 Search again":"🔎 بحث جديد",callback_data:"operation_search"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]);
   return {text:(en?"🔎 <b>Search Results</b>":"🔎 <b>نتائج البحث</b>")+"\n"+(en?"Matches":"النتائج")+": "+results.length,keyboard:{inline_keyboard:rows}};
 }
@@ -1299,11 +1312,16 @@ async function favoritesView(env,userId,lang="ar",manage=false){
   const available=FAVORITE_SERVICES.filter(x=>flags[x.feature]);
   const rows=[];
   if(manage){
-    for(const item of available)rows.push([{text:(saved.has(item.key)?"⭐ ":"☆ ")+(en?item.en:item.ar),callback_data:"fav_toggle_"+item.key}]);
+    for(let i=0;i<available.length;i+=2){
+      rows.push(available.slice(i,i+2).map(item=>({text:(saved.has(item.key)?"⭐ ":"☆ ")+(en?item.en:item.ar),callback_data:"fav_toggle_"+item.key})));
+    }
     rows.push([{text:en?"↩️ Back":"↩️ رجوع",callback_data:"my_favorites"}]);
     return {text:en?"⭐ <b>Manage Favorites</b>\nTap a service to add or remove it.":"⭐ <b>إدارة الخدمات المفضلة</b>\nاضغط على الخدمة لإضافتها إلى المفضلة أو إزالتها.",keyboard:{inline_keyboard:rows}};
   }
-  for(const item of available.filter(x=>saved.has(x.key)))rows.push([{text:en?item.en:item.ar,callback_data:item.callback}]);
+  const savedItems=available.filter(x=>saved.has(x.key));
+  for(let i=0;i<savedItems.length;i+=2){
+    rows.push(savedItems.slice(i,i+2).map(item=>({text:en?item.en:item.ar,callback_data:item.callback})));
+  }
   if(!rows.length)rows.push([{text:en?"No favorites yet":"لم تضف خدمات للمفضلة بعد",callback_data:"favorites_manage"}]);
   rows.push([{text:en?"⚙️ Manage favorites":"⚙️ إدارة المفضلة",callback_data:"favorites_manage"}]);
   rows.push([{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]);
@@ -1363,15 +1381,19 @@ async function userShamStatusView(env,userId,lang="ar"){
 }
 function userShamStatusPeriodKeyboard(status,lang="ar",showPeriods=true){
   const en=lang==="en";
-  const rows=[
-    [{text:en?"⏳ Under review":"⏳ قيد المراجعة",callback_data:"ops_sham_status_pending"},{text:en?"✅ Completed":"✅ مكتملة",callback_data:"ops_sham_status_completed"}],
-    [{text:en?"❌ Rejected":"❌ مرفوضة",callback_data:"ops_sham_status_rejected"},{text:en?"💚 Refund completed":"💚 تمت إعادة المبلغ",callback_data:"ops_sham_status_refunded"}]
-  ];
-  if(showPeriods)rows.push(
-    [{text:en?"📅 Today":"📅 اليوم",callback_data:"ops_sham_period_"+status+"_day"},{text:en?"🗓️ This week":"🗓️ هذا الأسبوع",callback_data:"ops_sham_period_"+status+"_week"}],
-    [{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"ops_sham_period_"+status+"_month"},{text:en?"📊 This year":"📊 هذه السنة",callback_data:"ops_sham_period_"+status+"_year"}],
-    [{text:en?"📚 All periods":"📚 كل الفترات",callback_data:"ops_sham_period_"+status+"_all"}]
-  );
+  const rows=[];
+  if(showPeriods){
+    rows.push(
+      [{text:en?"📅 Today":"📅 اليوم",callback_data:"ops_sham_period_"+status+"_day"},{text:en?"🗓️ This week":"🗓️ هذا الأسبوع",callback_data:"ops_sham_period_"+status+"_week"}],
+      [{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"ops_sham_period_"+status+"_month"},{text:en?"📊 This year":"📊 هذه السنة",callback_data:"ops_sham_period_"+status+"_year"}],
+      [{text:en?"📚 All periods":"📚 كل الفترات",callback_data:"ops_sham_period_"+status+"_all"}]
+    );
+  }else{
+    rows.push(
+      [{text:en?"⏳ Under review":"⏳ قيد المراجعة",callback_data:"ops_sham_status_pending"},{text:en?"✅ Completed":"✅ مكتملة",callback_data:"ops_sham_status_completed"}],
+      [{text:en?"❌ Rejected":"❌ مرفوضة",callback_data:"ops_sham_status_rejected"},{text:en?"💚 Refund completed":"💚 تمت إعادة المبلغ",callback_data:"ops_sham_status_refunded"}]
+    );
+  }
   rows.push([{text:en?"↩️ Back to operations history":"العودة إلى سجل عملياتي",callback_data:"ops_section_sham"}]);
   rows.push([{text:en?"🏠 Home":"العودة إلى الرئيسية",callback_data:"home"}]);
   return {inline_keyboard:rows};
@@ -1469,10 +1491,12 @@ async function userSupportHistoryView(env,userId,lang="ar") {
   for(const x of list){
     const status=x.status==="replied"?(en?"Replied":"تم الرد"):(en?"Awaiting reply":"بانتظار الرد");
     text+="\n\n━━━━━━━━━━━━━━━━━━\n💬 <b>"+(en?"Support request":"طلب دعم")+" #"+x.id+"</b>\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(status)+"</b>\n📝 "+esc(String(x.message||"").replace(/\s+/g," ").slice(0,150))+"\n🕒 "+esc(fmtSyriaTime(x.created_at))+(x.replied_at?"\n📩 "+(en?"Replied":"تاريخ الرد")+": "+esc(fmtSyriaTime(x.replied_at)):"");
-    rows.push([{text:en?"🔎 View request #"+x.id:"🔎 عرض الطلب #"+x.id,callback_data:"op_support_"+x.id}]);
+    rows.push({text:en?"🔎 View request #"+x.id:"🔎 عرض الطلب #"+x.id,callback_data:"op_support_"+x.id});
   }
-  rows.push(...actionBar(lang,{back:"hub_help",cancel:false,includeHome:true}).inline_keyboard);
-  return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
+  const requestRows=[];
+  for(let i=0;i<rows.length;i+=2)requestRows.push(rows.slice(i,i+2));
+  requestRows.push(...actionBar(lang,{back:"hub_help",cancel:false,includeHome:true}).inline_keyboard);
+  return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:requestRows}};
 }
 
 function operationDetailKeyboard(lang,backData,receiptText="",receiptUrl=""){
@@ -1686,6 +1710,17 @@ function styledKeyboard(keyboard) {
     if (/^ops_sham_status_(?:completed|refunded)$/.test(data)) return { ...button, style: "success" };
     if (/^ops_sham_status_rejected$/.test(data)) return { ...button, style: "danger" };
     if (/^ops_sham_status_pending$/.test(data)) return { ...button, style: "primary" };
+
+    // Customer-facing visual identity: market = green, calculators = red,
+    // Sham Cash = blue. Other customer actions remain neutral by default.
+    if (/^(?:hub_market|rates|gold|allrates)$/.test(data)) return { ...button, style: "success" };
+    if (/^(?:hub_calculators|calc|goldcalc)$/.test(data) || /^(?:src|dst|goldk)_/.test(data)) {
+      return { ...button, style: "danger" };
+    }
+    if (/^(?:sham_exchange|shamfrom_|shamto_|sham_back_|shamfee_|sham_|ops_sham_period_|points_(?:topup|redeem))/.test(data)) {
+      return { ...button, style: "primary" };
+    }
+
     if (/^adm_sham_(?:list|status)_completed(?:_|$)/.test(data)) return { ...button, style: "success" };
     if (/^adm_sham_(?:list|status)_rejected(?:_|$)/.test(data)) return { ...button, style: "danger" };
     if (/^adm_sham_(?:list|status)_pending(?:_|$)/.test(data)) return { ...button, style: "primary" };
@@ -2306,8 +2341,8 @@ function currencyPicker(prefix, lang = "ar", includeSyp = true, backData = "home
   const codes = includeSyp ? ["SYP", ...Object.keys(CURRENCIES)] : Object.keys(CURRENCIES);
   const rows = [];
 
-  for (let i = 0; i < codes.length; i += 4) {
-    rows.push(codes.slice(i, i + 4).map(code => ({
+  for (let i = 0; i < codes.length; i += 2) {
+    rows.push(codes.slice(i, i + 2).map(code => ({
       text: code === "SYP" ? "🇸🇾 SYP" : `${CURRENCIES[code][2]} ${code}`,
       callback_data: `${prefix}_${code}`
     })));
@@ -2431,8 +2466,10 @@ async function calculatorsHubKeyboard(env, lang = "ar") {
 function accountHubKeyboard(lang = "ar") {
   const en = lang === "en";
   return { inline_keyboard: [
-    [{ text: en ? "📊 Account summary" : "📊 ملخص حسابي", callback_data: "account_summary" }],
-    [{ text: en ? "🔎 Find an operation" : "🔎 البحث عن عملية", callback_data: "operation_search" }],
+    [
+      { text: en ? "📊 Account summary" : "📊 ملخص حسابي", callback_data: "account_summary" },
+      { text: en ? "🔎 Find an operation" : "🔎 البحث عن عملية", callback_data: "operation_search" }
+    ],
     ...actionBar(lang, { back: "home", cancel: false, includeHome: true }).inline_keyboard
   ] };
 }
@@ -2522,7 +2559,10 @@ async function raffleCustomerListView(env, lang = "ar") {
   const stamp=now();
   const rows = await database(env).prepare("SELECT id,title,description,ticket_price_points,max_tickets_total,genuine_tickets_sold,starts_at,ends_at,status FROM raffles WHERE status IN ('published','sales_open') AND starts_at<=? AND ends_at>? ORDER BY id DESC LIMIT 15").bind(stamp,stamp).all();
   const list = rows.results || [];
-  const buttons = list.map(r => [{text:"🎟 "+String(r.title||"").slice(0,45),callback_data:"raffle_customer_"+r.id}]);
+  const buttons = [];
+  for(let i=0;i<list.length;i+=2){
+    buttons.push(list.slice(i,i+2).map(r=>({text:"🎟 "+String(r.title||"").slice(0,38),callback_data:"raffle_customer_"+r.id})));
+  }
   buttons.push([{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]);
   buttons.push([{text:en?"⬅️ Back":"⬅️ رجوع",callback_data:"home"}]);
   const lines = list.map(r => "• <b>"+esc(r.title)+"</b> — "+fmt(r.ticket_price_points)+" "+(en?"points":"نقطة")+" | "+fmt(r.genuine_tickets_sold)+"/"+fmt(r.max_tickets_total));
@@ -2544,15 +2584,17 @@ async function raffleCustomerDetailView(env, raffleId, userId, lang = "ar") {
     "\n\n"+(en?"Sales: ":"البيع: ")+esc(r.starts_at||"—")+" → "+esc(r.ends_at||"—"),
     keyboard:{inline_keyboard:[
     ...(salesOpen?[[{text:en?"🛒 Buy tickets":"🛒 شراء تذاكر",callback_data:"raffle_buy_"+r.id}]]:[]),
-    [{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],
-    [{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]
+    [{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"},{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]
   ]}};
 }
 async function raffleMyWinsView(env,userId,lang="ar") {
   const en=lang==="en";
   const rows=await database(env).prepare("SELECT r.title,w.prize_rank,w.selection_method,w.created_at,p.title AS prize_title,t.ticket_number FROM raffle_winners w JOIN raffles r ON r.id=w.raffle_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id LEFT JOIN raffle_tickets t ON t.id=w.ticket_id WHERE w.telegram_id=? ORDER BY w.id DESC LIMIT 30").bind(String(userId)).all();
   const lines=(rows.results||[]).map(w=>"🏆 <b>"+esc(w.prize_title||((en?"Prize ":"الجائزة ")+w.prize_rank))+"</b> — "+esc(w.title)+"\n"+(en?"Ticket: ":"التذكرة: ")+"<code>"+esc(w.ticket_number||"—")+"</code>\n"+(en?(w.selection_method==="admin_selected"?"Admin-selected":"Random draw"):(w.selection_method==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي"))+" | "+esc(w.created_at||""));
-  return {text:(en?"🏆 <b>My winning history</b>":"🏆 <b>سجل فوزي بالمسابقات</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No prizes won yet. Good luck next time!":"لا توجد جوائز فزت بها حتى الآن. نتمنى لك التوفيق!")),keyboard:{inline_keyboard:[[{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}],[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+  return {text:(en?"🏆 <b>My winning history</b>":"🏆 <b>سجل فوزي بالمسابقات</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No prizes won yet. Good luck next time!":"لا توجد جوائز فزت بها حتى الآن. نتمنى لك التوفيق!")),keyboard:{inline_keyboard:[
+    [{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"},{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],
+    [{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]
+  ]}};
 }
 
 async function digitalPrizeKey(env){
@@ -2601,12 +2643,14 @@ async function raffleMyPrizesView(env,userId,lang="ar") {
   const rows=await database(env).prepare("SELECT id,title_snapshot,prize_type,status,created_at FROM winner_prize_entitlements WHERE telegram_id=? ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
   const labels={physical:"جائزة مادية",digital:"جائزة رقمية",cash:"جائزة نقدية",points:"نقاط"};
   const statuses={pending_claim:"بانتظار المطالبة",claim_submitted:"تم إرسال المطالبة",processing:"قيد التجهيز",ready:"جاهزة",delivered:"تم التسليم",rejected:"مرفوضة",cancelled:"ملغاة"};
-  const buttons=[],lines=[];
+  const actionButtons=[],lines=[];
   for(const x of rows.results||[]){
     lines.push("🎁 <b>"+esc(x.title_snapshot)+"</b> — "+(labels[x.prize_type]||esc(x.prize_type))+"\nالحالة: <b>"+(statuses[x.status]||esc(x.status))+"</b>");
-    if(x.status==="pending_claim")buttons.push([{text:"📩 المطالبة بالجائزة #"+x.id,callback_data:"prize_claim_"+x.id}]);
-    if(x.prize_type==="digital"&&x.status==="ready")buttons.push([{text:"🔐 استلام الكود الرقمي #"+x.id,callback_data:"digital_prize_reveal_"+x.id}]);
+    if(x.status==="pending_claim")actionButtons.push({text:"📩 المطالبة بالجائزة #"+x.id,callback_data:"prize_claim_"+x.id});
+    if(x.prize_type==="digital"&&x.status==="ready")actionButtons.push({text:"🔐 استلام الكود الرقمي #"+x.id,callback_data:"digital_prize_reveal_"+x.id});
   }
+  const buttons=[];
+  for(let i=0;i<actionButtons.length;i+=2)buttons.push(actionButtons.slice(i,i+2));
   buttons.push([{text:"🏆 سجل الفوز",callback_data:"raffle_my_wins"}],[{text:"🏠 الرئيسية",callback_data:"home"}]);
   return {text:"🎁 <b>جوائزي ومطالباتي</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد جوائز مستحقة لك حالياً."),keyboard:{inline_keyboard:buttons}};
 }
@@ -2631,13 +2675,22 @@ async function adminPrizeClaimDetailView(env,claimId) {
   return {claim:x,text:"🎁 <b>مراجعة مطالبة الجائزة #"+x.id+"</b>\n━━━━━━━━━━━━━━━━━━\nالجائزة: <b>"+esc(x.title_snapshot)+"</b>\nالنوع: "+esc(x.prize_type)+"\nالمستخدم: <code>"+esc(x.telegram_id)+"</code>\nالحالة: <b>"+esc(x.status)+"</b>\n\n<b>بيانات الفائز:</b>\n"+esc(details||"—"),keyboard:{inline_keyboard:rows}};
 }
 
-async function raffleMyTicketsView(env,userId,lang="ar") {
-  const en=lang==="en";
-  const rows=await database(env).prepare("SELECT t.ticket_number,t.created_at,r.title,r.id AS raffle_id FROM raffle_tickets t JOIN raffles r ON r.id=t.raffle_id WHERE t.telegram_id=? AND t.is_test=0 AND t.ticket_type='paid' ORDER BY t.id DESC LIMIT 30").bind(String(userId)).all();
-  const lines=(rows.results||[]).map(t=>"• <b>"+esc(t.title)+"</b> — <code>"+esc(t.ticket_number)+"</code>\n  "+esc(t.created_at||""));
-  return {text:(en?"🎫 <b>My raffle tickets</b>":"🎫 <b>تذاكري</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(en?"You have no tickets yet.":"لا تملك تذاكر حتى الآن.")),keyboard:{inline_keyboard:[[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🏆 My wins":"🏆 سجل فوزي",callback_data:"raffle_my_wins"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+async function raffleMyTicketsView(env,userId,lang="ar",page=0,status="all"){
+ const en=lang==="en",p=Math.max(0,Number(page)||0),size=10,stamp=now();
+ const extra=status==="active"?" AND r.status='published' AND (r.ends_at IS NULL OR r.ends_at>?)":status==="ended"?" AND (r.status<>'published' OR (r.ends_at IS NOT NULL AND r.ends_at<=?))":"";
+ const binds=status==="all"?[String(userId),size+1,p*size]:[String(userId),stamp,size+1,p*size];
+ const q=await database(env).prepare("SELECT t.id,t.ticket_number,t.created_at,r.title FROM raffle_tickets t JOIN raffles r ON r.id=t.raffle_id WHERE t.telegram_id=? AND t.is_test=0 AND t.ticket_type='paid'"+extra+" ORDER BY t.id DESC LIMIT ? OFFSET ?").bind(...binds).all(),list=q.results||[],items=list.slice(0,size),buttons=[];
+ buttons.push([{text:(status==="all"?"✅ ":"")+(en?"All":"الكل"),callback_data:"raffle_tickets_page_0_all"},{text:(status==="active"?"✅ ":"")+(en?"Ongoing":"جارية"),callback_data:"raffle_tickets_page_0_active"},{text:(status==="ended"?"✅ ":"")+(en?"Ended":"منتهية"),callback_data:"raffle_tickets_page_0_ended"}]);
+ const lines=items.map(t=>{buttons.push([{text:"🎫 "+String(t.ticket_number).slice(-12),callback_data:"raffle_ticket_view_"+t.id+"_"+p+"_"+status}]);return "<b>"+esc(t.title)+"</b>\n🗓 "+esc(fmtSyriaShortDate(t.created_at,lang));});
+ const nav=[];if(p)nav.push({text:"⬅️",callback_data:"raffle_tickets_page_"+(p-1)+"_"+status});if(list.length>size)nav.push({text:"➡️",callback_data:"raffle_tickets_page_"+(p+1)+"_"+status});if(nav.length)buttons.push(nav);
+ buttons.push([{text:en?"🏆 My wins":"🏆 سجل فوزي",callback_data:"raffle_my_wins"},{text:en?"⬅️ Raffles":"⬅️ المسابقات",callback_data:"raffles_list"}],...actionBar(lang,{back:"home",cancel:false,includeHome:true}).inline_keyboard);
+ return {text:(en?"🎫 <b>My tickets</b>":"🎫 <b>تذاكري</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No tickets in this category.":"لا توجد تذاكر ضمن هذا التصنيف.")),keyboard:{inline_keyboard:buttons}};
 }
-
+async function raffleTicketDetailView(env,userId,ticketId,lang="ar",page=0,status="all"){
+ const en=lang==="en",t=await database(env).prepare("SELECT t.ticket_number,t.created_at,r.title FROM raffle_tickets t JOIN raffles r ON r.id=t.raffle_id WHERE t.id=? AND t.telegram_id=? AND t.is_test=0 AND t.ticket_type='paid'").bind(Number(ticketId),String(userId)).first();
+ if(!t)return null;
+ return {text:(en?"🎫 <b>Ticket details</b>":"🎫 <b>تفاصيل التذكرة</b>")+"\n━━━━━━━━━━━━━━━━━━\n🏆 <b>"+esc(t.title)+"</b>\n"+(en?"Full ticket number:":"رقم التذكرة الكامل:")+"\n<code>"+esc(t.ticket_number)+"</code>\n🗓 "+esc(fmtSyriaShortDate(t.created_at,lang)),keyboard:{inline_keyboard:[[{text:en?"⬅️ Back":"⬅️ العودة لتذاكري",callback_data:"raffle_tickets_page_"+page+"_"+status}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+}
 async function createRaffleTicketPurchase(env,userId,raffleId,count,requestKey) {
   const uid=String(userId),rid=Number(raffleId),qty=Number(count),key=String(requestKey||"");
   if(!/^\d{1,20}$/.test(uid)||!Number.isSafeInteger(rid)||rid<=0||!Number.isSafeInteger(qty)||qty<1||qty>100||!/^[a-f0-9-]{36}$/i.test(key)) return {ok:false,error:"بيانات شراء التذاكر غير صالحة."};
@@ -4073,24 +4126,25 @@ function alertTargetKeyboard(code, dir, sellPrice, lang = "ar") {
   const en = lang === "en";
   const mult = dir === "above" ? 1 : -1;
   const pcts = [1, 2, 5];
-  const quickRow = [];
+  const quickButtons = [];
 
   for (const p of pcts) {
     const val = Number((sellPrice * (1 + (mult * p / 100))).toFixed(2));
     const sign = dir === "above" ? "+" : "-";
-    quickRow.push({
+    quickButtons.push({
       text: `${sign}${p}% (${fmt(val)})`,
       callback_data: `alrp_${code}_${dir}_${val}`
     });
   }
 
-  const rows = [
-    quickRow,
-    [{
-      text: en ? "✍️ Custom target price" : "✍️ إدخال سعر مستهدف مخصص",
-      callback_data: `alrcust_${code}_${dir}`
-    }]
-  ];
+  const rows = [];
+  for (let i = 0; i < quickButtons.length; i += 2) {
+    rows.push(quickButtons.slice(i, i + 2));
+  }
+  rows.push([{
+    text: en ? "✍️ Custom target price" : "✍️ إدخال سعر مستهدف مخصص",
+    callback_data: `alrcust_${code}_${dir}`
+  }]);
 
   const bar = actionBar(lang, { back: `alrc_${code}`, cancel: true, includeHome: true });
   rows.push(...bar.inline_keyboard);
@@ -4523,12 +4577,14 @@ async function myBotsView(env, lang = "ar") {
     text += `🤖 <b>${esc(b.name)}</b>\n`;
     if (b.description) text += `${esc(b.description)}\n`;
     text += "\n";
-    rows.push([{ text: `🤖 ${b.name}`, url }]);
+    rows.push({ text: `🤖 ${b.name}`, url });
   }
 
+  const botRows = [];
+  for (let i = 0; i < rows.length; i += 2) botRows.push(rows.slice(i, i + 2));
   const bar = actionBar(lang, { back: "hub_bots", cancel: false, includeHome: true });
-  rows.push(...bar.inline_keyboard);
-  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
+  botRows.push(...bar.inline_keyboard);
+  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: botRows } };
 }
 
 async function adminFeaturesView(env) {
@@ -5718,9 +5774,13 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
       inline_keyboard: [
         [
           { text: "24", callback_data: "goldk_24" },
-          { text: "22", callback_data: "goldk_22" },
+          { text: "22", callback_data: "goldk_22" }
+        ],
+        [
           { text: "21", callback_data: "goldk_21" },
-          { text: "18", callback_data: "goldk_18" },
+          { text: "18", callback_data: "goldk_18" }
+        ],
+        [
           { text: "14", callback_data: "goldk_14" }
         ],
         ...bar.inline_keyboard
@@ -6476,27 +6536,50 @@ async function processReferralStart(env, invitedId, referralCode, lang = "ar") {
   return { ok: true, reward };
 }
 
-async function pointsWalletView(env, userId, lang = "ar") {
-  const en = lang === "en", uid = String(userId);
-  const [summary, rows] = await Promise.all([
-    database(env).prepare("SELECT COALESCE((SELECT cached_balance FROM points_accounts WHERE telegram_id=?),0) AS balance, COALESCE(SUM(CASE WHEN amount_signed>0 THEN amount_signed ELSE 0 END),0) AS earned, COALESCE(SUM(CASE WHEN amount_signed<0 THEN -amount_signed ELSE 0 END),0) AS spent FROM points_ledger WHERE telegram_id=?").bind(uid,uid).first(),
-    database(env).prepare("SELECT amount_signed,customer_description,created_at FROM points_ledger WHERE telegram_id=? ORDER BY id DESC LIMIT 10").bind(uid).all()
-  ]);
-  const history = rows.results || [];
-  const historyText = history.length ? history.map(r => (Number(r.amount_signed)>0?"+":"") + fmt(Number(r.amount_signed)) + " — " + esc(r.customer_description || (en ? "Points transaction" : "حركة نقاط")) + "\n  <i>" + esc(r.created_at || "") + "</i>").join("\n") : (en ? "No points transactions yet." : "لا توجد حركات نقاط حتى الآن.");
-  const balance = Number(summary && summary.balance || 0);
-  const earnedTotal = Number(summary && summary.earned || 0), spentTotal = Number(summary && summary.spent || 0);
-  const text = en ? "⭐ <b>My Points Wallet</b>\n━━━━━━━━━━━━━━━━━━\nAvailable balance: <b>"+fmt(balance)+"</b> points\nTotal earned: <b>"+fmt(earnedTotal)+"</b>\nTotal spent: <b>"+fmt(spentTotal)+"</b>\n\n🧾 <b>Recent activity</b>\n"+historyText : "⭐ <b>محفظة نقاطي</b>\n━━━━━━━━━━━━━━━━━━\n💰 الرصيد المتاح: <b>"+fmt(balance)+"</b> نقطة\n📈 إجمالي المكتسب: <b>"+fmt(earnedTotal)+"</b>\n📉 إجمالي المستخدم: <b>"+fmt(spentTotal)+"</b>\n\n🧾 <b>آخر الحركات</b>\n"+historyText;
-  const topupEnabled = (await setting(env, "points_topup_enabled", "0")) === "1";
-  const redemptionEnabled = (await setting(env, "points_redemption_enabled", "0")) === "1";
-  const keyboard = actionBar(lang, { back: "home", cancel: false, includeHome: true });
-  keyboard.inline_keyboard.unshift([{ text: en ? "📤 My redemption requests" : "📤 طلبات استبدال النقاط", callback_data: "my_redemptions" }]);
-  if (redemptionEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💸 Redeem points via Sham Cash" : "💸 استبدال النقاط عبر شام كاش", callback_data: "points_redeem_start" }]);
-  if (topupEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💳 Top up points via Sham Cash" : "💳 شحن النقاط عبر شام كاش", callback_data: "points_topup_start" }]);
-  if ((await setting(env,"points_promo_enabled","0"))==="1") keyboard.inline_keyboard.unshift([{text:en?"🎟 Redeem promo code":"🎟 استبدال كود ترويجي",callback_data:"points_promo_start"}]);
-  keyboard.inline_keyboard.unshift([{text:en?"📜 My promo history":"📜 سجل الأكواد",callback_data:"my_promo_history"}]);
-  if ((await setting(env, "raffles_enabled", "0")) === "1") keyboard.inline_keyboard.unshift([{text:en?"🎟 Raffles & my tickets":"🎟 المسابقات وتذاكري",callback_data:"raffles_list"}]);
-  return { text, keyboard };
+async function pointsWalletView(env,userId,lang="ar"){
+ const en=lang==="en",uid=String(userId);
+ const [a,rate]=await Promise.all([
+  database(env).prepare("SELECT COALESCE((SELECT cached_balance FROM points_accounts WHERE telegram_id=?),0) balance,COALESCE(SUM(CASE WHEN amount_signed>0 THEN amount_signed ELSE 0 END),0) earned,COALESCE(SUM(CASE WHEN amount_signed<0 THEN -amount_signed ELSE 0 END),0) spent FROM points_ledger WHERE telegram_id=?").bind(uid,uid).first(),
+  setting(env,"points_per_currency_unit","0")
+ ]);
+ const n=Number(rate||0),rateText=n>0?(en?"1 SYP = ":"كل 1 ل.س = ")+fmt(n)+(en?" points":" نقطة"):(en?"Not configured":"غير محدد");
+ const text=(en?"⭐ <b>My Points Wallet</b>":"⭐ <b>محفظة نقاطي</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(en?"💰 Balance: ":"💰 الرصيد: ")+"<b>"+fmt(a?.balance||0)+"</b> "+(en?"points":"نقطة")+"\n"+(en?"💱 Rate: ":"💱 سعر الرصيد: ")+"<b>"+esc(rateText)+"</b>\n"+(en?"📈 Total earned: ":"📈 إجمالي المكتسب: ")+"<b>"+fmt(a?.earned||0)+"</b>\n"+(en?"📉 Total used: ":"📉 إجمالي المستخدم: ")+"<b>"+fmt(a?.spent||0)+"</b>";
+ const rows=[
+  [{text:en?"📚 Points history":"📚 سجل النقاط",callback_data:"points_history_0_all_all"}],
+  [{text:en?"📤 Redemption requests":"📤 طلبات استبدال النقاط",callback_data:"my_redemptions"}],
+  [{text:en?"📜 Promo code history":"📜 سجل الأكواد",callback_data:"my_promo_history"}]
+ ];
+ if((await setting(env,"raffles_enabled","0"))==="1")rows.unshift([{text:en?"🎟 Raffles":"🎟 المسابقات",callback_data:"raffles_list"},{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]);
+ if((await setting(env,"points_promo_enabled","0"))==="1")rows.push([{text:en?"🎟 Redeem promo code":"🎟 استبدال كود ترويجي",callback_data:"points_promo_start"}]);
+ if((await setting(env,"points_topup_enabled","0"))==="1")rows.push([{text:en?"💳 Top up":"💳 شحن النقاط",callback_data:"points_topup_start"}]);
+ if((await setting(env,"points_redemption_enabled","0"))==="1")rows.push([{text:en?"💸 Redeem points":"💸 استبدال النقاط",callback_data:"points_redeem_start"}]);
+ rows.push(...actionBar(lang,{back:"home",cancel:false,includeHome:true}).inline_keyboard);
+ return {text,keyboard:{inline_keyboard:rows}};
+}
+async function pointsHistoryView(env,userId,lang="ar",page=0,type="all",period="all"){
+ const en=lang==="en",size=6,p=Math.max(0,Number(page)||0),w=["telegram_id=?"],b=[String(userId)];
+ if(type==="earned")w.push("amount_signed>0");if(type==="spent")w.push("amount_signed<0");
+ if(["day","week","month"].includes(period))w.push("datetime(created_at)>=datetime('now','-"+({day:"1 day",week:"7 days",month:"30 days"}[period])+"')");
+ const q=await database(env).prepare("SELECT id,amount_signed,customer_description,created_at FROM points_ledger WHERE "+w.join(" AND ")+" ORDER BY id DESC LIMIT ? OFFSET ?").bind(...b,size+1,p*size).all(),list=q.results||[],items=list.slice(0,size),buttons=[];
+ const lines=items.map((x,i)=>{buttons.push([{text:(en?"🔎 Details ":"🔎 تفاصيل ")+(p*size+i+1),callback_data:"points_history_view_"+x.id+"_"+p}]);return ((p*size+i+1)+". ")+(x.amount_signed>0?"🟢 +":"🔴 −")+fmt(Math.abs(x.amount_signed))+" <b>"+esc(x.customer_description||"حركة نقاط")+"</b>\n"+esc(fmtSyriaShortDate(x.created_at,lang));});
+ buttons.push([{text:(type==="all"?"✅ ":"")+(en?"All":"الكل"),callback_data:"points_history_0_all_"+period},{text:(type==="earned"?"✅ ":"")+(en?"Earned":"مكتسب"),callback_data:"points_history_0_earned_"+period},{text:(type==="spent"?"✅ ":"")+(en?"Used":"مستخدم"),callback_data:"points_history_0_spent_"+period}]);
+ buttons.push(["all","day","week","month"].map((v,i)=>({text:(period===v?"✅ ":"")+(en?["All","Today","7 days","30 days"][i]:["كل الفترات","اليوم","أسبوع","شهر"][i]),callback_data:"points_history_0_"+type+"_"+v})));
+ const nav=[];if(p)nav.push({text:"⬅️",callback_data:"points_history_"+(p-1)+"_"+type+"_"+period});if(list.length>size)nav.push({text:"➡️",callback_data:"points_history_"+(p+1)+"_"+type+"_"+period});if(nav.length)buttons.push(nav);
+ buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
+ return {text:(en?"📚 <b>Points history</b>":"📚 <b>سجل النقاط</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No records.":"لا توجد حركات.")),keyboard:{inline_keyboard:buttons}};
+}
+async function pointsHistoryDetailView(env,userId,entryId,lang="ar",page=0) {
+  const en=lang==="en",uid=String(userId);
+  const r=await database(env).prepare("SELECT id,amount_signed,customer_description,created_at FROM points_ledger WHERE id=? AND telegram_id=?").bind(Number(entryId),uid).first();
+  if(!r)return null;
+  const amount=Number(r.amount_signed)||0,ref="SC-PT-"+String(r.id).padStart(8,"0");
+  const text=en
+    ? "🧾 <b>Points transaction details</b>\n━━━━━━━━━━━━━━━━━━\n<b>"+esc(r.customer_description||"Points transaction")+"</b>\n\nAmount: <b>"+(amount>0?"+":"−")+fmt(Math.abs(amount))+" points</b>\nReference: <code>"+ref+"</code>\nDate: "+esc(fmtSyriaShortDate(r.created_at,lang))
+    : "🧾 <b>تفاصيل حركة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n<b>"+esc(r.customer_description||"حركة نقاط")+"</b>\n\nالمبلغ: <b>"+(amount>0?"+":"−")+fmt(Math.abs(amount))+" نقطة</b>\nالرقم المرجعي: <code>"+ref+"</code>\nالتاريخ: "+esc(fmtSyriaShortDate(r.created_at,lang));
+  return {text,keyboard:{inline_keyboard:[
+    [{text:en?"⬅️ Back to history":"⬅️ العودة إلى السجل",callback_data:"points_history_"+Math.max(0,Number(page)||0)}],
+    [{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]
+  ]}};
 }
 
 async function payoutMethodsAdminView(env) {
@@ -7015,12 +7098,21 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,"تم إلغاء طلب الاستبدال.\n\n"+view.text,view.keyboard);return;
   }
   if(data==="my_redemptions"){
-    await clearState(env,id);
-    const rows=await database(env).prepare("SELECT id,points_amount,payout_amount,payout_currency,status,created_at FROM points_redemptions WHERE telegram_id=? ORDER BY id DESC LIMIT 10").bind(String(id)).all();
-    const list=rows.results||[];
-    const statusText=lang==="en"?{pending:"Pending review",approved:"Approved — awaiting payout",paid:"Paid",rejected:"Rejected — points refunded",cancelled:"Cancelled"}:{pending:"بانتظار المراجعة",approved:"معتمد — بانتظار الدفع",paid:"مدفوع",rejected:"مرفوض — أُعيدت النقاط",cancelled:"ملغى"};
-    const lines=list.map(x=>"• <b>#"+x.id+"</b> — "+fmt(x.points_amount)+(lang==="en"?" points → ":" نقطة ← ")+fmt(x.payout_amount)+" "+esc(x.payout_currency)+"\n"+(lang==="en"?"Status: ":"الحالة: ")+"<b>"+esc(statusText[x.status]||x.status)+"</b> | "+esc(x.created_at||""));
-    await edit(env,chat,messageId,lang==="en"?"📤 <b>My redemption requests</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.length?lines.join("\n\n"):"No previous redemption requests."):"📤 <b>طلبات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد طلبات استبدال سابقة."),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;
+    await clearState(env,id);const rows=await database(env).prepare("SELECT id,points_amount,payout_amount,payout_currency,status,created_at FROM points_redemptions WHERE telegram_id=? ORDER BY id DESC LIMIT 10").bind(String(id)).all();
+    const labels=lang==="en"?{pending:"Pending",approved:"Approved",paid:"Paid",rejected:"Rejected",cancelled:"Cancelled"}:{pending:"قيد المراجعة",approved:"معتمد",paid:"مدفوع",rejected:"مرفوض",cancelled:"ملغى"};
+    const lines=(rows.results||[]).map(x=>"• #"+x.id+" — "+fmt(x.points_amount)+" نقطة ← "+fmt(x.payout_amount)+" "+esc(x.payout_currency)+" | "+esc(labels[x.status]||x.status)+"\n"+esc(x.created_at||""));
+    const buttons=[["all","pending","approved","paid","rejected","cancelled"].map((v,i)=>({text:lang==="en"?["All","Pending","Approved","Paid","Rejected","Cancelled"][i]:["الكل","قيد المراجعة","معتمد","مدفوع","مرفوض","ملغى"][i],callback_data:"my_redemptions_filter_"+v}))];
+    buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
+    await edit(env,chat,messageId,(lang==="en"?"📤 <b>My redemption requests</b>":"📤 <b>طلبات استبدال النقاط</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(lang==="en"?"No requests.":"لا توجد طلبات.")),{inline_keyboard:buttons});return;
+  }
+  const redemptionFilter=data.match(/^my_redemptions_filter_(all|pending|approved|paid|rejected|cancelled)$/);
+  if(redemptionFilter){
+    const status=redemptionFilter[1],rows=await database(env).prepare("SELECT id,points_amount,payout_amount,payout_currency,status,created_at FROM points_redemptions WHERE telegram_id=?"+(status==="all"?"":" AND status=?")+" ORDER BY id DESC LIMIT 10").bind(...(status==="all"?[String(id)]:[String(id),status])).all();
+    const labels=lang==="en"?{pending:"Pending",approved:"Approved",paid:"Paid",rejected:"Rejected",cancelled:"Cancelled"}:{pending:"قيد المراجعة",approved:"معتمد",paid:"مدفوع",rejected:"مرفوض",cancelled:"ملغى"};
+    const lines=(rows.results||[]).map(x=>"• #"+x.id+" — "+fmt(x.points_amount)+" نقطة ← "+fmt(x.payout_amount)+" "+esc(x.payout_currency)+" | "+esc(labels[x.status]||x.status)+"\n"+esc(x.created_at||""));
+    const buttons=[["all","pending","approved","paid","rejected","cancelled"].map((v,i)=>({text:(status===v?"✅ ":"")+(lang==="en"?["All","Pending","Approved","Paid","Rejected","Cancelled"][i]:["الكل","قيد المراجعة","معتمد","مدفوع","مرفوض","ملغى"][i]),callback_data:"my_redemptions_filter_"+v}))];
+    buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
+    await edit(env,chat,messageId,(lang==="en"?"📤 <b>My redemption requests</b>":"📤 <b>طلبات استبدال النقاط</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(lang==="en"?"No requests.":"لا توجد طلبات.")),{inline_keyboard:buttons});return;
   }
 
   if (data === "points_topup_start") {
@@ -7189,10 +7281,12 @@ async function handleCallback(env, c, publicOrigin) {
     if((await setting(env,"ui_my_prizes_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
     await clearState(env,id);const view=await raffleMyWinsView(env,id,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
-  if(data==="raffle_my_tickets"){
+  if(data==="raffle_my_tickets"||/^raffle_tickets_page_\d+(?:_(?:all|active|ended))?$/.test(data)){
     if((await setting(env,"ui_raffles_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
-    await clearState(env,id);const view=await raffleMyTicketsView(env,id,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
+    await clearState(env,id);const m=data.match(/^raffle_tickets_page_(\d+)(?:_(all|active|ended))?$/),view=await raffleMyTicketsView(env,id,lang,m?Number(m[1]):0,m?.[2]||"all");await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
+  const ticketViewMatch=data.match(/^raffle_ticket_view_(\d+)_(\d+)(?:_(all|active|ended))?$/);
+  if(ticketViewMatch){const view=await raffleTicketDetailView(env,id,Number(ticketViewMatch[1]),lang,Number(ticketViewMatch[2]),ticketViewMatch[3]||"all");if(!view){await edit(env,chat,messageId,"لم يتم العثور على التذكرة.",actionBar(lang,{back:"raffle_my_tickets",cancel:false,includeHome:true}));return;}await edit(env,chat,messageId,view.text,view.keyboard);return;}
   const raffleCustomerMatch=data.match(/^raffle_customer_(\d+)$/);
   if(raffleCustomerMatch){
     if((await setting(env,"raffles_enabled","0"))!=="1"){await clearState(env,id);await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
@@ -7207,6 +7301,10 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env, chat, messageId, view.text, view.keyboard);
     return;
   }
+  const pointsDetailMatch=data.match(/^points_history_view_(\d+)_(\d+)$/);
+  if(pointsDetailMatch){await clearState(env,id);const view=await pointsHistoryDetailView(env,id,Number(pointsDetailMatch[1]),lang,Number(pointsDetailMatch[2]));if(!view){await edit(env,chat,messageId,"لم يتم العثور على الحركة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}await edit(env,chat,messageId,view.text,view.keyboard);return;}
+  const pointsHistoryMatch=data.match(/^points_history_(\d+)(?:_(all|earned|spent)_(all|day|week|month))?$/);
+  if(pointsHistoryMatch){await clearState(env,id);const view=await pointsHistoryView(env,id,lang,Number(pointsHistoryMatch[1]),pointsHistoryMatch[2]||"all",pointsHistoryMatch[3]||"all");await edit(env,chat,messageId,view.text,view.keyboard);return;}
   if(data==="points_promo_start"){
     if((await setting(env,"points_promo_enabled","0"))!=="1"){await edit(env,chat,messageId,lang==="en"?"Promo codes are currently unavailable.":"خدمة الأكواد الترويجية غير متاحة حالياً.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
     await setState(env,id,"points_promo_redeem_input");
@@ -7214,11 +7312,20 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
   if(data==="my_promo_history"){
-    await clearState(env,id);
-    const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=? ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
+    await clearState(env,id);const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=? ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
     const lines=(rows.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — +"+fmt(x.reward_points)+" نقطة | "+esc(x.created_at||""));
-    await edit(env,chat,messageId,lang==="en"?"📜 <b>My promo code history</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||"No promo codes redeemed yet."):"📜 <b>سجل الأكواد الترويجية</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||"لم تستخدم أي كود ترويجي بعد."),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
-    return;
+    const buttons=[["all","day","week","month"].map((v,i)=>({text:lang==="en"?["All","24 hours","7 days","30 days"][i]:["الكل","اليوم","أسبوع","شهر"][i],callback_data:"my_promo_filter_"+v}))];
+    buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
+    await edit(env,chat,messageId,(lang==="en"?"📜 <b>Promo code history</b>":"📜 <b>سجل الأكواد الترويجية</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(lang==="en"?"No codes used.":"لم تستخدم أي كود بعد.")),{inline_keyboard:buttons});return;
+  }
+  const promoFilter=data.match(/^my_promo_filter_(all|day|week|month)$/);
+  if(promoFilter){
+    const p=promoFilter[1],clause=p==="day"?" AND datetime(r.created_at)>=datetime('now','-1 day')":p==="week"?" AND datetime(r.created_at)>=datetime('now','-7 days')":p==="month"?" AND datetime(r.created_at)>=datetime('now','-30 days')":"";
+    const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=?"+clause+" ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
+    const lines=(rows.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — +"+fmt(x.reward_points)+" نقطة | "+esc(x.created_at||""));
+    const buttons=[["all","day","week","month"].map((v,i)=>({text:(p===v?"✅ ":"")+(lang==="en"?["All","24 hours","7 days","30 days"][i]:["الكل","اليوم","أسبوع","شهر"][i]),callback_data:"my_promo_filter_"+v}))];
+    buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
+    await edit(env,chat,messageId,(lang==="en"?"📜 <b>Promo code history</b>":"📜 <b>سجل الأكواد الترويجية</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(lang==="en"?"No codes used.":"لا توجد أكواد ضمن الفترة.")),{inline_keyboard:buttons});return;
   }
   if (data === "my_referrals") {
     const view = await referralsView(env, id, lang);
@@ -8940,11 +9047,11 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
   }
   const mediaMenu=data.match(/^adm_raffle_media_(\d+)$/);
   if(mediaMenu){if(!admin)return;const rid=Number(mediaMenu[1]),r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();if(!r||r.status!=="draft")return;const m=await database(env).prepare("SELECT start_file_id,end_file_id,winners_file_id FROM raffle_stage_media WHERE raffle_id=?").bind(rid).first()||{};await edit(env,chat,messageId,"🖼️ <b>صور المسابقة — #"+rid+"</b>\nارفع الصور اختيارياً من هاتفك. تُحفظ كمعرّفات تيليغرام ولا تحتاج إلى GitHub.\n\nالبداية: <b>"+(m.start_file_id?"مرفوعة ✅":"غير مرفوعة")+"</b>\nالانتهاء: <b>"+(m.end_file_id?"مرفوعة ✅":"غير مرفوعة")+"</b>\nالفائزون: <b>"+(m.winners_file_id?"مرفوعة ✅":"غير مرفوعة")+"</b>",{inline_keyboard:[[{text:"🟦 رفع/استبدال البداية",callback_data:"adm_raffle_media_set_start_"+rid},{text:"👁 معاينة",callback_data:"adm_raffle_media_preview_start_"+rid},{text:"🗑 حذف",callback_data:"adm_raffle_media_remove_start_"+rid}],[{text:"🟨 رفع/استبدال الانتهاء",callback_data:"adm_raffle_media_set_end_"+rid},{text:"👁 معاينة",callback_data:"adm_raffle_media_preview_end_"+rid},{text:"🗑 حذف",callback_data:"adm_raffle_media_remove_end_"+rid}],[{text:"🏆 رفع/استبدال الفائزين",callback_data:"adm_raffle_media_set_winners_"+rid},{text:"👁 معاينة",callback_data:"adm_raffle_media_preview_winners_"+rid},{text:"🗑 حذف",callback_data:"adm_raffle_media_remove_winners_"+rid}],[{text:"🗑 حذف الصور الثلاث",callback_data:"adm_raffle_media_clear_"+rid}],[{text:"⬅️ رجوع للمسابقة",callback_data:"adm_raffle_view_"+rid}]]});return;}
-  const mediaPreview=data.match(/^adm_raffle_media_preview_(start|end|winners)_(\\d+)$/);
+  const mediaPreview=data.match(/^adm_raffle_media_preview_(start|end|winners)_(\d+)$/);
   if(mediaPreview){if(!admin)return;const rid=Number(mediaPreview[2]),stage=mediaPreview[1],column={start:"start_file_id",end:"end_file_id",winners:"winners_file_id"}[stage],row=await database(env).prepare("SELECT "+column+" AS file_id FROM raffle_stage_media WHERE raffle_id=?").bind(rid).first();if(!row?.file_id){await answerCallback(env,c,"لا توجد صورة لهذه المرحلة بعد.");return;}await tg(env,"sendPhoto",{chat_id:chat,photo:row.file_id});return;}
-  const mediaRemove=data.match(/^adm_raffle_media_remove_(start|end|winners)_(\\d+)$/);
+  const mediaRemove=data.match(/^adm_raffle_media_remove_(start|end|winners)_(\d+)$/);
   if(mediaRemove){if(!admin)return;const rid=Number(mediaRemove[2]),stage=mediaRemove[1],column={start:"start_file_id",end:"end_file_id",winners:"winners_file_id"}[stage];await database(env).prepare("UPDATE raffle_stage_media SET "+column+"='',updated_at=? WHERE raffle_id=?").bind(now(),rid).run();await database(env).prepare("INSERT INTO raffle_audit(raffle_id,admin_id,action,private_details) VALUES(?,?,?,?)").bind(rid,String(id),"stage_media_removed",stage).run().catch(()=>{});const mm=await database(env).prepare("SELECT start_file_id,end_file_id,winners_file_id FROM raffle_stage_media WHERE raffle_id=?").bind(rid).first()||{};await edit(env,chat,messageId,"🗑️ حُذفت صورة المرحلة.\\nالبداية: "+(mm.start_file_id?"✅":"—")+" | الانتهاء: "+(mm.end_file_id?"✅":"—")+" | الفائزون: "+(mm.winners_file_id?"✅":"—"),{inline_keyboard:[[{text:"🖼️ العودة إلى صور المسابقة",callback_data:"adm_raffle_media_"+rid}]]});return;}
-  const mediaSkip=data.match(/^adm_raffle_media_skip_(start|end|winners)_(\\d+)$/);
+  const mediaSkip=data.match(/^adm_raffle_media_skip_(start|end|winners)_(\d+)$/);
   if(mediaSkip){if(!admin)return;const rid=Number(mediaSkip[2]),stage=mediaSkip[1],next={start:"end",end:"winners",winners:null}[stage],st=await getState(env,id);if(!st||st.state!=="raffle_media_upload"||Number(st.data?.raffle_id)!==rid||!st.data?.wizard_flow)return;if(next){await setState(env,id,"raffle_media_upload",{raffle_id:rid,stage:next,wizard_flow:true});const names={end:"الانتهاء",winners:"الفائزين"};await edit(env,chat,messageId,"⏭️ تم تخطي الصورة.\\n\\n📤 <b>صورة "+names[next]+"</b>\\nأرسل الصورة أو اضغط تخطي.",{inline_keyboard:[[{text:"⏭️ تخطي هذه الصورة",callback_data:"adm_raffle_media_skip_"+next+"_"+rid}],[{text:"❌ إنهاء إعداد الصور",callback_data:"adm_raffle_media_skip_winners_"+rid}]]});}else{await clearState(env,id);const v=await raffleCampaignView(env,rid);await edit(env,chat,messageId,"✅ اكتمل إنشاء المسابقة وإعداد الصور الاختيارية.\\n\\n"+v.text,v.keyboard);}return;}
   const mediaSet=data.match(/^adm_raffle_media_set_(start|end|winners)_(\d+)$/);
   if(mediaSet){if(!admin)return;const rid=Number(mediaSet[2]),r=await database(env).prepare("SELECT status FROM raffles WHERE id=?").bind(rid).first();if(!r||r.status!=="draft")return;await setState(env,id,"raffle_media_upload",{raffle_id:rid,stage:mediaSet[1]});const names={start:"البداية",end:"الانتهاء",winners:"الفائزين"};await edit(env,chat,messageId,"📤 <b>رفع صورة "+names[mediaSet[1]]+"</b>\nأرسل الصورة الآن كصورة عادية (وليس كملف). يمكن استبدالها لاحقاً.",{inline_keyboard:[[{text:"❌ إلغاء",callback_data:"adm_raffle_media_"+rid}]]});return;}
