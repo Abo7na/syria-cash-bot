@@ -2179,7 +2179,7 @@ async function botLink(env) {
     }
   }
   return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(username)
-    ? \`https://t.me/\${username}\`
+    ? `https://t.me/${username}`
     : "";
 }
 
@@ -2189,7 +2189,7 @@ async function referralBotLink(env) {
   if (!me?.is_bot || !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(username)) {
     throw new Error("Telegram did not return a valid bot username");
   }
-  return \`https://t.me/\${username}\`;
+  return `https://t.me/${username}`;
 }
 
 // Convert Telegram HTML bulletin content into readable plain text for WhatsApp.
@@ -6892,7 +6892,7 @@ async function referralsView(env, userId, lang = "ar") {
   const code = String(userId);
   let link = "";
   try {
-    link = \`\${await referralBotLink(env)}?start=ref_\${encodeURIComponent(code)}\`;
+    link = `${await referralBotLink(env)}?start=ref_${encodeURIComponent(code)}`;
   } catch (error) {
     console.error("Referral link generation failed", error?.message || error);
     return {
@@ -10590,20 +10590,20 @@ async function load() {
   const d = await apiCall("/data");
   const s = d.stats;
   document.getElementById("stats").innerHTML =
-    \`<div class="stat"><b>\${s.users}</b>المستخدمون (محظور: \${s.banned_users})</div>\` +
-    \`<div class="stat"><b>\${s.active24h}</b>نشطون 24 ساعة</div>\` +
-    \`<div class="stat"><b>\${s.alerts}</b>التنبيهات النشطة</div>\` +
-    \`<div class="stat"><b>\${s.support}</b>رسائل الدعم الجديدة</div>\` +
-    \`<div class="stat"><b>\${s.pending_ads}</b>طلبات إعلان معلقة</div>\` +
-    \`<div class="stat"><b>\${s.pending_sham}</b>طلبات شام كاش معلقة</div>\` +
-    \`<div class="stat"><b>\${s.active_broadcast_jobs}</b>مهام إذاعة جارية</div>\` +
-    \`<div class="stat"><b>\${s.uncertain_deliveries || 0}</b>إرسالات تحتاج مراجعة</div>\` +
-    \`<div class="stat"><b>\${s.mode}</b>وضع الأسعار</div>\` +
-    \`<div class="stat"><b>\${s.maintenance ? "نعم" : "لا"}</b>وضع الصيانة</div>\`;
+    `<div class="stat"><b>${s.users}</b>المستخدمون (محظور: ${s.banned_users})</div>` +
+    `<div class="stat"><b>${s.active24h}</b>نشطون 24 ساعة</div>` +
+    `<div class="stat"><b>${s.alerts}</b>التنبيهات النشطة</div>` +
+    `<div class="stat"><b>${s.support}</b>رسائل الدعم الجديدة</div>` +
+    `<div class="stat"><b>${s.pending_ads}</b>طلبات إعلان معلقة</div>` +
+    `<div class="stat"><b>${s.pending_sham}</b>طلبات شام كاش معلقة</div>` +
+    `<div class="stat"><b>${s.active_broadcast_jobs}</b>مهام إذاعة جارية</div>` +
+    `<div class="stat"><b>${s.uncertain_deliveries || 0}</b>إرسالات تحتاج مراجعة</div>` +
+    `<div class="stat"><b>${s.mode}</b>وضع الأسعار</div>` +
+    `<div class="stat"><b>${s.maintenance ? "نعم" : "لا"}</b>وضع الصيانة</div>`;
 
   document.getElementById("ad_revenue_box").innerHTML =
-    \`<b>إجمالي الإعلانات:</b> \${escHtml(s.total_ads)} | <b>النشطة:</b> \${escHtml(s.active_ads)} | <b>المنتهية:</b> \${escHtml(s.expired_ads)}<br>\` +
-    \`<b>المال المكتسب من الإعلانات المقبولة:</b> \${escHtml(d.ad_revenue_summary || "لا توجد إيرادات بعد")}\`;
+    `<b>إجمالي الإعلانات:</b> ${escHtml(s.total_ads)} | <b>النشطة:</b> ${escHtml(s.active_ads)} | <b>المنتهية:</b> ${escHtml(s.expired_ads)}<br>` +
+    `<b>المال المكتسب من الإعلانات المقبولة:</b> ${escHtml(d.ad_revenue_summary || "لا توجد إيرادات بعد")}`;
 
   document.getElementById("contact").value = d.contact || "";
   document.getElementById("bot_dev").value = d.bot_dev_contact || "";
@@ -10619,56 +10619,56 @@ async function load() {
   document.getElementById("fsub_url").value = d.force_sub_url || "";
 
   renderList(document.getElementById("users_list"), d.users || [], x =>
-    \`<b>\${escHtml(x.telegram_id)}</b> \${x.username ? "(@" + escHtml(x.username) + ")" : ""} — \${Number(x.is_banned) === 1 ? "🚫 محظور" : "🟢 نشط"} \${x.ban_reason ? "(" + escHtml(x.ban_reason) + ")" : ""}<br>\` +
+    `<b>${escHtml(x.telegram_id)}</b> ${x.username ? "(@" + escHtml(x.username) + ")" : ""} — ${Number(x.is_banned) === 1 ? "🚫 محظور" : "🟢 نشط"} ${x.ban_reason ? "(" + escHtml(x.ban_reason) + ")" : ""}<br>` +
     (Number(x.is_banned) === 1
-      ? \`<button onclick="quickUnban('\${escHtml(x.telegram_id)}')" class="success">رفع الحظر</button>\`
-      : \`<button onclick="quickBan('\${escHtml(x.telegram_id)}')" class="danger">حظر</button>\`) +
-    \`<button onclick="quickRemoveUser('\${escHtml(x.telegram_id)}')" class="secondary">إزالة</button>\`
+      ? `<button onclick="quickUnban('${escHtml(x.telegram_id)}')" class="success">رفع الحظر</button>`
+      : `<button onclick="quickBan('${escHtml(x.telegram_id)}')" class="danger">حظر</button>`) +
+    `<button onclick="quickRemoveUser('${escHtml(x.telegram_id)}')" class="secondary">إزالة</button>`
   );
 
   renderList(document.getElementById("my_bots_list"), d.my_bots || [], x =>
-    \`<b>#\${escHtml(x.id)} \${escHtml(x.name)}</b> (\${escHtml(x.username_or_url)})<div class="muted">\${escHtml(x.description || "")}</div>\` +
-    \`<button onclick="delMyBot(\${Number(x.id)})" class="danger">حذف</button>\`
+    `<b>#${escHtml(x.id)} ${escHtml(x.name)}</b> (${escHtml(x.username_or_url)})<div class="muted">${escHtml(x.description || "")}</div>` +
+    `<button onclick="delMyBot(${Number(x.id)})" class="danger">حذف</button>`
   );
 
   renderList(document.getElementById("ad_plans_list"), d.ad_plans || [], x =>
-    \`<b>#\${escHtml(x.id)} \${escHtml(x.label)}</b> — \${escHtml(x.duration_hours)} ساعة — <b>\${escHtml(x.price_text)}</b> \` +
-    \`<button onclick="delPlan(\${Number(x.id)})" class="danger">حذف</button>\`
+    `<b>#${escHtml(x.id)} ${escHtml(x.label)}</b> — ${escHtml(x.duration_hours)} ساعة — <b>${escHtml(x.price_text)}</b> ` +
+    `<button onclick="delPlan(${Number(x.id)})" class="danger">حذف</button>`
   );
 
   renderList(document.getElementById("ad_reqs"), d.ad_requests || [], x =>
-    \`<b>طلب #\${escHtml(x.id)}</b> | مستخدم: <code>\${escHtml(x.telegram_id)}</code> | المدة: <b>\${escHtml(x.duration_label)}</b> | السعر: <b>\${escHtml(x.price_text)}</b><br>\` +
-    \`النص: \${escHtml(x.ad_text)}<br>\` +
-    (x.ad_url ? \`الرابط: \${escHtml(x.ad_url)}<br>\` : "") +
-    (x.phone ? \`الهاتف: \${escHtml(x.phone)}<br>\` : "") +
-    \`<button onclick="adDecision(\${Number(x.id)},'approve')">موافقة ونشر</button>\` +
-    \`<button onclick="adDecision(\${Number(x.id)},'reject')" class="danger">رفض</button>\`
+    `<b>طلب #${escHtml(x.id)}</b> | مستخدم: <code>${escHtml(x.telegram_id)}</code> | المدة: <b>${escHtml(x.duration_label)}</b> | السعر: <b>${escHtml(x.price_text)}</b><br>` +
+    `النص: ${escHtml(x.ad_text)}<br>` +
+    (x.ad_url ? `الرابط: ${escHtml(x.ad_url)}<br>` : "") +
+    (x.phone ? `الهاتف: ${escHtml(x.phone)}<br>` : "") +
+    `<button onclick="adDecision(${Number(x.id)},'approve')">موافقة ونشر</button>` +
+    `<button onclick="adDecision(${Number(x.id)},'reject')" class="danger">رفض</button>`
   );
 
   renderList(document.getElementById("all_ads_list"), d.all_ads || [], x =>
-    \`<b>#\${escHtml(x.id)}</b> [\${escHtml(x.status)}] — \${escHtml(x.duration_label)} (\${escHtml(x.price_text)}) — \${escHtml(String(x.ad_text || "").slice(0, 70))} \` +
-    (x.status === "needs_review" ? \`<div class="muted">توقف النشر بعد انقطاع غير محسوم. افحص القناة يدوياً قبل إعادة المحاولة.</div><button onclick="retryReviewedAd(\${Number(x.id)})" class="secondary">تأكيد عدم النشر وإعادة الطلب للانتظار</button>\` : \`\`) +
-    \`<button onclick="deleteAdNow(\${Number(x.id)})" class="danger">حذف</button>\`
+    `<b>#${escHtml(x.id)}</b> [${escHtml(x.status)}] — ${escHtml(x.duration_label)} (${escHtml(x.price_text)}) — ${escHtml(String(x.ad_text || "").slice(0, 70))} ` +
+    (x.status === "needs_review" ? `<div class="muted">توقف النشر بعد انقطاع غير محسوم. افحص القناة يدوياً قبل إعادة المحاولة.</div><button onclick="retryReviewedAd(${Number(x.id)})" class="secondary">تأكيد عدم النشر وإعادة الطلب للانتظار</button>` : ``) +
+    `<button onclick="deleteAdNow(${Number(x.id)})" class="danger">حذف</button>`
   );
 
   renderList(document.getElementById("sham_reqs"), d.sham_exchanges || [], x =>
-    \`<b>طلب #\${escHtml(x.id)}</b> | العميل: <code>\${escHtml(x.telegram_id)}</code><br>\` +
-    \`الزوج: <b>\${escHtml(x.from_currency || x.currency_code)} → \${escHtml(x.to_currency || "—")}</b> | المرسل: <b>\${escHtml(x.sent_amount)} \${escHtml(x.from_currency || x.currency_code)}</b><br>\` +
-    \`المطلوب إرساله: <b>\${escHtml(x.total_to_send ?? x.sent_amount)}</b><br>\` +
-    \`الأجور: <b>\${escHtml(x.fee_amount ?? "—")} \${escHtml(x.fee_currency || "")}</b> (\${escHtml(x.fee_mode || "قديم")}) | المتوقع: <b>\${escHtml(x.expected_receive ?? "—")} \${escHtml(x.to_currency || "")}</b><br>\` +
-    \`السعر المطبق: \${escHtml(x.applied_rate ?? "—")} | رقم العملية: <code>\${escHtml(x.tx_id)}</code> | الاستلام: \${escHtml(x.recipient_info)}<br>\` +
-    \`<button onclick="shamComplete(\${Number(x.id)})">تأكيد وإرسال</button>\` +
-    \`<button onclick="shamReject(\${Number(x.id)})" class="danger">رفض</button>\`
+    `<b>طلب #${escHtml(x.id)}</b> | العميل: <code>${escHtml(x.telegram_id)}</code><br>` +
+    `الزوج: <b>${escHtml(x.from_currency || x.currency_code)} → ${escHtml(x.to_currency || "—")}</b> | المرسل: <b>${escHtml(x.sent_amount)} ${escHtml(x.from_currency || x.currency_code)}</b><br>` +
+    `المطلوب إرساله: <b>${escHtml(x.total_to_send ?? x.sent_amount)}</b><br>` +
+    `الأجور: <b>${escHtml(x.fee_amount ?? "—")} ${escHtml(x.fee_currency || "")}</b> (${escHtml(x.fee_mode || "قديم")}) | المتوقع: <b>${escHtml(x.expected_receive ?? "—")} ${escHtml(x.to_currency || "")}</b><br>` +
+    `السعر المطبق: ${escHtml(x.applied_rate ?? "—")} | رقم العملية: <code>${escHtml(x.tx_id)}</code> | الاستلام: ${escHtml(x.recipient_info)}<br>` +
+    `<button onclick="shamComplete(${Number(x.id)})">تأكيد وإرسال</button>` +
+    `<button onclick="shamReject(${Number(x.id)})" class="danger">رفض</button>`
   );
 
   renderList(document.getElementById("support"), d.support || [], x =>
-    \`<b>#\${escHtml(x.id)}</b> من <code>\${escHtml(x.telegram_id)}</code>: \${escHtml(x.message)}<br>\` +
-    \`<input id="rep_\${Number(x.id)}" placeholder="اكتب الرد">\` +
-    \`<button onclick="replySupport('\${escHtml(x.telegram_id)}',\${Number(x.id)})">إرسال الرد</button>\`
+    `<b>#${escHtml(x.id)}</b> من <code>${escHtml(x.telegram_id)}</code>: ${escHtml(x.message)}<br>` +
+    `<input id="rep_${Number(x.id)}" placeholder="اكتب الرد">` +
+    `<button onclick="replySupport('${escHtml(x.telegram_id)}',${Number(x.id)})">إرسال الرد</button>`
   );
 
   renderList(document.getElementById("logs"), d.logs || [], x =>
-    \`<b>\${escHtml(adminActionLabel(x.action))}</b>: \${escHtml(readableLogDetails(x.details) || "لا توجد تفاصيل إضافية")} <span class="muted">(\${escHtml(x.created_at_syria || x.created_at)})</span>\`
+    `<b>${escHtml(adminActionLabel(x.action))}</b>: ${escHtml(readableLogDetails(x.details) || "لا توجد تفاصيل إضافية")} <span class="muted">(${escHtml(x.created_at_syria || x.created_at)})</span>`
   );
 }
 
@@ -10765,7 +10765,7 @@ const broadcast = () => run(async () => {
   const d = await apiCall("/broadcast", { text });
   document.getElementById("bcast").value = "";
   await load();
-  show(\`تمت جدولة الإذاعة #\${d.jobId} (المُرسَل: \${d.sent} / \${d.totalTargets} - الحالة: \${d.status})\`);
+  show(`تمت جدولة الإذاعة #${d.jobId} (المُرسَل: ${d.sent} / ${d.totalTargets} - الحالة: ${d.status})`);
 });
 
 const saveShamLink = () => run(async () => { await apiCall("/sham/link", { link: document.getElementById("sham_link").value.trim() }); await load(); show("تم حفظ رابط شام كاش"); });
@@ -10808,7 +10808,7 @@ const addPlan = () => run(async () => {
   show("تمت إضافة الباقة");
 });
 const delPlan = id => run(async () => { await apiCall("/ad/plans/delete", { id }); await load(); show("تم حذف الباقة"); });
-const adDecision = (id, decision) => run(async () => { const d = await apiCall("/ad/decision", { id, decision }); await load(); show(decision === "approve" ? \`تم نشر الإعلان وجدولة إذاعة مهمة #\${d.jobId || ""}\` : "تم رفض الطلب"); });
+const adDecision = (id, decision) => run(async () => { const d = await apiCall("/ad/decision", { id, decision }); await load(); show(decision === "approve" ? `تم نشر الإعلان وجدولة إذاعة مهمة #${d.jobId || ""}` : "تم رفض الطلب"); });
 const retryReviewedAd = id => run(async () => {
   if (!confirm("تأكدت بنفسك من عدم نشر الإعلان في القناة؟ إذا كان قد نُشر فلا تعِد المحاولة حتى لا يتكرر.")) return;
   await apiCall("/ads/retry-reviewed", { id });
