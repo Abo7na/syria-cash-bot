@@ -2169,11 +2169,27 @@ async function processBroadcastJobs(env, maxRuntimeMs = BROADCAST_MAX_MS) {
 }
 
 async function botLink(env) {
-  let username = String(env.BOT_USERNAME || "").replace(/^@/, "");
-  if (!username) {
-    try { username = (await tg(env, "getMe", {})).username || ""; } catch {}
+  let username = String(env.BOT_USERNAME || "").trim().replace(/^@/, "");
+  if (!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(username)) {
+    try {
+      const me = await tg(env, "getMe", {});
+      username = String(me?.username || "").trim();
+    } catch {
+      username = "";
+    }
   }
-  return username ? `https://t.me/${username}` : "https://t.me/";
+  return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(username)
+    ? \`https://t.me/\${username}\`
+    : "";
+}
+
+async function referralBotLink(env) {
+  const me = await tg(env, "getMe", {});
+  const username = String(me?.username || "").trim();
+  if (!me?.is_bot || !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(username)) {
+    throw new Error("Telegram did not return a valid bot username");
+  }
+  return \`https://t.me/\${username}\`;
 }
 
 // Convert Telegram HTML bulletin content into readable plain text for WhatsApp.
@@ -6874,7 +6890,18 @@ async function referralsView(env, userId, lang = "ar") {
     };
   }
   const code = String(userId);
-  const link = `${await botLink(env)}?start=ref_${code}`;
+  let link = "";
+  try {
+    link = \`\${await referralBotLink(env)}?start=ref_\${encodeURIComponent(code)}\`;
+  } catch (error) {
+    console.error("Referral link generation failed", error?.message || error);
+    return {
+      text: en
+        ? "⚠️ The invitation link is temporarily unavailable. Please try again later."
+        : "⚠️ تعذر إنشاء رابط الدعوة حالياً. يرجى المحاولة مرة أخرى لاحقاً.",
+      keyboard: actionBar(lang, { back: "home", cancel: false, includeHome: true })
+    };
+  }
   const [count, balance] = await Promise.all([
     database(env).prepare("SELECT COUNT(*) AS total FROM referrals WHERE inviter_telegram_id=?").bind(code).first(),
     database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(code).first()
@@ -6911,21 +6938,29 @@ async function handleTelegram(env, update) {
     return;
   }
 
-  const startExistingUser = txt.startsWith("/start")
+  const isStartCommand = /^\/start(?:@\w+)?(?:\s|$)/.test(txt);
+  const startMatch = isStartCommand
+    ? txt.match(/^\/start(?:@\w+)?(?:\s+ref_(\d{1,20}))?$/)
+    : null;
+  const startExistingUser = isStartCommand
     ? await database(env).prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(String(id)).first()
     : null;
 
   await upsertUser(env, m.from);
 
   const access = await guardAccess(env, chat, id, m.chat?.type, lang, false, preBan);
+  if (isStartCommand && !startExistingUser && startMatch?.[1] &&
+      (access.ok || access.reason === "force_sub")) {
+    try {
+      await processReferralStart(env, String(id), startMatch[1], lang);
+    } catch (error) {
+      console.error("Referral start processing failed", error?.message || error);
+    }
+  }
   if (!access.ok) return;
 
-  if (txt.startsWith("/start")) {
+  if (isStartCommand) {
     await clearState(env, id);
-    const startMatch = txt.match(/^\/start(?:@\w+)?(?:\s+ref_(\d+))?/);
-    if (!startExistingUser && startMatch?.[1]) {
-      await processReferralStart(env, String(id), startMatch[1], lang);
-    }
     await showHome(env, chat, lang);
     return;
   }
