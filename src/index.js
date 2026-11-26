@@ -1686,6 +1686,17 @@ function styledKeyboard(keyboard) {
     if (/^ops_sham_status_(?:completed|refunded)$/.test(data)) return { ...button, style: "success" };
     if (/^ops_sham_status_rejected$/.test(data)) return { ...button, style: "danger" };
     if (/^ops_sham_status_pending$/.test(data)) return { ...button, style: "primary" };
+
+    // Customer-facing visual identity: market = green, calculators = red,
+    // Sham Cash = blue. Other customer actions remain neutral by default.
+    if (/^(?:hub_market|rates|gold|allrates)$/.test(data)) return { ...button, style: "success" };
+    if (/^(?:hub_calculators|calc|goldcalc)$/.test(data) || /^(?:src|dst|goldk)_/.test(data)) {
+      return { ...button, style: "danger" };
+    }
+    if (/^(?:sham_exchange|sham_back_|shamfee_|sham_|ops_sham_period_)/.test(data)) {
+      return { ...button, style: "primary" };
+    }
+
     if (/^adm_sham_(?:list|status)_completed(?:_|$)/.test(data)) return { ...button, style: "success" };
     if (/^adm_sham_(?:list|status)_rejected(?:_|$)/.test(data)) return { ...button, style: "danger" };
     if (/^adm_sham_(?:list|status)_pending(?:_|$)/.test(data)) return { ...button, style: "primary" };
