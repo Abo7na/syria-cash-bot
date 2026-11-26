@@ -686,6 +686,19 @@ async function handleWheelSpin(request,env) {
   const balance=await db.prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
   return wheelCorsJson({ok:true,...spin,balance:Number(balance?.cached_balance||0)});
 }
+function wheelHtml() {
+  return new Response(wheelPageHtml(), {headers:{
+    "content-type":"text/html; charset=utf-8",
+    "cache-control":"no-store",
+    "x-content-type-options":"nosniff",
+    "x-frame-options":"DENY",
+    "referrer-policy":"no-referrer",
+    "permissions-policy":"camera=(), microphone=(), geolocation=()",
+    "cross-origin-opener-policy":"same-origin",
+    "cross-origin-resource-policy":"same-origin",
+    "content-security-policy":"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https:; connect-src 'self'; upgrade-insecure-requests"
+  }});
+}
 function wheelPageHtml() {
 return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://telegram.org/js/telegram-web-app.js"></script><title>عجلة سوريا كاش</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#193b66,#071426 68%);color:#fff;font-family:Arial,sans-serif;text-align:center;padding:22px 14px}.wrap{max-width:460px;margin:auto}.brand{color:#e8c66d;font-weight:bold;letter-spacing:2px}.sub{color:#c6d5e8;margin:8px 0 18px}.wheelbox{position:relative;width:min(84vw,340px);height:min(84vw,340px);margin:20px auto}.pointer{position:absolute;z-index:3;top:-7px;left:calc(50% - 15px);border-left:15px solid transparent;border-right:15px solid transparent;border-top:0;border-bottom:30px solid #f4d27b;filter:drop-shadow(0 2px 4px #000)}canvas{width:100%;height:100%;filter:drop-shadow(0 10px 24px #0009)}.hub{position:absolute;z-index:2;inset:calc(50% - 30px);border-radius:50%;background:#0b1c32;border:4px solid #e5c16c;display:grid;place-items:center;color:#f6d889;font-weight:bold}.btn{border:0;border-radius:14px;padding:14px 25px;background:linear-gradient(135deg,#f4d27b,#b88a32);color:#17243a;font-weight:bold;font-size:18px;width:100%;max-width:300px}.btn:disabled{opacity:.5}.panel{background:#10243d;border:1px solid #365276;border-radius:16px;padding:14px;margin:14px 0}.muted{color:#b8c9df;font-size:14px}#result{min-height:34px;color:#f5d782;font-size:20px;font-weight:bold;margin:14px}</style></head><body><div class="wrap"><div class="brand">SYRIA CASH</div><h2>🎡 عجلة الحظ</h2><div class="sub">فرصة يومية مجانية، ومحاولات إضافية بالنقاط</div><div class="panel">رصيدك: <b id="balance">—</b> ⭐<br><span class="muted" id="status">جارٍ التحميل…</span></div><div class="wheelbox"><div class="pointer"></div><canvas id="wheel" width="700" height="700"></canvas><div class="hub">SC</div></div><button class="btn" id="spin">🎯 ابدأ الدوران</button><div id="result"></div><div class="muted">يتم تحديد النتيجة والتحقق من المحاولة على خوادم سوريا كاش</div></div><script>
@@ -11538,7 +11551,7 @@ export default {
     }
 
     if (request.method === "GET" && path === "/wheel") {
-      return html(wheelPageHtml());
+      return wheelHtml();
     }
     if (request.method === "GET" && path === "/wheel/state") {
       return await handleWheelState(request,env);
