@@ -7098,12 +7098,21 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,"تم إلغاء طلب الاستبدال.\n\n"+view.text,view.keyboard);return;
   }
   if(data==="my_redemptions"){
-    await clearState(env,id);
-    const rows=await database(env).prepare("SELECT id,points_amount,payout_amount,payout_currency,status,created_at FROM points_redemptions WHERE telegram_id=? ORDER BY id DESC LIMIT 10").bind(String(id)).all();
-    const list=rows.results||[];
-    const statusText=lang==="en"?{pending:"Pending review",approved:"Approved — awaiting payout",paid:"Paid",rejected:"Rejected — points refunded",cancelled:"Cancelled"}:{pending:"بانتظار المراجعة",approved:"معتمد — بانتظار الدفع",paid:"مدفوع",rejected:"مرفوض — أُعيدت النقاط",cancelled:"ملغى"};
-    const lines=list.map(x=>"• <b>#"+x.id+"</b> — "+fmt(x.points_amount)+(lang==="en"?" points → ":" نقطة ← ")+fmt(x.payout_amount)+" "+esc(x.payout_currency)+"\n"+(lang==="en"?"Status: ":"الحالة: ")+"<b>"+esc(statusText[x.status]||x.status)+"</b> | "+esc(x.created_at||""));
-    await edit(env,chat,messageId,lang==="en"?"📤 <b>My redemption requests</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.length?lines.join("\n\n"):"No previous redemption requests."):"📤 <b>طلبات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد طلبات استبدال سابقة."),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;
+    await clearState(env,id);const rows=await database(env).prepare("SELECT id,points_amount,payout_amount,payout_currency,status,created_at FROM points_redemptions WHERE telegram_id=? ORDER BY id DESC LIMIT 10").bind(String(id)).all();
+    const labels=lang==="en"?{pending:"Pending",approved:"Approved",paid:"Paid",rejected:"Rejected",cancelled:"Cancelled"}:{pending:"قيد المراجعة",approved:"معتمد",paid:"مدفوع",rejected:"مرفوض",cancelled:"ملغى"};
+    const lines=(rows.results||[]).map(x=>"• #"+x.id+" — "+fmt(x.points_amount)+" نقطة ← "+fmt(x.payout_amount)+" "+esc(x.payout_currency)+" | "+esc(labels[x.status]||x.status)+"\n"+esc(x.created_at||""));
+    const buttons=[["all","pending","approved","paid","rejected","cancelled"].map((v,i)=>({text:lang==="en"?["All","Pending","Approved","Paid","Rejected","Cancelled"][i]:["الكل","قيد المراجعة","معتمد","مدفوع","مرفوض","ملغى"][i],callback_data:"my_redemptions_filter_"+v}))];
+    buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
+    await edit(env,chat,messageId,(lang==="en"?"📤 <b>My redemption requests</b>":"📤 <b>طلبات استبدال النقاط</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(lang==="en"?"No requests.":"لا توجد طلبات.")),{inline_keyboard:buttons});return;
+  }
+  const redemptionFilter=data.match(/^my_redemptions_filter_(all|pending|approved|paid|rejected|cancelled)$/);
+  if(redemptionFilter){
+    const status=redemptionFilter[1],rows=await database(env).prepare("SELECT id,points_amount,payout_amount,payout_currency,status,created_at FROM points_redemptions WHERE telegram_id=?"+(status==="all"?"":" AND status=?")+" ORDER BY id DESC LIMIT 10").bind(...(status==="all"?[String(id)]:[String(id),status])).all();
+    const labels=lang==="en"?{pending:"Pending",approved:"Approved",paid:"Paid",rejected:"Rejected",cancelled:"Cancelled"}:{pending:"قيد المراجعة",approved:"معتمد",paid:"مدفوع",rejected:"مرفوض",cancelled:"ملغى"};
+    const lines=(rows.results||[]).map(x=>"• #"+x.id+" — "+fmt(x.points_amount)+" نقطة ← "+fmt(x.payout_amount)+" "+esc(x.payout_currency)+" | "+esc(labels[x.status]||x.status)+"\n"+esc(x.created_at||""));
+    const buttons=[["all","pending","approved","paid","rejected","cancelled"].map((v,i)=>({text:(status===v?"✅ ":"")+(lang==="en"?["All","Pending","Approved","Paid","Rejected","Cancelled"][i]:["الكل","قيد المراجعة","معتمد","مدفوع","مرفوض","ملغى"][i]),callback_data:"my_redemptions_filter_"+v}))];
+    buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
+    await edit(env,chat,messageId,(lang==="en"?"📤 <b>My redemption requests</b>":"📤 <b>طلبات استبدال النقاط</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(lang==="en"?"No requests.":"لا توجد طلبات.")),{inline_keyboard:buttons});return;
   }
 
   if (data === "points_topup_start") {
@@ -7272,17 +7281,12 @@ async function handleCallback(env, c, publicOrigin) {
     if((await setting(env,"ui_my_prizes_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
     await clearState(env,id);const view=await raffleMyWinsView(env,id,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
-  if(data==="raffle_my_tickets"||/^raffle_tickets_page_\d+$/.test(data)){
+  if(data==="raffle_my_tickets"||/^raffle_tickets_page_\d+(?:_(?:all|active|ended))?$/.test(data)){
     if((await setting(env,"ui_raffles_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
-    await clearState(env,id);const pageMatch=data.match(/^raffle_tickets_page_(\d+)$/),page=pageMatch?Number(pageMatch[1]):0;
-    const view=await raffleMyTicketsView(env,id,lang,page);await edit(env,chat,messageId,view.text,view.keyboard);return;
+    await clearState(env,id);const m=data.match(/^raffle_tickets_page_(\d+)(?:_(all|active|ended))?$/),view=await raffleMyTicketsView(env,id,lang,m?Number(m[1]):0,m?.[2]||"all");await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
-  const ticketViewMatch=data.match(/^raffle_ticket_view_(\d+)_(\d+)$/);
-  if(ticketViewMatch){
-    const view=await raffleTicketDetailView(env,id,Number(ticketViewMatch[1]),lang,Number(ticketViewMatch[2]));
-    if(!view){await edit(env,chat,messageId,lang==="en"?"Ticket not found.":"لم يتم العثور على التذكرة.",actionBar(lang,{back:"raffle_my_tickets",cancel:false,includeHome:true}));return;}
-    await edit(env,chat,messageId,view.text,view.keyboard);return;
-  }
+  const ticketViewMatch=data.match(/^raffle_ticket_view_(\d+)_(\d+)(?:_(all|active|ended))?$/);
+  if(ticketViewMatch){const view=await raffleTicketDetailView(env,id,Number(ticketViewMatch[1]),lang,Number(ticketViewMatch[2]),ticketViewMatch[3]||"all");if(!view){await edit(env,chat,messageId,"لم يتم العثور على التذكرة.",actionBar(lang,{back:"raffle_my_tickets",cancel:false,includeHome:true}));return;}await edit(env,chat,messageId,view.text,view.keyboard);return;}
   const raffleCustomerMatch=data.match(/^raffle_customer_(\d+)$/);
   if(raffleCustomerMatch){
     if((await setting(env,"raffles_enabled","0"))!=="1"){await clearState(env,id);await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
@@ -7298,16 +7302,9 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
   const pointsDetailMatch=data.match(/^points_history_view_(\d+)_(\d+)$/);
-  if(pointsDetailMatch){
-    await clearState(env,id);const view=await pointsHistoryDetailView(env,id,Number(pointsDetailMatch[1]),lang,Number(pointsDetailMatch[2]));
-    if(!view){await edit(env,chat,messageId,lang==="en"?"Transaction not found.":"لم يتم العثور على الحركة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
-    await edit(env,chat,messageId,view.text,view.keyboard);return;
-  }
-  const pointsHistoryMatch=data.match(/^points_history_(\d+)$/);
-  if(pointsHistoryMatch){
-    await clearState(env,id);const view=await pointsHistoryView(env,id,lang,Number(pointsHistoryMatch[1]));
-    await edit(env,chat,messageId,view.text,view.keyboard);return;
-  }
+  if(pointsDetailMatch){await clearState(env,id);const view=await pointsHistoryDetailView(env,id,Number(pointsDetailMatch[1]),lang,Number(pointsDetailMatch[2]));if(!view){await edit(env,chat,messageId,"لم يتم العثور على الحركة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}await edit(env,chat,messageId,view.text,view.keyboard);return;}
+  const pointsHistoryMatch=data.match(/^points_history_(\d+)(?:_(all|earned|spent)_(all|day|week|month))?$/);
+  if(pointsHistoryMatch){await clearState(env,id);const view=await pointsHistoryView(env,id,lang,Number(pointsHistoryMatch[1]),pointsHistoryMatch[2]||"all",pointsHistoryMatch[3]||"all");await edit(env,chat,messageId,view.text,view.keyboard);return;}
   if(data==="points_promo_start"){
     if((await setting(env,"points_promo_enabled","0"))!=="1"){await edit(env,chat,messageId,lang==="en"?"Promo codes are currently unavailable.":"خدمة الأكواد الترويجية غير متاحة حالياً.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
     await setState(env,id,"points_promo_redeem_input");
@@ -7315,11 +7312,20 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
   if(data==="my_promo_history"){
-    await clearState(env,id);
-    const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=? ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
+    await clearState(env,id);const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=? ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
     const lines=(rows.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — +"+fmt(x.reward_points)+" نقطة | "+esc(x.created_at||""));
-    await edit(env,chat,messageId,lang==="en"?"📜 <b>My promo code history</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||"No promo codes redeemed yet."):"📜 <b>سجل الأكواد الترويجية</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||"لم تستخدم أي كود ترويجي بعد."),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
-    return;
+    const buttons=[["all","day","week","month"].map((v,i)=>({text:lang==="en"?["All","24 hours","7 days","30 days"][i]:["الكل","اليوم","أسبوع","شهر"][i],callback_data:"my_promo_filter_"+v}))];
+    buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
+    await edit(env,chat,messageId,(lang==="en"?"📜 <b>Promo code history</b>":"📜 <b>سجل الأكواد الترويجية</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(lang==="en"?"No codes used.":"لم تستخدم أي كود بعد.")),{inline_keyboard:buttons});return;
+  }
+  const promoFilter=data.match(/^my_promo_filter_(all|day|week|month)$/);
+  if(promoFilter){
+    const p=promoFilter[1],clause=p==="day"?" AND datetime(r.created_at)>=datetime('now','-1 day')":p==="week"?" AND datetime(r.created_at)>=datetime('now','-7 days')":p==="month"?" AND datetime(r.created_at)>=datetime('now','-30 days')":"";
+    const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=?"+clause+" ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
+    const lines=(rows.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — +"+fmt(x.reward_points)+" نقطة | "+esc(x.created_at||""));
+    const buttons=[["all","day","week","month"].map((v,i)=>({text:(p===v?"✅ ":"")+(lang==="en"?["All","24 hours","7 days","30 days"][i]:["الكل","اليوم","أسبوع","شهر"][i]),callback_data:"my_promo_filter_"+v}))];
+    buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
+    await edit(env,chat,messageId,(lang==="en"?"📜 <b>Promo code history</b>":"📜 <b>سجل الأكواد الترويجية</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(lang==="en"?"No codes used.":"لا توجد أكواد ضمن الفترة.")),{inline_keyboard:buttons});return;
   }
   if (data === "my_referrals") {
     const view = await referralsView(env, id, lang);
