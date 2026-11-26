@@ -2681,7 +2681,7 @@ async function raffleMyTicketsView(env,userId,lang="ar",page=0,status="all"){
  const binds=status==="all"?[String(userId),size+1,p*size]:[String(userId),stamp,size+1,p*size];
  const q=await database(env).prepare("SELECT t.id,t.ticket_number,t.created_at,r.title FROM raffle_tickets t JOIN raffles r ON r.id=t.raffle_id WHERE t.telegram_id=? AND t.is_test=0 AND t.ticket_type='paid'"+extra+" ORDER BY t.id DESC LIMIT ? OFFSET ?").bind(...binds).all(),list=q.results||[],items=list.slice(0,size),buttons=[];
  buttons.push([{text:(status==="all"?"● ":"")+(en?"All":"الكل"),callback_data:"raffle_tickets_page_0_all",style:status==="all"?"success":"primary"},{text:(status==="active"?"● ":"")+(en?"Ongoing":"جارية"),callback_data:"raffle_tickets_page_0_active",style:status==="active"?"success":"primary"},{text:(status==="ended"?"● ":"")+(en?"Ended":"منتهية"),callback_data:"raffle_tickets_page_0_ended",style:status==="ended"?"success":"primary"}]);
- for(let i=0;i<items.length;i+=6){buttons.push(items.slice(i,i+6).map((t,j)=>({text:"◆ "+String(i+j+1+p*size),callback_data:"raffle_ticket_view_"+t.id+"_"+p+"_"+status,style:"primary"})));}
+ for(let i=0;i<items.length;i+=6){buttons.push(items.slice(i,i+6).map((t,j)=>({text:String(i+j+1+p*size),callback_data:"raffle_ticket_view_"+t.id+"_"+p+"_"+status,style:"primary"})));}
  const nav=[];if(p)nav.push({text:en?"⬅️ Previous":"⬅️ السابق",callback_data:"raffle_tickets_page_"+(p-1)+"_"+status});if(list.length>size)nav.push({text:en?"Next ➡️":"التالي ➡️",callback_data:"raffle_tickets_page_"+(p+1)+"_"+status});if(nav.length)buttons.push(nav);
  buttons.push([{text:en?"🏆 My wins":"🏆 سجل فوزي",callback_data:"raffle_my_wins"},{text:en?"⬅️ Raffles":"⬅️ المسابقات",callback_data:"raffles_list"}],...actionBar(lang,{back:"home",cancel:false,includeHome:true}).inline_keyboard);
  return {text:(en?"🎫 <b>My tickets</b>":"🎫 <b>تذاكري</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(items.length?(en?"Select a ticket number to view its details.":"اختر رقم التذكرة لعرض تفاصيلها."):(en?"No tickets in this category.":"لا توجد تذاكر ضمن هذا التصنيف."))+"\n"+(en?"Page ":"الصفحة ")+(p+1),keyboard:{inline_keyboard:buttons}};
@@ -6562,7 +6562,7 @@ async function pointsHistoryView(env,userId,lang="ar",page=0,type="all",period="
  const cutoff={day:"start of day",week:"-7 days",month:"-30 days",year:"-1 year"}[period]||"start of day";
  w.push("datetime(created_at)>=datetime('now','"+cutoff+"')");
  const q=await database(env).prepare("SELECT id,amount_signed,customer_description,created_at FROM points_ledger WHERE "+w.join(" AND ")+" ORDER BY id DESC LIMIT ? OFFSET ?").bind(...b,size+1,p*size).all(),list=q.results||[],items=list.slice(0,size),buttons=[];
- for(let i=0;i<items.length;i+=6){buttons.push(items.slice(i,i+6).map((x,j)=>({text:"◆ "+String(i+j+1+p*size),callback_data:"points_history_view_"+x.id+"_"+p+"_"+type+"_"+period,style:"primary"})));}
+ for(let i=0;i<items.length;i+=6){buttons.push(items.slice(i,i+6).map((x,j)=>({text:String(i+j+1+p*size),callback_data:"points_history_view_"+x.id+"_"+p+"_"+type+"_"+period,style:"primary"})));}
  buttons.push([{text:(type==="all"?"● ":"")+(en?"All":"الكل"),callback_data:"points_history_0_all_"+period,style:type==="all"?"success":"primary"},{text:(type==="earned"?"● ":"")+(en?"Earned":"مكتسب"),callback_data:"points_history_0_earned_"+period,style:type==="earned"?"success":"primary"},{text:(type==="spent"?"● ":"")+(en?"Used":"مستخدم"),callback_data:"points_history_0_spent_"+period,style:type==="spent"?"success":"primary"}]);
  buttons.push(["day","week","month","year"].map((v,i)=>({text:(period===v?"● ":"")+(en?["Day","Week","Month","Year"][i]:["يوم","أسبوع","شهر","سنة"][i]),callback_data:"points_history_0_"+type+"_"+v,style:period===v?"success":"primary"})));
  const nav=[];if(p)nav.push({text:en?"⬅️ Previous":"⬅️ السابق",callback_data:"points_history_"+(p-1)+"_"+type+"_"+period});if(list.length>size)nav.push({text:en?"Next ➡️":"التالي ➡️",callback_data:"points_history_"+(p+1)+"_"+type+"_"+period});if(nav.length)buttons.push(nav);
@@ -7302,9 +7302,9 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env, chat, messageId, view.text, view.keyboard);
     return;
   }
-  const pointsDetailMatch=data.match(/^points_history_view_(\d+)_(\d+)(?:_(all|earned|spent)_(all|day|week|month))?$/);
+  const pointsDetailMatch=data.match(/^points_history_view_(\d+)_(\d+)(?:_(all|earned|spent)_(day|week|month|year))?$/);
   if(pointsDetailMatch){await clearState(env,id);const view=await pointsHistoryDetailView(env,id,Number(pointsDetailMatch[1]),lang,Number(pointsDetailMatch[2]));if(!view){await edit(env,chat,messageId,"لم يتم العثور على الحركة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}if(pointsDetailMatch[3]&&pointsDetailMatch[4])view.keyboard.inline_keyboard[0][0].callback_data="points_history_"+pointsDetailMatch[2]+"_"+pointsDetailMatch[3]+"_"+pointsDetailMatch[4];await edit(env,chat,messageId,view.text,view.keyboard);return;}
-  const pointsHistoryMatch=data.match(/^points_history_(\d+)(?:_(all|earned|spent)_(all|day|week|month))?$/);
+  const pointsHistoryMatch=data.match(/^points_history_(\d+)(?:_(all|earned|spent)_(day|week|month|year))?$/);
   if(pointsHistoryMatch){await clearState(env,id);const view=await pointsHistoryView(env,id,lang,Number(pointsHistoryMatch[1]),pointsHistoryMatch[2]||"all",pointsHistoryMatch[3]||"all");await edit(env,chat,messageId,view.text,view.keyboard);return;}
   if(data==="points_promo_start"){
     if((await setting(env,"points_promo_enabled","0"))!=="1"){await edit(env,chat,messageId,lang==="en"?"Promo codes are currently unavailable.":"خدمة الأكواد الترويجية غير متاحة حالياً.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
