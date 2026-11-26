@@ -1345,19 +1345,13 @@ function operationsSectionKeyboard(lang="ar"){
 
 function operationsPeriodKeyboard(kind,lang="ar"){
   const en=lang==="en";
-  const periods=[
-    {key:"day",ar:"📅 اليوم",en:"📅 Today"},
-    {key:"week",ar:"🗓️ هذا الأسبوع",en:"🗓️ This week"},
-    {key:"month",ar:"📆 هذا الشهر",en:"📆 This month"},
-    {key:"year",ar:"📊 هذه السنة",en:"📊 This year"}
-  ];
-  const rows=[];
-  for(let i=0;i<periods.length;i+=2){
-    rows.push(periods.slice(i,i+2).map(p=>({text:en?p.en:p.ar,callback_data:"ops_period_"+kind+"_"+p.key})));
-  }
-  rows.push([{text:en?"📚 All operations":"📚 كل العمليات",callback_data:"ops_period_"+kind+"_all"}]);
-  rows.push(...operationsSectionKeyboard(lang).inline_keyboard);
-  return {inline_keyboard:rows};
+  return {inline_keyboard:[
+    [{text:en?"📅 Today":"📅 اليوم",callback_data:"ops_period_"+kind+"_day"},{text:en?"🗓️ This week":"🗓️ هذا الأسبوع",callback_data:"ops_period_"+kind+"_week"}],
+    [{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"ops_period_"+kind+"_month"},{text:en?"📊 This year":"📊 هذه السنة",callback_data:"ops_period_"+kind+"_year"}],
+    [{text:en?"📚 All operations":"📚 كل العمليات",callback_data:"ops_period_"+kind+"_all"}],
+    [{text:en?"↩️ Back to my operations":"العودة إلى سجل عملياتي",callback_data:"my_operations"}],
+    [{text:en?"🏠 Back to main menu":"العودة إلى الرئيسية",callback_data:"home"}]
+  ]};
 }
 
 async function userShamStatusView(env,userId,lang="ar"){
@@ -1386,7 +1380,7 @@ function userShamStatusPeriodKeyboard(status,lang="ar",showPeriods=true){
     rows.push(
       [{text:en?"📅 Today":"📅 اليوم",callback_data:"ops_sham_period_"+status+"_day"},{text:en?"🗓️ This week":"🗓️ هذا الأسبوع",callback_data:"ops_sham_period_"+status+"_week"}],
       [{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"ops_sham_period_"+status+"_month"},{text:en?"📊 This year":"📊 هذه السنة",callback_data:"ops_sham_period_"+status+"_year"}],
-      [{text:en?"📚 All periods":"📚 كل الفترات",callback_data:"ops_sham_period_"+status+"_all"}]
+      [{text:en?"📚 All operations":"📚 كل العمليات",callback_data:"ops_sham_period_"+status+"_all"}]
     );
   }else{
     rows.push(
@@ -1394,8 +1388,8 @@ function userShamStatusPeriodKeyboard(status,lang="ar",showPeriods=true){
       [{text:en?"❌ Rejected":"❌ مرفوضة",callback_data:"ops_sham_status_rejected"},{text:en?"💚 Refund completed":"💚 تمت إعادة المبلغ",callback_data:"ops_sham_status_refunded"}]
     );
   }
-  rows.push([{text:en?"↩️ Back to operations history":"العودة إلى سجل عملياتي",callback_data:"ops_section_sham"}]);
-  rows.push([{text:en?"🏠 Home":"العودة إلى الرئيسية",callback_data:"home"}]);
+  rows.push([{text:en?"↩️ Back to my operations":"العودة إلى سجل عملياتي",callback_data:"my_operations"}]);
+  rows.push([{text:en?"🏠 Back to main menu":"العودة إلى الرئيسية",callback_data:"home"}]);
   return {inline_keyboard:rows};
 }
 async function userShamStatusPeriodView(env,userId,status,lang="ar"){
@@ -6565,9 +6559,13 @@ async function pointsHistoryView(env,userId,lang="ar",page=0,type="all",period="
  if(period==="year")w.push("date(created_at,'+3 hours')>=date('now','+3 hours','start of year') AND date(created_at,'+3 hours')<date('now','+3 hours','start of year','+1 year')");
  const q=await database(env).prepare("SELECT id,amount_signed,customer_description,created_at FROM points_ledger WHERE "+w.join(" AND ")+" ORDER BY id DESC LIMIT ? OFFSET ?").bind(...b,size+1,p*size).all(),list=q.results||[],items=list.slice(0,size),buttons=[];
  for(let i=0;i<items.length;i+=6){buttons.push(items.slice(i,i+6).map((x,j)=>({text:String(i+j+1+p*size),callback_data:"points_history_view_"+x.id+"_"+p+"_"+type+"_"+period,style:"primary"})));}
- buttons.push(["day","week","month","year"].map((v,i)=>({text:(period===v?"✅ ":"")+(en?["📅 Day","🗓️ Week","📆 Month","📊 Year"][i]:["📅 اليوم","🗓️ هذا الأسبوع","📆 هذا الشهر","📊 هذه السنة"][i]),callback_data:"points_history_0_"+type+"_"+v,style:period===v?"success":"primary"})));
- buttons.push([{text:(period==="all"?"✅ ":"")+(en?"📚 All operations":"📚 كل العمليات"),callback_data:"points_history_0_"+type+"_all",style:period==="all"?"success":"primary"}]);
- buttons.push([{text:(type==="all"?"✅ ":"")+(en?"All":"الكل"),callback_data:"points_history_0_all_"+period,style:type==="all"?"success":"primary"},{text:(type==="earned"?"✅ ":"")+(en?"Earned":"مكتسب"),callback_data:"points_history_0_earned_"+period,style:type==="earned"?"success":"primary"},{text:(type==="spent"?"✅ ":"")+(en?"Used":"مستخدم"),callback_data:"points_history_0_spent_"+period,style:type==="spent"?"success":"primary"}]);
+ buttons.push(
+  [{text:(period==="day"?"✅ ":"")+(en?"📅 Today":"📅 اليوم"),callback_data:"points_history_0_"+type+"_day",style:period==="day"?"success":"primary"},{text:(period==="week"?"✅ ":"")+(en?"🗓️ This week":"🗓️ هذا الأسبوع"),callback_data:"points_history_0_"+type+"_week",style:period==="week"?"success":"primary"}],
+  [{text:(period==="month"?"✅ ":"")+(en?"📆 This month":"📆 هذا الشهر"),callback_data:"points_history_0_"+type+"_month",style:period==="month"?"success":"primary"},{text:(period==="year"?"✅ ":"")+(en?"📊 This year":"📊 هذه السنة"),callback_data:"points_history_0_"+type+"_year",style:period==="year"?"success":"primary"}],
+  [{text:(period==="all"?"✅ ":"")+(en?"📚 All operations":"📚 كل العمليات"),callback_data:"points_history_0_"+type+"_all",style:period==="all"?"success":"primary"}],
+  [{text:en?"↩️ Back to points wallet":"العودة إلى محفظة نقاطي",callback_data:"my_points"}],
+  [{text:en?"🏠 Back to main menu":"العودة إلى الرئيسية",callback_data:"home"}]
+ );
  const nav=[];if(p)nav.push({text:en?"⬅️ Previous":"⬅️ السابق",callback_data:"points_history_"+(p-1)+"_"+type+"_"+period});if(list.length>size)nav.push({text:en?"Next ➡️":"التالي ➡️",callback_data:"points_history_"+(p+1)+"_"+type+"_"+period});if(nav.length)buttons.push(nav);
  buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
  return {text:(en?"📚 <b>Points history</b>":"📚 <b>سجل النقاط</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(items.length?(en?"Select a number to view transaction details.":"اختر رقم الحركة لعرض تفاصيلها."):(en?"No records.":"لا توجد حركات."))+"\n"+(en?"Page ":"الصفحة ")+(p+1),keyboard:{inline_keyboard:buttons}};
@@ -7327,9 +7325,10 @@ async function handleCallback(env, c, publicOrigin) {
     const buttons=[
       [{text:(p==="day"?"✅ ":"")+(lang==="en"?"📅 Today":"📅 اليوم"),callback_data:"my_promo_filter_day",style:p==="day"?"success":"primary"},{text:(p==="week"?"✅ ":"")+(lang==="en"?"🗓️ This week":"🗓️ هذا الأسبوع"),callback_data:"my_promo_filter_week",style:p==="week"?"success":"primary"}],
       [{text:(p==="month"?"✅ ":"")+(lang==="en"?"📆 This month":"📆 هذا الشهر"),callback_data:"my_promo_filter_month",style:p==="month"?"success":"primary"},{text:(p==="year"?"✅ ":"")+(lang==="en"?"📊 This year":"📊 هذه السنة"),callback_data:"my_promo_filter_year",style:p==="year"?"success":"primary"}],
-      [{text:(p==="all"?"✅ ":"")+(lang==="en"?"📚 All operations":"📚 كل العمليات"),callback_data:"my_promo_filter_all",style:p==="all"?"success":"primary"}]
+      [{text:(p==="all"?"✅ ":"")+(lang==="en"?"📚 All operations":"📚 كل العمليات"),callback_data:"my_promo_filter_all",style:p==="all"?"success":"primary"}],
+      [{text:lang==="en"?"↩️ Back to points wallet":"العودة إلى محفظة نقاطي",callback_data:"my_points"}],
+      [{text:lang==="en"?"🏠 Back to main menu":"العودة إلى الرئيسية",callback_data:"home"}]
     ];
-    buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
     await edit(env,chat,messageId,(lang==="en"?"📜 <b>Promo code history</b>":"📜 <b>سجل الأكواد الترويجية</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(lang==="en"?"No codes used.":"لا توجد أكواد ضمن الفترة.")),{inline_keyboard:buttons});return;
   }
   if (data === "my_referrals") {
