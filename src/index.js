@@ -650,8 +650,8 @@ async function handleWheelSpin(request,env) {
   const total=prizes.reduce((n,p)=>n+Number(p.probability),0);
   if(total>100.000001)return wheelCorsJson({ok:false,error:"Prize probabilities exceed 100%"},409);
   const roll=crypto.getRandomValues(new Uint32Array(1))[0]/4294967296*100;
-  let prize=null,edge=0;
-  for(const p of prizes){edge+=Number(p.probability);if(roll<edge){prize=p;break;}}
+  let prize=null,edge=0,segmentIndex=prizes.length;
+  for(let i=0;i<prizes.length;i++){const p=prizes[i];edge+=Number(p.probability);if(roll<edge){prize=p;segmentIndex=i;break;}}
   const label=prize?String(prize.label):"حظ أوفر",award=prize?Number(prize.points):0;
   const db=database(env),stamp=now();
   await db.prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid).run();
