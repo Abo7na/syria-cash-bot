@@ -1243,7 +1243,8 @@ async function accountSummaryView(env,userId,period="all",lang="ar"){
   const rows=amounts.results||[];
   out+=rows.length?rows.map(x=>"• "+esc(x.currency_code)+": <b>"+fmt(Number(x.amount||0),2)+"</b> ("+Number(x.total||0)+")").join("\n"):(en?"No exchange amounts in this period.":"لا توجد مبالغ تصريف ضمن هذه الفترة.");
   return {text:out,keyboard:{inline_keyboard:[
-    [{text:en?"Today":"اليوم",callback_data:"summary_day"},{text:en?"This month":"هذا الشهر",callback_data:"summary_month"},{text:en?"All time":"كل المدة",callback_data:"summary_all"}],
+    [{text:en?"📅 Today":"📅 اليوم",callback_data:"summary_day"},{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"summary_month"}],
+    [{text:en?"📚 All time":"كل المدة",callback_data:"summary_all"}],
     [{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]
   ]}};
 }
@@ -1693,7 +1694,7 @@ function styledKeyboard(keyboard) {
     if (/^(?:hub_calculators|calc|goldcalc)$/.test(data) || /^(?:src|dst|goldk)_/.test(data)) {
       return { ...button, style: "danger" };
     }
-    if (/^(?:sham_exchange|sham_back_|shamfee_|sham_|ops_sham_period_)/.test(data)) {
+    if (/^(?:sham_exchange|shamfrom_|shamto_|sham_back_|shamfee_|sham_|ops_sham_period_|points_(?:topup|redeem))/.test(data)) {
       return { ...button, style: "primary" };
     }
 
@@ -2317,7 +2318,7 @@ function currencyPicker(prefix, lang = "ar", includeSyp = true, backData = "home
   const codes = includeSyp ? ["SYP", ...Object.keys(CURRENCIES)] : Object.keys(CURRENCIES);
   const rows = [];
 
-  for (let i = 0; i < codes.length; i += 4) {
+  for (let i = 0; i < codes.length; i += 2) {
     rows.push(codes.slice(i, i + 4).map(code => ({
       text: code === "SYP" ? "🇸🇾 SYP" : `${CURRENCIES[code][2]} ${code}`,
       callback_data: `${prefix}_${code}`
@@ -5729,9 +5730,13 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
       inline_keyboard: [
         [
           { text: "24", callback_data: "goldk_24" },
-          { text: "22", callback_data: "goldk_22" },
+          { text: "22", callback_data: "goldk_22" }
+        ],
+        [
           { text: "21", callback_data: "goldk_21" },
-          { text: "18", callback_data: "goldk_18" },
+          { text: "18", callback_data: "goldk_18" }
+        ],
+        [
           { text: "14", callback_data: "goldk_14" }
         ],
         ...bar.inline_keyboard
