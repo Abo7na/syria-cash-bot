@@ -6525,13 +6525,28 @@ async function pointsWalletView(env, userId, lang = "ar") {
   const text = en ? "⭐ <b>My Points Wallet</b>\n━━━━━━━━━━━━━━━━━━\nAvailable balance: <b>"+fmt(balance)+"</b> points\nTotal earned: <b>"+fmt(earnedTotal)+"</b>\nTotal spent: <b>"+fmt(spentTotal)+"</b>\n\n🧾 <b>Recent activity</b>\n"+historyText : "⭐ <b>محفظة نقاطي</b>\n━━━━━━━━━━━━━━━━━━\n💰 الرصيد المتاح: <b>"+fmt(balance)+"</b> نقطة\n📈 إجمالي المكتسب: <b>"+fmt(earnedTotal)+"</b>\n📉 إجمالي المستخدم: <b>"+fmt(spentTotal)+"</b>\n\n🧾 <b>آخر الحركات</b>\n"+historyText;
   const topupEnabled = (await setting(env, "points_topup_enabled", "0")) === "1";
   const redemptionEnabled = (await setting(env, "points_redemption_enabled", "0")) === "1";
+  const pointActions = [];
+  if ((await setting(env, "raffles_enabled", "0")) === "1") {
+    pointActions.push({ text: en ? "🎟 Raffles & my tickets" : "🎟 المسابقات وتذاكري", callback_data: "raffles_list" });
+  }
+  pointActions.push({ text: en ? "📜 My promo history" : "📜 سجل الأكواد", callback_data: "my_promo_history" });
+  if ((await setting(env, "points_promo_enabled", "0")) === "1") {
+    pointActions.push({ text: en ? "🎟 Redeem promo code" : "🎟 استبدال كود ترويجي", callback_data: "points_promo_start" });
+  }
+  if (topupEnabled) {
+    pointActions.push({ text: en ? "💳 Top up points via Sham Cash" : "💳 شحن النقاط عبر شام كاش", callback_data: "points_topup_start" });
+  }
+  if (redemptionEnabled) {
+    pointActions.push({ text: en ? "💸 Redeem points via Sham Cash" : "💸 استبدال النقاط عبر شام كاش", callback_data: "points_redeem_start" });
+  }
+  pointActions.push({ text: en ? "📤 My redemption requests" : "📤 طلبات استبدال النقاط", callback_data: "my_redemptions" });
+
+  const actionRows = [];
+  for (let i = 0; i < pointActions.length; i += 2) {
+    actionRows.push(pointActions.slice(i, i + 2));
+  }
   const keyboard = actionBar(lang, { back: "home", cancel: false, includeHome: true });
-  keyboard.inline_keyboard.unshift([{ text: en ? "📤 My redemption requests" : "📤 طلبات استبدال النقاط", callback_data: "my_redemptions" }]);
-  if (redemptionEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💸 Redeem points via Sham Cash" : "💸 استبدال النقاط عبر شام كاش", callback_data: "points_redeem_start" }]);
-  if (topupEnabled) keyboard.inline_keyboard.unshift([{ text: en ? "💳 Top up points via Sham Cash" : "💳 شحن النقاط عبر شام كاش", callback_data: "points_topup_start" }]);
-  if ((await setting(env,"points_promo_enabled","0"))==="1") keyboard.inline_keyboard.unshift([{text:en?"🎟 Redeem promo code":"🎟 استبدال كود ترويجي",callback_data:"points_promo_start"}]);
-  keyboard.inline_keyboard.unshift([{text:en?"📜 My promo history":"📜 سجل الأكواد",callback_data:"my_promo_history"}]);
-  if ((await setting(env, "raffles_enabled", "0")) === "1") keyboard.inline_keyboard.unshift([{text:en?"🎟 Raffles & my tickets":"🎟 المسابقات وتذاكري",callback_data:"raffles_list"}]);
+  keyboard.inline_keyboard.unshift(...actionRows.reverse());
   return { text, keyboard };
 }
 
