@@ -587,8 +587,105 @@ const SCHEMA = [
 `CREATE UNIQUE INDEX IF NOT EXISTS idx_raffle_winners_one_ticket_per_campaign ON raffle_winners(raffle_id, ticket_id) WHERE ticket_id IS NOT NULL`,
 `CREATE INDEX IF NOT EXISTS idx_raffle_winners_notification ON raffle_winners(notification_status, id)`,
 `CREATE INDEX IF NOT EXISTS idx_raffle_tickets_purchase ON raffle_tickets(purchase_id, id)`,
-`CREATE INDEX IF NOT EXISTS idx_users_banned ON users(is_banned)`
+`CREATE INDEX IF NOT EXISTS idx_users_banned ON users(is_banned)`,
+`CREATE TABLE IF NOT EXISTS wheel_prizes (id INTEGER PRIMARY KEY AUTOINCREMENT,label TEXT NOT NULL,points INTEGER NOT NULL DEFAULT 0 CHECK(points>=0),probability REAL NOT NULL DEFAULT 0 CHECK(probability>=0 AND probability<=100),active INTEGER NOT NULL DEFAULT 1,sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+`CREATE TABLE IF NOT EXISTS wheel_daily_usage (telegram_id TEXT NOT NULL,day_key TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(telegram_id,day_key))`,
+`CREATE TABLE IF NOT EXISTS wheel_spins (id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id TEXT NOT NULL,prize_id INTEGER,prize_label TEXT NOT NULL,points_awarded INTEGER NOT NULL DEFAULT 0,spin_type TEXT NOT NULL,day_key TEXT NOT NULL,request_key TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+`CREATE INDEX IF NOT EXISTS idx_wheel_spins_user ON wheel_spins(telegram_id,id DESC)`
 ];
+
+
+function wheelDayKey() {
+  const p=new Intl.DateTimeFormat("en-CA",{timeZone:SYRIA_TZ,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+  const g=t=>p.find(x=>x.type===t)?.value||"";
+  return g("year")+"-"+g("month")+"-"+g("day");
+}
+async function verifyWheelInitData(initData,botToken) {
+  if(!initData||!botToken)return null;
+  const params=new URLSearchParams(initData),hash=params.get("hash");
+  if(!hash)return null;
+  params.delete("hash");
+  const authDate=Number(params.get("auth_date")||0);
+  if(!Number.isSafeInteger(authDate)||Math.abs(Date.now()/1000-authDate)>86400)return null;
+  const check=[...params.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,v])=>k+"="+v).join("\n");
+  const enc=new TextEncoder();
+  const key1=await crypto.subtle.importKey("raw",enc.encode("WebAppData"),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const secret=await crypto.subtle.sign("HMAC",key1,enc.encode(botToken));
+  const key2=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const digest=new Uint8Array(await crypto.subtle.sign("HMAC",key2,enc.encode(check)));
+  const actual=[...digest].map(x=>x.toString(16).padStart(2,"0")).join("");
+  if(!timingSafeEqualStr(actual,hash))return null;
+  try { const u=JSON.parse(params.get("user")||"{}"); return /^\d{1,20}$/.test(String(u.id||""))?String(u.id):null; } catch { return null; }
+}
+function wheelCorsJson(data,status=200) {
+  return new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","access-control-allow-origin":"*","x-content-type-options":"nosniff"}});
+}
+async function handleWheelState(request,env) {
+  if((await setting(env,"wheel_enabled","0"))!=="1")return wheelCorsJson({ok:false,error:"Wheel disabled"},404);
+  const uid=await verifyWheelInitData(new URL(request.url).searchParams.get("initData"),env.BOT_TOKEN);
+  if(!uid)return wheelCorsJson({ok:false,error:"Telegram authentication failed"},401);
+  const [account,prizes,used]=await Promise.all([
+    database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first(),
+    database(env).prepare("SELECT id,label,points,probability FROM wheel_prizes WHERE active=1 AND probability>0 ORDER BY sort_order,id").all(),
+    database(env).prepare("SELECT 1 FROM wheel_daily_usage WHERE telegram_id=? AND day_key=?").bind(uid,wheelDayKey()).first()
+  ]);
+  return wheelCorsJson({ok:true,balance:Number(account?.cached_balance||0),freeAvailable:(await setting(env,"wheel_daily_free_enabled","1"))==="1"&&!used,extraCost:Number(await setting(env,"wheel_extra_spin_cost","10")),prizes:prizes.results||[]});
+}
+async function handleWheelSpin(request,env) {
+  if((await setting(env,"wheel_enabled","0"))!=="1")return wheelCorsJson({ok:false,error:"Wheel disabled"},404);
+  let body;try{body=await request.json();}catch{return wheelCorsJson({ok:false,error:"Invalid request"},400);}
+  const uid=await verifyWheelInitData(body.initData,env.BOT_TOKEN);
+  if(!uid)return wheelCorsJson({ok:false,error:"Telegram authentication failed"},401);
+  const requestKey=String(body.requestKey||"");
+  if(!/^[a-f0-9-]{20,64}$/i.test(requestKey))return wheelCorsJson({ok:false,error:"Invalid request key"},400);
+  const existing=await database(env).prepare("SELECT prize_label,points_awarded,spin_type FROM wheel_spins WHERE request_key=? AND telegram_id=?").bind(requestKey,uid).first();
+  if(existing)return wheelCorsJson({ok:true,...existing,replayed:true});
+  const day=wheelDayKey(),freeEnabled=(await setting(env,"wheel_daily_free_enabled","1"))==="1";
+  const used=freeEnabled?await database(env).prepare("SELECT 1 FROM wheel_daily_usage WHERE telegram_id=? AND day_key=?").bind(uid,day).first():true;
+  const spinType=!used?"free":"paid";
+  const cost=spinType==="paid"?Number(await setting(env,"wheel_extra_spin_cost","10")):0;
+  const prizes=(await database(env).prepare("SELECT id,label,points,probability FROM wheel_prizes WHERE active=1 AND probability>0 ORDER BY id").all()).results||[];
+  const total=prizes.reduce((n,p)=>n+Number(p.probability),0);
+  if(total>100.000001)return wheelCorsJson({ok:false,error:"Prize probabilities exceed 100%"},409);
+  const roll=crypto.getRandomValues(new Uint32Array(1))[0]/4294967296*100;
+  let prize=null,edge=0;
+  for(const p of prizes){edge+=Number(p.probability);if(roll<edge){prize=p;break;}}
+  const label=prize?String(prize.label):"حظ أوفر",award=prize?Number(prize.points):0;
+  const db=database(env),stamp=now();
+  await db.prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid).run();
+  let results;
+  if(spinType==="free"){
+    results=await db.batch([
+      db.prepare("INSERT OR IGNORE INTO wheel_daily_usage(telegram_id,day_key) VALUES(?,?)").bind(uid,day),
+      db.prepare("INSERT INTO wheel_spins(telegram_id,prize_id,prize_label,points_awarded,spin_type,day_key,request_key) SELECT ?,?,?,?,?,?,? WHERE changes()=1").bind(uid,prize?.id||null,label,award,spinType,day,requestKey),
+      db.prepare("UPDATE points_accounts SET cached_balance=cached_balance+?,updated_at=? WHERE telegram_id=? AND EXISTS(SELECT 1 FROM wheel_spins WHERE request_key=?)").bind(award,stamp,uid,requestKey),
+      db.prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key) SELECT ?,?,'wheel_prize','wheel',?,?,? WHERE changes()=1 AND ?>0").bind(uid,award,requestKey,"جائزة عجلة الحظ","wheel_award:"+requestKey,award)
+    ]);
+    if(Number(results?.[0]?.meta?.changes||0)!==1)return wheelCorsJson({ok:false,error:"تم استخدام المحاولة المجانية اليوم."},409);
+  } else {
+    results=await db.batch([
+      db.prepare("UPDATE points_accounts SET cached_balance=cached_balance-?,updated_at=? WHERE telegram_id=? AND cached_balance>=?").bind(cost,stamp,uid,cost),
+      db.prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key) SELECT ?,?,'wheel_spin_cost','wheel',?,'تكلفة محاولة عجلة الحظ',? WHERE changes()=1 AND ?>0").bind(uid,-cost,requestKey,"wheel_cost:"+requestKey,cost),
+      db.prepare("INSERT INTO wheel_spins(telegram_id,prize_id,prize_label,points_awarded,spin_type,day_key,request_key) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key=? OR ?>0 AND ?=0)").bind(uid,prize?.id||null,label,award,spinType,day,requestKey,"wheel_cost:"+requestKey,cost,cost),
+      db.prepare("UPDATE points_accounts SET cached_balance=cached_balance+?,updated_at=? WHERE telegram_id=? AND EXISTS(SELECT 1 FROM wheel_spins WHERE request_key=?)").bind(award,stamp,uid,requestKey),
+      db.prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key) SELECT ?,?,'wheel_prize','wheel',?,'جائزة عجلة الحظ',? WHERE changes()=1 AND ?>0").bind(uid,award,requestKey,"wheel_award:"+requestKey,award)
+    ]);
+    if(Number(results?.[0]?.meta?.changes||0)!==1)return wheelCorsJson({ok:false,error:"رصيد النقاط غير كافٍ للمحاولة."},409);
+  }
+  const spin=await db.prepare("SELECT prize_label,points_awarded,spin_type FROM wheel_spins WHERE request_key=? AND telegram_id=?").bind(requestKey,uid).first();
+  if(!spin)return wheelCorsJson({ok:false,error:"تعذر تسجيل المحاولة، حاول مجدداً."},409);
+  const balance=await db.prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
+  return wheelCorsJson({ok:true,...spin,balance:Number(balance?.cached_balance||0)});
+}
+function wheelPageHtml() {
+return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://telegram.org/js/telegram-web-app.js"></script><title>عجلة سوريا كاش</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#193b66,#071426 68%);color:#fff;font-family:Arial,sans-serif;text-align:center;padding:22px 14px}.wrap{max-width:460px;margin:auto}.brand{color:#e8c66d;font-weight:bold;letter-spacing:2px}.sub{color:#c6d5e8;margin:8px 0 18px}.wheelbox{position:relative;width:min(84vw,340px);height:min(84vw,340px);margin:20px auto}.pointer{position:absolute;z-index:3;top:-7px;left:calc(50% - 15px);border-left:15px solid transparent;border-right:15px solid transparent;border-top:0;border-bottom:30px solid #f4d27b;filter:drop-shadow(0 2px 4px #000)}canvas{width:100%;height:100%;filter:drop-shadow(0 10px 24px #0009)}.hub{position:absolute;z-index:2;inset:calc(50% - 30px);border-radius:50%;background:#0b1c32;border:4px solid #e5c16c;display:grid;place-items:center;color:#f6d889;font-weight:bold}.btn{border:0;border-radius:14px;padding:14px 25px;background:linear-gradient(135deg,#f4d27b,#b88a32);color:#17243a;font-weight:bold;font-size:18px;width:100%;max-width:300px}.btn:disabled{opacity:.5}.panel{background:#10243d;border:1px solid #365276;border-radius:16px;padding:14px;margin:14px 0}.muted{color:#b8c9df;font-size:14px}#result{min-height:34px;color:#f5d782;font-size:20px;font-weight:bold;margin:14px}</style></head><body><div class="wrap"><div class="brand">SYRIA CASH</div><h2>🎡 عجلة الحظ</h2><div class="sub">فرصة يومية مجانية، ومحاولات إضافية بالنقاط</div><div class="panel">رصيدك: <b id="balance">—</b> ⭐<br><span class="muted" id="status">جارٍ التحميل…</span></div><div class="wheelbox"><div class="pointer"></div><canvas id="wheel" width="700" height="700"></canvas><div class="hub">SC</div></div><button class="btn" id="spin">🎯 ابدأ الدوران</button><div id="result"></div><div class="muted">يتم تحديد النتيجة والتحقق من المحاولة على خوادم سوريا كاش</div></div><script>
+const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();const initData=tg?.initData||"";const canvas=document.getElementById("wheel"),ctx=canvas.getContext("2d");let data=null,busy=false,angle=0;
+const colors=["#214e79","#b58b3e","#17395e","#d2ad5c","#315d84","#92702f","#1b456d","#c29a49"];
+function draw(){const ps=data?.prizes||[{label:"حظ أوفر",probability:100}],n=ps.length,step=Math.PI*2/n;ctx.clearRect(0,0,700,700);ctx.save();ctx.translate(350,350);ctx.rotate(angle);ps.forEach((p,i)=>{const a=-Math.PI/2+i*step;ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,330,a,a+step);ctx.closePath();ctx.fillStyle=colors[i%colors.length];ctx.fill();ctx.strokeStyle="#f4d27b";ctx.lineWidth=5;ctx.stroke();ctx.save();ctx.rotate(a+step/2);ctx.textAlign="right";ctx.fillStyle="#fff";ctx.font="bold 25px Arial";ctx.fillText(String(p.label).slice(0,18),290,8);ctx.restore();});ctx.restore();}
+async function load(){if(!initData)throw Error("افتح العجلة من داخل Telegram");const r=await fetch("/wheel/state?initData="+encodeURIComponent(initData));const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"تعذر التحميل");data=d;document.getElementById("balance").textContent=d.balance;document.getElementById("status").textContent=d.freeAvailable?"محاولتك المجانية اليومية متاحة":"تكلفة المحاولة الإضافية: "+d.extraCost+" نقطة";document.getElementById("spin").textContent=d.freeAvailable?"🎯 المحاولة المجانية":"🎯 دوران مقابل "+d.extraCost+" نقطة";draw();}
+document.getElementById("spin").onclick=async()=>{if(busy||!data)return;busy=true;const b=document.getElementById("spin");b.disabled=true;document.getElementById("result").textContent="تدور العجلة…";try{const requestKey=crypto.randomUUID();const r=await fetch("/wheel/spin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({initData,requestKey})});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"تعذر الدوران");const n=Math.max(8,7+Math.floor(Math.random()*4));const target=angle+Math.PI*2*n+Math.random()*Math.PI*2;const start=performance.now(),from=angle;await new Promise(resolve=>{function frame(t){const x=Math.min(1,(t-start)/4200),ease=1-Math.pow(1-x,4);angle=from+(target-from)*ease;draw();if(x<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});document.getElementById("result").textContent=d.points_awarded>0?"🎉 "+d.prize_label+" — +"+d.points_awarded+" نقطة":"✨ "+d.prize_label;data.balance=d.balance;document.getElementById("balance").textContent=d.balance;await load();}catch(e){document.getElementById("result").textContent=e.message;try{await load();}catch{}}finally{busy=false;b.disabled=false;}};load().catch(e=>{document.getElementById("status").textContent=e.message;document.getElementById("spin").disabled=true;});</script></body></html>`;
+}
 
 const now = () => new Date().toISOString();
 const database = env => env.DB;
@@ -2403,6 +2500,7 @@ async function menu(env, lang = "ar") {
   if ((await setting(env,"ui_points_wallet_visible","1"))==="1") items.push({ text: en ? "⭐ My Points Wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
   if ((await setting(env,"ui_my_prizes_visible","1"))==="1") items.push({ text: en ? "🎁 My Prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
   if ((await setting(env, "raffles_enabled", "0")) === "1" && (await setting(env,"ui_raffles_visible","1"))==="1") items.push({ text: en ? "🎟 Raffles & Tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
+  if ((await setting(env,"wheel_enabled","0")) === "1") items.push({ text: en ? "🎡 Lucky Wheel" : "🎡 عجلة الحظ", callback_data: "wheel_open" });
   if (fReferrals) items.push({ text: en ? "👥 Invite Friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
   items.push({ text: en ? "📋 My Operations" : "📋 عملياتي", callback_data: "my_operations" });
   items.push({ text: en ? "⭐ Favorites" : "⭐ المفضلة", callback_data: "my_favorites" });
@@ -7051,6 +7149,15 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data === "wheel_open") {
+    if ((await setting(env,"wheel_enabled","0")) !== "1") { await showHome(env,chat,lang,messageId); return; }
+    const wheelUrl = new URL("/wheel", publicOrigin || "https://syria-cash-v4.workers.dev").toString();
+    const label = lang === "en" ? "🎡 Open Lucky Wheel" : "🎡 افتح عجلة الحظ";
+    const kb = { inline_keyboard: [[{ text: label, web_app: { url: wheelUrl } }],[{ text: lang==="en"?"⬅️ Back":"⬅️ رجوع",callback_data:"home" }]] };
+    await edit(env,chat,messageId,lang==="en"?"Try your luck on the Syria Cash wheel!":"جرّب حظك في عجلة سوريا كاش!",kb);
+    return;
+  }
+
   if (data === "check_sub" || data === "home" || data === "restore_menu") {
     await showHome(env, chat, lang, messageId);
     return;
@@ -10925,6 +11032,39 @@ async function handleAdmin(env, request) {
     b = parsedBody.value;
   }
 
+  if (request.method === "GET" && sub === "/wheel/data") {
+    const prizes=await database(env).prepare("SELECT id,label,points,probability,active,sort_order FROM wheel_prizes ORDER BY sort_order,id").all();
+    const spins=await database(env).prepare("SELECT id,telegram_id,prize_label,points_awarded,spin_type,created_at FROM wheel_spins ORDER BY id DESC LIMIT 50").all();
+    const total=await database(env).prepare("SELECT COUNT(*) n FROM wheel_spins").first();
+    return json({ok:true,enabled:(await setting(env,"wheel_enabled","0"))==="1",free_enabled:(await setting(env,"wheel_daily_free_enabled","1"))==="1",extra_cost:Number(await setting(env,"wheel_extra_spin_cost","10")),prizes:prizes.results||[],spins:spins.results||[],total:Number(total?.n||0)});
+  }
+  if (request.method === "POST" && sub === "/wheel/config") {
+    const cost=Number(b.extra_cost), enabled=b.enabled===true, free=b.free_enabled!==false;
+    if(!Number.isSafeInteger(cost)||cost<0||cost>1000000000)return json({ok:false,error:"تكلفة المحاولة غير صالحة."},400);
+    await putSetting(env,"wheel_enabled",enabled?"1":"0");
+    await putSetting(env,"wheel_daily_free_enabled",free?"1":"0");
+    await putSetting(env,"wheel_extra_spin_cost",String(cost));
+    await log(env,"wheel_config",JSON.stringify({enabled,free,cost}));
+    return json({ok:true});
+  }
+  if (request.method === "POST" && sub === "/wheel/prize") {
+    const id=Number(b.id||0),label=String(b.label||"").trim(),points=Number(b.points),probability=Number(b.probability),active=b.active!==false;
+    if(!label||label.length>80||!Number.isSafeInteger(points)||points<0||points>1000000000||!Number.isFinite(probability)||probability<0||probability>100)return json({ok:false,error:"تحقق من اسم الجائزة والنقاط والنسبة."},400);
+    const current=await database(env).prepare("SELECT COALESCE(SUM(probability),0) total FROM wheel_prizes WHERE active=1 AND id<>?").bind(id).first();
+    if(Number(current?.total||0)+(active?probability:0)>100.000001)return json({ok:false,error:"مجموع نسب الجوائز الفعالة لا يجوز أن يتجاوز 100%."},400);
+    if(id>0) await database(env).prepare("UPDATE wheel_prizes SET label=?,points=?,probability=?,active=?,updated_at=? WHERE id=?").bind(label,points,probability,active?1:0,now(),id).run();
+    else await database(env).prepare("INSERT INTO wheel_prizes(label,points,probability,active,sort_order,updated_at) VALUES(?,?,?,?,(SELECT COALESCE(MAX(sort_order),0)+1 FROM wheel_prizes),?)").bind(label,points,probability,active?1:0,now()).run();
+    await log(env,"wheel_prize_save",JSON.stringify({id,label,points,probability,active}));
+    return json({ok:true});
+  }
+  if (request.method === "POST" && sub === "/wheel/prize/delete") {
+    const id=Number(b.id);
+    if(!Number.isSafeInteger(id)||id<1)return json({ok:false,error:"معرف الجائزة غير صالح."},400);
+    await database(env).prepare("DELETE FROM wheel_prizes WHERE id=?").bind(id).run();
+    await log(env,"wheel_prize_delete","id="+id);
+    return json({ok:true});
+  }
+
   if (request.method === "GET" && sub === "/data") {
     await recoverStaleAdApprovals(env);
     await expireSponsoredAdIfNeeded(env);
@@ -11362,6 +11502,16 @@ export default {
       }
       const target = `https://wa.me/?text=${encodeURIComponent(row.message)}`;
       return new Response(null, { status: 302, headers: { location: target, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+    }
+
+    if (request.method === "GET" && path === "/wheel") {
+      return html(wheelPageHtml());
+    }
+    if (request.method === "GET" && path === "/wheel/state") {
+      return await handleWheelState(request,env);
+    }
+    if (request.method === "POST" && path === "/wheel/spin") {
+      return await handleWheelSpin(request,env);
     }
 
     if (request.method === "GET" && path === "/") {
