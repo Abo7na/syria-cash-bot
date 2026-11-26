@@ -10510,6 +10510,7 @@ input,textarea{background:#0b1729;color:white;width:100%;margin:5px 0}
     <button onclick="login()">دخول</button>
   </div>
   <div id="panel" class="hidden">
+    <div class="card"><h3>🎡 عجلة الحظ</h3><p class="muted">إدارة التفعيل والمحاولة المجانية وتكلفة الدوران والجوائز ونسب الفوز وسجل المحاولات.</p><a href="${safeBase}/wheel" style="color:#9fcaff">فتح إدارة عجلة الحظ ←</a></div>
     <div class="card">
       <div class="stats" id="stats"></div>
       <div class="grid" style="margin-top:12px">
@@ -10959,6 +10960,27 @@ if (K) {
 </html>`;
 }
 
+
+function wheelAdminPage(adminPath) {
+const base=JSON.stringify(adminPath);
+return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>إدارة عجلة الحظ - Syria Cash</title><style>
+*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#eef3fb;font:16px Arial;line-height:1.8}header{padding:18px;background:#121e32;border-bottom:1px solid #263650}main{max-width:900px;margin:18px auto;padding:12px}.card{background:#142239;border:1px solid #293d5b;border-radius:16px;padding:16px;margin:12px 0}input{font:inherit;border-radius:9px;padding:10px;border:1px solid #385071;background:#0b1729;color:#fff;width:100%;margin:5px 0}button{font:inherit;border:0;border-radius:9px;padding:10px 14px;background:#2878ef;color:white;margin:4px;cursor:pointer}.danger{background:#b23b42}.secondary{background:#33445e}.success{background:#278442}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.item{padding:10px;background:#0d1a2d;border:1px solid #293d5b;border-radius:10px;margin:8px 0}.muted{color:#9cb0cf;font-size:14px}@media(max-width:600px){.grid{grid-template-columns:1fr}}</style></head><body><header><b>🎡 Syria Cash — إدارة عجلة الحظ</b></header><main><div class="card" id="login"><h3>تسجيل دخول الإدارة</h3><input id="key" type="password" placeholder="مفتاح الإدارة"><button onclick="login()">دخول</button><a href="${base}" style="color:#9fcaff;margin-right:12px">لوحة الإدارة الرئيسية</a></div><div id="panel" style="display:none">
+<div class="card"><h3>الإعدادات العامة</h3><div class="grid"><label><input type="checkbox" id="enabled" style="width:auto"> تفعيل العجلة (إظهارها للمستخدم)</label><label><input type="checkbox" id="free" style="width:auto"> محاولة مجانية يومياً</label></div><label>تكلفة المحاولة الإضافية بالنقاط</label><input id="cost" type="number" min="0" step="1"><button onclick="saveConfig()" class="success">حفظ الإعدادات</button></div>
+<div class="card"><h3 id="formtitle">إضافة جائزة</h3><input id="pid" type="hidden"><input id="label" maxlength="80" placeholder="اسم الجائزة"><div class="grid"><input id="points" type="number" min="0" placeholder="عدد النقاط"><input id="prob" type="number" min="0" max="100" step="0.01" placeholder="نسبة الفوز %"></div><label><input id="active" type="checkbox" checked style="width:auto"> جائزة فعالة</label><button onclick="savePrize()">حفظ الجائزة</button><button class="secondary" onclick="resetForm()">تفريغ الحقول</button><p class="muted">مجموع نسب الجوائز الفعالة يجب ألا يتجاوز 100%. النسبة المتبقية تعني «حظ أوفر».</p><div id="prizes"></div></div>
+<div class="card"><h3>آخر المحاولات</h3><div id="spins"></div></div><div class="card"><b id="total"></b></div></div><div id="msg" class="muted"></div></main><script>
+const BASE=${base};let K="";const el=id=>document.getElementById(id),say=t=>el("msg").textContent=t;
+async function api(path,body){const r=await fetch(BASE+path,{method:body?"POST":"GET",headers:{"x-admin-key":K,...(body?{"content-type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"فشل الطلب");return d;}
+async function login(){K=el("key").value.trim();try{await load();el("login").style.display="none";el("panel").style.display="block";say("تم تسجيل الدخول");}catch(e){K="";say(e.message);}}
+async function load(){const d=await api("/wheel/data");el("enabled").checked=d.enabled;el("free").checked=d.free_enabled;el("cost").value=d.extra_cost;el("total").textContent="إجمالي المحاولات المسجلة: "+d.total;el("prizes").innerHTML=d.prizes.map(p=>'<div class="item"><b>'+esc(p.label)+'</b> — '+p.points+' نقطة — '+p.probability+'% — '+(p.active?"فعالة":"معطلة")+'<br><button onclick="editPrize('+p.id+')">تعديل</button><button class="danger" onclick="deletePrize('+p.id+')">حذف</button></div>').join("")||"لا توجد جوائز بعد";el("spins").innerHTML=d.spins.map(x=>'<div class="item">#'+x.id+' — '+esc(x.telegram_id)+' — '+esc(x.prize_label)+' — '+x.points_awarded+' نقطة — '+(x.spin_type==="free"?"مجانية":"مدفوعة")+'<br><span class="muted">'+esc(x.created_at)+'</span></div>').join("")||"لا توجد محاولات";}
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function saveConfig(){try{await api("/wheel/config",{enabled:el("enabled").checked,free_enabled:el("free").checked,extra_cost:Number(el("cost").value)});await load();say("تم حفظ إعدادات العجلة");}catch(e){say(e.message);}}
+async function savePrize(){try{const b={id:Number(el("pid").value||0),label:el("label").value.trim(),points:Number(el("points").value),probability:Number(el("prob").value),active:el("active").checked};await api("/wheel/prize",b);resetForm();await load();say("تم حفظ الجائزة");}catch(e){say(e.message);}}
+function editPrize(id){api("/wheel/data").then(d=>{const p=d.prizes.find(x=>x.id===id);if(!p)return;el("pid").value=p.id;el("label").value=p.label;el("points").value=p.points;el("prob").value=p.probability;el("active").checked=!!p.active;el("formtitle").textContent="تعديل الجائزة #"+id;window.scrollTo({top:0,behavior:"smooth"});}).catch(e=>say(e.message));}
+async function deletePrize(id){if(!confirm("حذف الجائزة؟"))return;try{await api("/wheel/prize/delete",{id});await load();say("تم حذف الجائزة");}catch(e){say(e.message);}}
+function resetForm(){el("pid").value="";el("label").value="";el("points").value="";el("prob").value="";el("active").checked=true;el("formtitle").textContent="إضافة جائزة";}
+</script></body></html>`;
+}
+
 async function adminIpFingerprint(request) {
   const ip = String(request.headers.get("CF-Connecting-IP") || "unknown").trim();
   const bytes = new TextEncoder().encode(ip || "unknown");
@@ -11002,6 +11024,8 @@ async function handleAdmin(env, request) {
   if (request.method === "GET" && path === adminPath) {
     return html(adminPage(adminPath));
   }
+
+  if (request.method === "GET" && path === adminPath + "/wheel") return html(wheelAdminPage(adminPath));
 
   if (!path.startsWith(adminPath + "/")) {
     return json({ ok: false, error: "Not found" }, 404);
