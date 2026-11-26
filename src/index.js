@@ -6556,15 +6556,18 @@ async function pointsWalletView(env,userId,lang="ar"){
  rows.push(...actionBar(lang,{back:"home",cancel:false,includeHome:true}).inline_keyboard);
  return {text,keyboard:{inline_keyboard:rows}};
 }
-async function pointsHistoryView(env,userId,lang="ar",page=0,type="all",period="day"){
+async function pointsHistoryView(env,userId,lang="ar",page=0,type="all",period="all"){
  const en=lang==="en",size=30,p=Math.max(0,Number(page)||0),w=["telegram_id=?"],b=[String(userId)];
  if(type==="earned")w.push("amount_signed>0");if(type==="spent")w.push("amount_signed<0");
- const cutoff={day:"start of day",week:"-7 days",month:"-30 days",year:"-1 year"}[period]||"start of day";
- w.push("datetime(created_at)>=datetime('now','"+cutoff+"')");
+ if(period==="day")w.push("date(created_at,'+3 hours')=date('now','+3 hours')");
+ if(period==="week")w.push("date(created_at,'+3 hours')>=date('now','+3 hours','-'||((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7)||' days') AND date(created_at,'+3 hours')<date('now','+3 hours','+'||(7-((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7))||' days')");
+ if(period==="month")w.push("date(created_at,'+3 hours')>=date('now','+3 hours','start of month') AND date(created_at,'+3 hours')<date('now','+3 hours','start of month','+1 month')");
+ if(period==="year")w.push("date(created_at,'+3 hours')>=date('now','+3 hours','start of year') AND date(created_at,'+3 hours')<date('now','+3 hours','start of year','+1 year')");
  const q=await database(env).prepare("SELECT id,amount_signed,customer_description,created_at FROM points_ledger WHERE "+w.join(" AND ")+" ORDER BY id DESC LIMIT ? OFFSET ?").bind(...b,size+1,p*size).all(),list=q.results||[],items=list.slice(0,size),buttons=[];
  for(let i=0;i<items.length;i+=6){buttons.push(items.slice(i,i+6).map((x,j)=>({text:String(i+j+1+p*size),callback_data:"points_history_view_"+x.id+"_"+p+"_"+type+"_"+period,style:"primary"})));}
- buttons.push([{text:(type==="all"?"● ":"")+(en?"All":"الكل"),callback_data:"points_history_0_all_"+period,style:type==="all"?"success":"primary"},{text:(type==="earned"?"● ":"")+(en?"Earned":"مكتسب"),callback_data:"points_history_0_earned_"+period,style:type==="earned"?"success":"primary"},{text:(type==="spent"?"● ":"")+(en?"Used":"مستخدم"),callback_data:"points_history_0_spent_"+period,style:type==="spent"?"success":"primary"}]);
- buttons.push(["day","week","month","year"].map((v,i)=>({text:(period===v?"● ":"")+(en?["Day","Week","Month","Year"][i]:["يوم","أسبوع","شهر","سنة"][i]),callback_data:"points_history_0_"+type+"_"+v,style:period===v?"success":"primary"})));
+ buttons.push(["day","week","month","year"].map((v,i)=>({text:(period===v?"✅ ":"")+(en?["📅 Day","🗓️ Week","📆 Month","📊 Year"][i]:["📅 اليوم","🗓️ هذا الأسبوع","📆 هذا الشهر","📊 هذه السنة"][i]),callback_data:"points_history_0_"+type+"_"+v,style:period===v?"success":"primary"})));
+ buttons.push([{text:(period==="all"?"✅ ":"")+(en?"📚 All operations":"📚 كل العمليات"),callback_data:"points_history_0_"+type+"_all",style:period==="all"?"success":"primary"}]);
+ buttons.push([{text:(type==="all"?"✅ ":"")+(en?"All":"الكل"),callback_data:"points_history_0_all_"+period,style:type==="all"?"success":"primary"},{text:(type==="earned"?"✅ ":"")+(en?"Earned":"مكتسب"),callback_data:"points_history_0_earned_"+period,style:type==="earned"?"success":"primary"},{text:(type==="spent"?"✅ ":"")+(en?"Used":"مستخدم"),callback_data:"points_history_0_spent_"+period,style:type==="spent"?"success":"primary"}]);
  const nav=[];if(p)nav.push({text:en?"⬅️ Previous":"⬅️ السابق",callback_data:"points_history_"+(p-1)+"_"+type+"_"+period});if(list.length>size)nav.push({text:en?"Next ➡️":"التالي ➡️",callback_data:"points_history_"+(p+1)+"_"+type+"_"+period});if(nav.length)buttons.push(nav);
  buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
  return {text:(en?"📚 <b>Points history</b>":"📚 <b>سجل النقاط</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(items.length?(en?"Select a number to view transaction details.":"اختر رقم الحركة لعرض تفاصيلها."):(en?"No records.":"لا توجد حركات."))+"\n"+(en?"Page ":"الصفحة ")+(p+1),keyboard:{inline_keyboard:buttons}};
@@ -7312,19 +7315,20 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,lang==="en"?"🎟 <b>Redeem a promo code</b>\nSend your code below. Each code can be used once per account.":"🎟 <b>استبدال كود ترويجي</b>\nأرسل الكود الذي حصلت عليه. يمكن استخدام كل كود مرة واحدة فقط لكل حساب.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
     return;
   }
-  if(data==="my_promo_history"){
-    await clearState(env,id);const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=? ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
-    const lines=(rows.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — +"+fmt(x.reward_points)+" نقطة | "+esc(x.created_at||""));
-    const buttons=[["all","day","week","month"].map((v,i)=>({text:lang==="en"?["All","24 hours","7 days","30 days"][i]:["الكل","اليوم","أسبوع","شهر"][i],callback_data:"my_promo_filter_"+v}))];
-    buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
-    await edit(env,chat,messageId,(lang==="en"?"📜 <b>Promo code history</b>":"📜 <b>سجل الأكواد الترويجية</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(lang==="en"?"No codes used.":"لم تستخدم أي كود بعد.")),{inline_keyboard:buttons});return;
-  }
-  const promoFilter=data.match(/^my_promo_filter_(all|day|week|month)$/);
-  if(promoFilter){
-    const p=promoFilter[1],clause=p==="day"?" AND datetime(r.created_at)>=datetime('now','-1 day')":p==="week"?" AND datetime(r.created_at)>=datetime('now','-7 days')":p==="month"?" AND datetime(r.created_at)>=datetime('now','-30 days')":"";
+  if(data==="my_promo_history"||/^my_promo_filter_(all|day|week|month|year)$/.test(data)){
+    await clearState(env,id);const p=data==="my_promo_history"?"all":data.slice("my_promo_filter_".length);
+    let clause="";
+    if(p==="day")clause=" AND date(r.created_at,'+3 hours')=date('now','+3 hours')";
+    if(p==="week")clause=" AND date(r.created_at,'+3 hours')>=date('now','+3 hours','-'||((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7)||' days') AND date(r.created_at,'+3 hours')<date('now','+3 hours','+'||(7-((CAST(strftime('%w',datetime('now','+3 hours')) AS INTEGER)+6)%7))||' days')";
+    if(p==="month")clause=" AND date(r.created_at,'+3 hours')>=date('now','+3 hours','start of month') AND date(r.created_at,'+3 hours')<date('now','+3 hours','start of month','+1 month')";
+    if(p==="year")clause=" AND date(r.created_at,'+3 hours')>=date('now','+3 hours','start of year') AND date(r.created_at,'+3 hours')<date('now','+3 hours','start of year','+1 year')";
     const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=?"+clause+" ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
     const lines=(rows.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — +"+fmt(x.reward_points)+" نقطة | "+esc(x.created_at||""));
-    const buttons=[["all","day","week","month"].map((v,i)=>({text:(p===v?"✅ ":"")+(lang==="en"?["All","24 hours","7 days","30 days"][i]:["الكل","اليوم","أسبوع","شهر"][i]),callback_data:"my_promo_filter_"+v}))];
+    const buttons=[
+      [{text:(p==="day"?"✅ ":"")+(lang==="en"?"📅 Today":"📅 اليوم"),callback_data:"my_promo_filter_day",style:p==="day"?"success":"primary"},{text:(p==="week"?"✅ ":"")+(lang==="en"?"🗓️ This week":"🗓️ هذا الأسبوع"),callback_data:"my_promo_filter_week",style:p==="week"?"success":"primary"}],
+      [{text:(p==="month"?"✅ ":"")+(lang==="en"?"📆 This month":"📆 هذا الشهر"),callback_data:"my_promo_filter_month",style:p==="month"?"success":"primary"},{text:(p==="year"?"✅ ":"")+(lang==="en"?"📊 This year":"📊 هذه السنة"),callback_data:"my_promo_filter_year",style:p==="year"?"success":"primary"}],
+      [{text:(p==="all"?"✅ ":"")+(lang==="en"?"📚 All operations":"📚 كل العمليات"),callback_data:"my_promo_filter_all",style:p==="all"?"success":"primary"}]
+    ];
     buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
     await edit(env,chat,messageId,(lang==="en"?"📜 <b>Promo code history</b>":"📜 <b>سجل الأكواد الترويجية</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(lang==="en"?"No codes used.":"لا توجد أكواد ضمن الفترة.")),{inline_keyboard:buttons});return;
   }
