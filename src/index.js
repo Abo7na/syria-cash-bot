@@ -1253,7 +1253,7 @@ async function accountSummaryView(env,userId,period="all",lang="ar"){
   const rows=amounts.results||[];
   out+=rows.length?rows.map(x=>"• "+esc(x.currency_code)+": <b>"+fmt(Number(x.amount||0),2)+"</b> ("+Number(x.total||0)+")").join("\n"):(en?"No exchange amounts in this period.":"لا توجد مبالغ تصريف ضمن هذه الفترة.");
   return {text:out,keyboard:{inline_keyboard:[
-    [{text:en?"📅 Today":"📅 اليوم",callback_data:"summary_day"},{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"summary_month"}],
+    [{text:en?"Today 📅":"اليوم 📅",callback_data:"summary_day"},{text:en?"This month 📆":"هذا الشهر 📆",callback_data:"summary_month"}],
     [{text:en?"📚 All time":"كل المدة",callback_data:"summary_all"}],
     [{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]
   ]}};
@@ -1346,9 +1346,9 @@ function operationsSectionKeyboard(lang="ar"){
 function operationsPeriodKeyboard(kind,lang="ar"){
   const en=lang==="en";
   return {inline_keyboard:[
-    [{text:en?"📅 Today":"📅 اليوم",callback_data:"ops_period_"+kind+"_day"},{text:en?"🗓️ This week":"🗓️ هذا الأسبوع",callback_data:"ops_period_"+kind+"_week"}],
-    [{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"ops_period_"+kind+"_month"},{text:en?"📊 This year":"📊 هذه السنة",callback_data:"ops_period_"+kind+"_year"}],
-    [{text:en?"📚 All operations":"📚 كل العمليات",callback_data:"ops_period_"+kind+"_all"}],
+    [{text:en?"Today 📅":"اليوم 📅",callback_data:"ops_period_"+kind+"_day"},{text:en?"This week 🗓️":"هذا الأسبوع 🗓️",callback_data:"ops_period_"+kind+"_week"}],
+    [{text:en?"This month 📆":"هذا الشهر 📆",callback_data:"ops_period_"+kind+"_month"},{text:en?"This year 📊":"هذه السنة 📊",callback_data:"ops_period_"+kind+"_year"}],
+    [{text:en?"All operations 📚":"كل العمليات 📚",callback_data:"ops_period_"+kind+"_all"}],
     [{text:en?"↩️ Back to my operations":"العودة إلى سجل عملياتي",callback_data:"my_operations"}],
     [{text:en?"🏠 Back to main menu":"العودة إلى الرئيسية",callback_data:"home"}]
   ]};
@@ -1378,9 +1378,9 @@ function userShamStatusPeriodKeyboard(status,lang="ar",showPeriods=true){
   const rows=[];
   if(showPeriods){
     rows.push(
-      [{text:en?"📅 Today":"📅 اليوم",callback_data:"ops_sham_period_"+status+"_day"},{text:en?"🗓️ This week":"🗓️ هذا الأسبوع",callback_data:"ops_sham_period_"+status+"_week"}],
-      [{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"ops_sham_period_"+status+"_month"},{text:en?"📊 This year":"📊 هذه السنة",callback_data:"ops_sham_period_"+status+"_year"}],
-      [{text:en?"📚 All operations":"📚 كل العمليات",callback_data:"ops_sham_period_"+status+"_all"}]
+      [{text:en?"Today 📅":"اليوم 📅",callback_data:"ops_sham_period_"+status+"_day"},{text:en?"This week 🗓️":"هذا الأسبوع 🗓️",callback_data:"ops_sham_period_"+status+"_week"}],
+      [{text:en?"This month 📆":"هذا الشهر 📆",callback_data:"ops_sham_period_"+status+"_month"},{text:en?"This year 📊":"هذه السنة 📊",callback_data:"ops_sham_period_"+status+"_year"}],
+      [{text:en?"All operations 📚":"كل العمليات 📚",callback_data:"ops_sham_period_"+status+"_all"}]
     );
   }else{
     rows.push(
@@ -4664,8 +4664,8 @@ async function adminUsersView(env) {
 
 function adminPeriodKeyboard(kind) {
   return {inline_keyboard:[
-    [{text:"📅 اليوم",callback_data:"adm_"+kind+"_period_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_"+kind+"_period_week"}],
-    [{text:"📆 هذا الشهر",callback_data:"adm_"+kind+"_period_month"},{text:"📊 هذه السنة",callback_data:"adm_"+kind+"_period_year"}],
+    [{text:"اليوم 📅",callback_data:"adm_"+kind+"_period_today"},{text:"هذا الأسبوع 🗓️",callback_data:"adm_"+kind+"_period_week"}],
+    [{text:"هذا الشهر 📆",callback_data:"adm_"+kind+"_period_month"},{text:"هذه السنة 📊",callback_data:"adm_"+kind+"_period_year"}],
     [{text:"📚 كل الفترات",callback_data:"adm_"+kind+"_period_all"}],
     [{text:"⬅️ العودة إلى الإحصائيات والسجلات",callback_data:"adm_section_reports"}]
   ]};
@@ -5074,8 +5074,8 @@ async function adminShamRequestsView(env, status="pending", period="choose") {
     [{text:"❌ مرفوضة ("+countMap.rejected+")",callback_data:"adm_sham_status_rejected"},{text:"↩️ بانتظار الإعادة ("+countMap.refund_pending+")",callback_data:"adm_sham_status_refund_pending"}]
   ];
   if(per==="choose") rows.push(
-    [{text:"📅 اليوم",callback_data:"adm_sham_period_"+st+"_today"},{text:"🗓️ هذا الأسبوع",callback_data:"adm_sham_period_"+st+"_week"}],
-    [{text:"📆 هذا الشهر",callback_data:"adm_sham_period_"+st+"_month"},{text:"📊 هذه السنة",callback_data:"adm_sham_period_"+st+"_year"}],
+    [{text:"اليوم 📅",callback_data:"adm_sham_period_"+st+"_today"},{text:"هذا الأسبوع 🗓️",callback_data:"adm_sham_period_"+st+"_week"}],
+    [{text:"هذا الشهر 📆",callback_data:"adm_sham_period_"+st+"_month"},{text:"هذه السنة 📊",callback_data:"adm_sham_period_"+st+"_year"}],
     [{text:"📚 كل الفترات",callback_data:"adm_sham_period_"+st+"_all"}]
   );
   const shortAmount=value=>{
@@ -6560,9 +6560,9 @@ async function pointsHistoryView(env,userId,lang="ar",page=0,type="all",period="
  const q=await database(env).prepare("SELECT id,amount_signed,customer_description,created_at FROM points_ledger WHERE "+w.join(" AND ")+" ORDER BY id DESC LIMIT ? OFFSET ?").bind(...b,size+1,p*size).all(),list=q.results||[],items=list.slice(0,size),buttons=[];
  for(let i=0;i<items.length;i+=6){buttons.push(items.slice(i,i+6).map((x,j)=>({text:String(i+j+1+p*size),callback_data:"points_history_view_"+x.id+"_"+p+"_"+type+"_"+period,style:"primary"})));}
  buttons.push(
-  [{text:(period==="day"?"✅ ":"")+(en?"📅 Today":"📅 اليوم"),callback_data:"points_history_0_"+type+"_day",style:period==="day"?"success":"primary"},{text:(period==="week"?"✅ ":"")+(en?"🗓️ This week":"🗓️ هذا الأسبوع"),callback_data:"points_history_0_"+type+"_week",style:period==="week"?"success":"primary"}],
-  [{text:(period==="month"?"✅ ":"")+(en?"📆 This month":"📆 هذا الشهر"),callback_data:"points_history_0_"+type+"_month",style:period==="month"?"success":"primary"},{text:(period==="year"?"✅ ":"")+(en?"📊 This year":"📊 هذه السنة"),callback_data:"points_history_0_"+type+"_year",style:period==="year"?"success":"primary"}],
-  [{text:(period==="all"?"✅ ":"")+(en?"📚 All operations":"📚 كل العمليات"),callback_data:"points_history_0_"+type+"_all",style:period==="all"?"success":"primary"}],
+  [{text:(en?"Today 📅":"اليوم 📅"),callback_data:"points_history_0_"+type+"_day",style:period==="day"?"success":"primary"},{text:(en?"This week 🗓️":"هذا الأسبوع 🗓️"),callback_data:"points_history_0_"+type+"_week",style:period==="week"?"success":"primary"}],
+  [{text:(en?"This month 📆":"هذا الشهر 📆"),callback_data:"points_history_0_"+type+"_month",style:period==="month"?"success":"primary"},{text:(en?"This year 📊":"هذه السنة 📊"),callback_data:"points_history_0_"+type+"_year",style:period==="year"?"success":"primary"}],
+  [{text:(en?"All operations 📚":"كل العمليات 📚"),callback_data:"points_history_0_"+type+"_all",style:period==="all"?"success":"primary"}],
   [{text:en?"↩️ Back to points wallet":"العودة إلى محفظة نقاطي",callback_data:"my_points"}],
   [{text:en?"🏠 Back to main menu":"العودة إلى الرئيسية",callback_data:"home"}]
  );
@@ -7323,9 +7323,9 @@ async function handleCallback(env, c, publicOrigin) {
     const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=?"+clause+" ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
     const lines=(rows.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — +"+fmt(x.reward_points)+" نقطة | "+esc(x.created_at||""));
     const buttons=[
-      [{text:(p==="day"?"✅ ":"")+(lang==="en"?"📅 Today":"📅 اليوم"),callback_data:"my_promo_filter_day",style:p==="day"?"success":"primary"},{text:(p==="week"?"✅ ":"")+(lang==="en"?"🗓️ This week":"🗓️ هذا الأسبوع"),callback_data:"my_promo_filter_week",style:p==="week"?"success":"primary"}],
-      [{text:(p==="month"?"✅ ":"")+(lang==="en"?"📆 This month":"📆 هذا الشهر"),callback_data:"my_promo_filter_month",style:p==="month"?"success":"primary"},{text:(p==="year"?"✅ ":"")+(lang==="en"?"📊 This year":"📊 هذه السنة"),callback_data:"my_promo_filter_year",style:p==="year"?"success":"primary"}],
-      [{text:(p==="all"?"✅ ":"")+(lang==="en"?"📚 All operations":"📚 كل العمليات"),callback_data:"my_promo_filter_all",style:p==="all"?"success":"primary"}],
+      [{text:(lang==="en"?"Today 📅":"اليوم 📅"),callback_data:"my_promo_filter_day",style:p==="day"?"success":"primary"},{text:(lang==="en"?"This week 🗓️":"هذا الأسبوع 🗓️"),callback_data:"my_promo_filter_week",style:p==="week"?"success":"primary"}],
+      [{text:(lang==="en"?"This month 📆":"هذا الشهر 📆"),callback_data:"my_promo_filter_month",style:p==="month"?"success":"primary"},{text:(lang==="en"?"This year 📊":"هذه السنة 📊"),callback_data:"my_promo_filter_year",style:p==="year"?"success":"primary"}],
+      [{text:(lang==="en"?"All operations 📚":"كل العمليات 📚"),callback_data:"my_promo_filter_all",style:p==="all"?"success":"primary"}],
       [{text:lang==="en"?"↩️ Back to points wallet":"العودة إلى محفظة نقاطي",callback_data:"my_points"}],
       [{text:lang==="en"?"🏠 Back to main menu":"العودة إلى الرئيسية",callback_data:"home"}]
     ];
