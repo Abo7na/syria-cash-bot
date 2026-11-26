@@ -8664,7 +8664,8 @@ async function handleCallback(env, c, publicOrigin) {
       return;
     }
     const current=(await setting(env,"feat_referrals","0"))==="1";
-    if((current?"1":"0")!==String(st.data?.current)){
+    const expectedCurrent=st.data?.current===true||String(st.data?.current)==="1";
+    if(current!==expectedCurrent){
       await clearState(env,id);
       await edit(env,chat,messageId,"⚠️ تغيرت حالة الإحالات منذ بدء العملية. لم يتم تطبيق التغيير؛ افتح الإعدادات مجدداً.",{inline_keyboard:[[ {text:"⬅️ إعدادات الإحالات",callback_data:"adm_referral_config"} ]]});
       return;
