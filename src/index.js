@@ -7322,9 +7322,9 @@ async function handleCallback(env, c, publicOrigin) {
     const rows=await database(env).prepare("SELECT c.code,r.reward_points,r.created_at FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id WHERE r.telegram_id=?"+clause+" ORDER BY r.id DESC LIMIT 10").bind(String(id)).all();
     const lines=(rows.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — +"+fmt(x.reward_points)+" نقطة | "+esc(x.created_at||""));
     const buttons=[
-      [{text:(lang==="en"?"Today 📅":"اليوم 📅"),callback_data:"my_promo_filter_day",style:p==="day"?"success":"primary"},{text:(lang==="en"?"This week 🗓️":"هذا الأسبوع 🗓️"),callback_data:"my_promo_filter_week",style:p==="week"?"success":"primary"}],
-      [{text:(lang==="en"?"This month 📆":"هذا الشهر 📆"),callback_data:"my_promo_filter_month",style:p==="month"?"success":"primary"},{text:(lang==="en"?"This year 📊":"هذه السنة 📊"),callback_data:"my_promo_filter_year",style:p==="year"?"success":"primary"}],
-      [{text:(lang==="en"?"All operations 📚":"كل العمليات 📚"),callback_data:"my_promo_filter_all",style:p==="all"?"success":"primary"}],
+      [{text:(lang==="en"?"Today 📅":"اليوم 📅"),callback_data:"my_promo_filter_day"},{text:(lang==="en"?"This week 🗓️":"هذا الأسبوع 🗓️"),callback_data:"my_promo_filter_week"}],
+      [{text:(lang==="en"?"This month 📆":"هذا الشهر 📆"),callback_data:"my_promo_filter_month"},{text:(lang==="en"?"This year 📊":"هذه السنة 📊"),callback_data:"my_promo_filter_year"}],
+      [{text:(lang==="en"?"All operations 📚":"كل العمليات 📚"),callback_data:"my_promo_filter_all"}],
       [{text:lang==="en"?"↩️ Back to points wallet":"العودة إلى محفظة نقاطي",callback_data:"my_points"}],
       [{text:lang==="en"?"🏠 Back to main menu":"العودة إلى الرئيسية",callback_data:"home"}]
     ];
