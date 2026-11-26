@@ -4096,24 +4096,25 @@ function alertTargetKeyboard(code, dir, sellPrice, lang = "ar") {
   const en = lang === "en";
   const mult = dir === "above" ? 1 : -1;
   const pcts = [1, 2, 5];
-  const quickRow = [];
+  const quickButtons = [];
 
   for (const p of pcts) {
     const val = Number((sellPrice * (1 + (mult * p / 100))).toFixed(2));
     const sign = dir === "above" ? "+" : "-";
-    quickRow.push({
+    quickButtons.push({
       text: `${sign}${p}% (${fmt(val)})`,
       callback_data: `alrp_${code}_${dir}_${val}`
     });
   }
 
-  const rows = [
-    quickRow,
-    [{
-      text: en ? "✍️ Custom target price" : "✍️ إدخال سعر مستهدف مخصص",
-      callback_data: `alrcust_${code}_${dir}`
-    }]
-  ];
+  const rows = [];
+  for (let i = 0; i < quickButtons.length; i += 2) {
+    rows.push(quickButtons.slice(i, i + 2));
+  }
+  rows.push([{
+    text: en ? "✍️ Custom target price" : "✍️ إدخال سعر مستهدف مخصص",
+    callback_data: `alrcust_${code}_${dir}`
+  }]);
 
   const bar = actionBar(lang, { back: `alrc_${code}`, cancel: true, includeHome: true });
   rows.push(...bar.inline_keyboard);
