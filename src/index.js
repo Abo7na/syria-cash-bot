@@ -1369,15 +1369,19 @@ async function userShamStatusView(env,userId,lang="ar"){
 }
 function userShamStatusPeriodKeyboard(status,lang="ar",showPeriods=true){
   const en=lang==="en";
-  const rows=[
-    [{text:en?"⏳ Under review":"⏳ قيد المراجعة",callback_data:"ops_sham_status_pending"},{text:en?"✅ Completed":"✅ مكتملة",callback_data:"ops_sham_status_completed"}],
-    [{text:en?"❌ Rejected":"❌ مرفوضة",callback_data:"ops_sham_status_rejected"},{text:en?"💚 Refund completed":"💚 تمت إعادة المبلغ",callback_data:"ops_sham_status_refunded"}]
-  ];
-  if(showPeriods)rows.push(
-    [{text:en?"📅 Today":"📅 اليوم",callback_data:"ops_sham_period_"+status+"_day"},{text:en?"🗓️ This week":"🗓️ هذا الأسبوع",callback_data:"ops_sham_period_"+status+"_week"}],
-    [{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"ops_sham_period_"+status+"_month"},{text:en?"📊 This year":"📊 هذه السنة",callback_data:"ops_sham_period_"+status+"_year"}],
-    [{text:en?"📚 All periods":"📚 كل الفترات",callback_data:"ops_sham_period_"+status+"_all"}]
-  );
+  const rows=[];
+  if(showPeriods){
+    rows.push(
+      [{text:en?"📅 Today":"📅 اليوم",callback_data:"ops_sham_period_"+status+"_day"},{text:en?"🗓️ This week":"🗓️ هذا الأسبوع",callback_data:"ops_sham_period_"+status+"_week"}],
+      [{text:en?"📆 This month":"📆 هذا الشهر",callback_data:"ops_sham_period_"+status+"_month"},{text:en?"📊 This year":"📊 هذه السنة",callback_data:"ops_sham_period_"+status+"_year"}],
+      [{text:en?"📚 All periods":"📚 كل الفترات",callback_data:"ops_sham_period_"+status+"_all"}]
+    );
+  }else{
+    rows.push(
+      [{text:en?"⏳ Under review":"⏳ قيد المراجعة",callback_data:"ops_sham_status_pending"},{text:en?"✅ Completed":"✅ مكتملة",callback_data:"ops_sham_status_completed"}],
+      [{text:en?"❌ Rejected":"❌ مرفوضة",callback_data:"ops_sham_status_rejected"},{text:en?"💚 Refund completed":"💚 تمت إعادة المبلغ",callback_data:"ops_sham_status_refunded"}]
+    );
+  }
   rows.push([{text:en?"↩️ Back to operations history":"العودة إلى سجل عملياتي",callback_data:"ops_section_sham"}]);
   rows.push([{text:en?"🏠 Home":"العودة إلى الرئيسية",callback_data:"home"}]);
   return {inline_keyboard:rows};
