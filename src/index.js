@@ -6582,16 +6582,32 @@ async function pointsWalletView(env, userId, lang = "ar") {
 
 async function pointsHistoryView(env,userId,lang="ar",page=0) {
   const en=lang==="en",uid=String(userId),size=6,p=Math.max(0,Math.min(1000,Number(page)||0));
-  const rows=await database(env).prepare("SELECT amount_signed,customer_description,created_at FROM points_ledger WHERE telegram_id=? ORDER BY id DESC LIMIT ? OFFSET ?").bind(uid,size+1,p*size).all();
-  const list=rows.results||[],hasNext=list.length>size,items=list.slice(0,size);
-  const lines=items.map((r,i)=>((p*size+i+1)+". ")+(Number(r.amount_signed)>0?"🟢 +":"🔴 −")+fmt(Math.abs(Number(r.amount_signed)))+" <b>"+esc(r.customer_description||(en?"Points transaction":"حركة نقاط"))+"</b>\n   <i>"+esc(fmtSyriaShortDate(r.created_at,lang))+"</i>");
+  const rows=await database(env).prepare("SELECT id,amount_signed,customer_description,created_at FROM points_ledger WHERE telegram_id=? ORDER BY id DESC LIMIT ? OFFSET ?").bind(uid,size+1,p*size).all();
+  const list=rows.results||[],hasNext=list.length>size,items=list.slice(0,size),buttons=[];
+  const lines=items.map((r,i)=>{
+    buttons.push([{text:(en?"🔎 Details ":"🔎 تفاصيل العملية ")+(p*size+i+1),callback_data:"points_history_view_"+r.id+"_"+p}]);
+    return ((p*size+i+1)+". ")+(Number(r.amount_signed)>0?"🟢 +":"🔴 −")+fmt(Math.abs(Number(r.amount_signed)))+" <b>"+esc(r.customer_description||(en?"Points transaction":"حركة نقاط"))+"</b>\n   <i>"+esc(fmtSyriaShortDate(r.created_at,lang))+"</i>";
+  });
   const nav=[];
   if(p>0)nav.push({text:en?"⬅️ Previous":"⬅️ السابق",callback_data:"points_history_"+(p-1)});
   if(hasNext)nav.push({text:en?"Next ➡️":"التالي ➡️",callback_data:"points_history_"+(p+1)});
-  const keyboard={inline_keyboard:[]};
-  if(nav.length)keyboard.inline_keyboard.push(nav);
-  keyboard.inline_keyboard.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
-  return {text:(en?"📚 <b>Points transaction history</b>":"📚 <b>سجل عمليات النقاط</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No transactions found.":"لا توجد عمليات مسجلة."))+"\n\n"+(en?"Page ":"الصفحة ")+(p+1),keyboard};
+  if(nav.length)buttons.push(nav);
+  buttons.push(...actionBar(lang,{back:"my_points",cancel:false,includeHome:true}).inline_keyboard);
+  return {text:(en?"📚 <b>Points transaction history</b>":"📚 <b>سجل عمليات النقاط</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No transactions found.":"لا توجد عمليات مسجلة."))+"\n\n"+(en?"Page ":"الصفحة ")+(p+1),keyboard:{inline_keyboard:buttons}};
+}
+
+async function pointsHistoryDetailView(env,userId,entryId,lang="ar",page=0) {
+  const en=lang==="en",uid=String(userId);
+  const r=await database(env).prepare("SELECT id,amount_signed,customer_description,created_at FROM points_ledger WHERE id=? AND telegram_id=?").bind(Number(entryId),uid).first();
+  if(!r)return null;
+  const amount=Number(r.amount_signed)||0,ref="SC-PT-"+String(r.id).padStart(8,"0");
+  const text=en
+    ? "🧾 <b>Points transaction details</b>\n━━━━━━━━━━━━━━━━━━\n<b>"+esc(r.customer_description||"Points transaction")+"</b>\n\nAmount: <b>"+(amount>0?"+":"−")+fmt(Math.abs(amount))+" points</b>\nReference: <code>"+ref+"</code>\nDate: "+esc(fmtSyriaShortDate(r.created_at,lang))
+    : "🧾 <b>تفاصيل حركة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n<b>"+esc(r.customer_description||"حركة نقاط")+"</b>\n\nالمبلغ: <b>"+(amount>0?"+":"−")+fmt(Math.abs(amount))+" نقطة</b>\nالرقم المرجعي: <code>"+ref+"</code>\nالتاريخ: "+esc(fmtSyriaShortDate(r.created_at,lang));
+  return {text,keyboard:{inline_keyboard:[
+    [{text:en?"⬅️ Back to history":"⬅️ العودة إلى السجل",callback_data:"points_history_"+Math.max(0,Number(page)||0)}],
+    [{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]
+  ]}};
 }
 
 async function payoutMethodsAdminView(env) {
@@ -7308,6 +7324,12 @@ async function handleCallback(env, c, publicOrigin) {
     const view = await pointsWalletView(env, id, lang);
     await edit(env, chat, messageId, view.text, view.keyboard);
     return;
+  }
+  const pointsDetailMatch=data.match(/^points_history_view_(\d+)_(\d+)$/);
+  if(pointsDetailMatch){
+    await clearState(env,id);const view=await pointsHistoryDetailView(env,id,Number(pointsDetailMatch[1]),lang,Number(pointsDetailMatch[2]));
+    if(!view){await edit(env,chat,messageId,lang==="en"?"Transaction not found.":"لم يتم العثور على الحركة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
+    await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   const pointsHistoryMatch=data.match(/^points_history_(\d+)$/);
   if(pointsHistoryMatch){
