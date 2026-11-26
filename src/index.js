@@ -675,7 +675,7 @@ async function handleWheelSpin(request,env) {
     results=await db.batch([
       db.prepare("UPDATE points_accounts SET cached_balance=cached_balance-?,updated_at=? WHERE telegram_id=? AND cached_balance>=?").bind(cost,stamp,uid,cost),
       db.prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key) SELECT ?,?,'wheel_spin_cost','wheel',?,'تكلفة محاولة عجلة الحظ',? WHERE changes()=1 AND ?>0").bind(uid,-cost,requestKey,"wheel_cost:"+requestKey,cost),
-      db.prepare("INSERT INTO wheel_spins(telegram_id,prize_id,prize_label,points_awarded,spin_type,day_key,request_key,segment_index) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key=? OR ?>0 AND ?=0)").bind(uid,prize?.id||null,label,award,spinType,day,requestKey,segmentIndex,"wheel_cost:"+requestKey,cost,cost),
+      db.prepare("INSERT INTO wheel_spins(telegram_id,prize_id,prize_label,points_awarded,spin_type,day_key,request_key,segment_index) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key=?) OR ?=0").bind(uid,prize?.id||null,label,award,spinType,day,requestKey,segmentIndex,"wheel_cost:"+requestKey,cost),
       db.prepare("UPDATE points_accounts SET cached_balance=cached_balance+?,updated_at=? WHERE telegram_id=? AND EXISTS(SELECT 1 FROM wheel_spins WHERE request_key=?)").bind(award,stamp,uid,requestKey),
       db.prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key) SELECT ?,?,'wheel_prize','wheel',?,'جائزة عجلة الحظ',? WHERE changes()=1 AND ?>0").bind(uid,award,requestKey,"wheel_award:"+requestKey,award)
     ]);
