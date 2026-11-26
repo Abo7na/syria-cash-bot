@@ -1300,11 +1300,16 @@ async function favoritesView(env,userId,lang="ar",manage=false){
   const available=FAVORITE_SERVICES.filter(x=>flags[x.feature]);
   const rows=[];
   if(manage){
-    for(const item of available)rows.push([{text:(saved.has(item.key)?"⭐ ":"☆ ")+(en?item.en:item.ar),callback_data:"fav_toggle_"+item.key}]);
+    for(let i=0;i<available.length;i+=2){
+      rows.push(available.slice(i,i+2).map(item=>({text:(saved.has(item.key)?"⭐ ":"☆ ")+(en?item.en:item.ar),callback_data:"fav_toggle_"+item.key})));
+    }
     rows.push([{text:en?"↩️ Back":"↩️ رجوع",callback_data:"my_favorites"}]);
     return {text:en?"⭐ <b>Manage Favorites</b>\nTap a service to add or remove it.":"⭐ <b>إدارة الخدمات المفضلة</b>\nاضغط على الخدمة لإضافتها إلى المفضلة أو إزالتها.",keyboard:{inline_keyboard:rows}};
   }
-  for(const item of available.filter(x=>saved.has(x.key)))rows.push([{text:en?item.en:item.ar,callback_data:item.callback}]);
+  const savedItems=available.filter(x=>saved.has(x.key));
+  for(let i=0;i<savedItems.length;i+=2){
+    rows.push(savedItems.slice(i,i+2).map(item=>({text:en?item.en:item.ar,callback_data:item.callback})));
+  }
   if(!rows.length)rows.push([{text:en?"No favorites yet":"لم تضف خدمات للمفضلة بعد",callback_data:"favorites_manage"}]);
   rows.push([{text:en?"⚙️ Manage favorites":"⚙️ إدارة المفضلة",callback_data:"favorites_manage"}]);
   rows.push([{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]);
@@ -2443,8 +2448,10 @@ async function calculatorsHubKeyboard(env, lang = "ar") {
 function accountHubKeyboard(lang = "ar") {
   const en = lang === "en";
   return { inline_keyboard: [
-    [{ text: en ? "📊 Account summary" : "📊 ملخص حسابي", callback_data: "account_summary" }],
-    [{ text: en ? "🔎 Find an operation" : "🔎 البحث عن عملية", callback_data: "operation_search" }],
+    [
+      { text: en ? "📊 Account summary" : "📊 ملخص حسابي", callback_data: "account_summary" },
+      { text: en ? "🔎 Find an operation" : "🔎 البحث عن عملية", callback_data: "operation_search" }
+    ],
     ...actionBar(lang, { back: "home", cancel: false, includeHome: true }).inline_keyboard
   ] };
 }
