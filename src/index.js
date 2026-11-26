@@ -2545,7 +2545,10 @@ async function raffleCustomerListView(env, lang = "ar") {
   const stamp=now();
   const rows = await database(env).prepare("SELECT id,title,description,ticket_price_points,max_tickets_total,genuine_tickets_sold,starts_at,ends_at,status FROM raffles WHERE status IN ('published','sales_open') AND starts_at<=? AND ends_at>? ORDER BY id DESC LIMIT 15").bind(stamp,stamp).all();
   const list = rows.results || [];
-  const buttons = list.map(r => [{text:"🎟 "+String(r.title||"").slice(0,45),callback_data:"raffle_customer_"+r.id}]);
+  const buttons = [];
+  for(let i=0;i<list.length;i+=2){
+    buttons.push(list.slice(i,i+2).map(r=>({text:"🎟 "+String(r.title||"").slice(0,38),callback_data:"raffle_customer_"+r.id})));
+  }
   buttons.push([{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]);
   buttons.push([{text:en?"⬅️ Back":"⬅️ رجوع",callback_data:"home"}]);
   const lines = list.map(r => "• <b>"+esc(r.title)+"</b> — "+fmt(r.ticket_price_points)+" "+(en?"points":"نقطة")+" | "+fmt(r.genuine_tickets_sold)+"/"+fmt(r.max_tickets_total));
@@ -2567,15 +2570,17 @@ async function raffleCustomerDetailView(env, raffleId, userId, lang = "ar") {
     "\n\n"+(en?"Sales: ":"البيع: ")+esc(r.starts_at||"—")+" → "+esc(r.ends_at||"—"),
     keyboard:{inline_keyboard:[
     ...(salesOpen?[[{text:en?"🛒 Buy tickets":"🛒 شراء تذاكر",callback_data:"raffle_buy_"+r.id}]]:[]),
-    [{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],
-    [{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]
+    [{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"},{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}]
   ]}};
 }
 async function raffleMyWinsView(env,userId,lang="ar") {
   const en=lang==="en";
   const rows=await database(env).prepare("SELECT r.title,w.prize_rank,w.selection_method,w.created_at,p.title AS prize_title,t.ticket_number FROM raffle_winners w JOIN raffles r ON r.id=w.raffle_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id LEFT JOIN raffle_tickets t ON t.id=w.ticket_id WHERE w.telegram_id=? ORDER BY w.id DESC LIMIT 30").bind(String(userId)).all();
   const lines=(rows.results||[]).map(w=>"🏆 <b>"+esc(w.prize_title||((en?"Prize ":"الجائزة ")+w.prize_rank))+"</b> — "+esc(w.title)+"\n"+(en?"Ticket: ":"التذكرة: ")+"<code>"+esc(w.ticket_number||"—")+"</code>\n"+(en?(w.selection_method==="admin_selected"?"Admin-selected":"Random draw"):(w.selection_method==="admin_selected"?"تحديد إداري معلن":"سحب عشوائي"))+" | "+esc(w.created_at||""));
-  return {text:(en?"🏆 <b>My winning history</b>":"🏆 <b>سجل فوزي بالمسابقات</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No prizes won yet. Good luck next time!":"لا توجد جوائز فزت بها حتى الآن. نتمنى لك التوفيق!")),keyboard:{inline_keyboard:[[{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"}],[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+  return {text:(en?"🏆 <b>My winning history</b>":"🏆 <b>سجل فوزي بالمسابقات</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||(en?"No prizes won yet. Good luck next time!":"لا توجد جوائز فزت بها حتى الآن. نتمنى لك التوفيق!")),keyboard:{inline_keyboard:[
+    [{text:en?"🎫 My tickets":"🎫 تذاكري",callback_data:"raffle_my_tickets"},{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],
+    [{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]
+  ]}};
 }
 
 async function digitalPrizeKey(env){
@@ -2658,7 +2663,10 @@ async function raffleMyTicketsView(env,userId,lang="ar") {
   const en=lang==="en";
   const rows=await database(env).prepare("SELECT t.ticket_number,t.created_at,r.title,r.id AS raffle_id FROM raffle_tickets t JOIN raffles r ON r.id=t.raffle_id WHERE t.telegram_id=? AND t.is_test=0 AND t.ticket_type='paid' ORDER BY t.id DESC LIMIT 30").bind(String(userId)).all();
   const lines=(rows.results||[]).map(t=>"• <b>"+esc(t.title)+"</b> — <code>"+esc(t.ticket_number)+"</code>\n  "+esc(t.created_at||""));
-  return {text:(en?"🎫 <b>My raffle tickets</b>":"🎫 <b>تذاكري</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(en?"You have no tickets yet.":"لا تملك تذاكر حتى الآن.")),keyboard:{inline_keyboard:[[{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"}],[{text:en?"🏆 My wins":"🏆 سجل فوزي",callback_data:"raffle_my_wins"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
+  return {text:(en?"🎫 <b>My raffle tickets</b>":"🎫 <b>تذاكري</b>")+"\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n")||(en?"You have no tickets yet.":"لا تملك تذاكر حتى الآن.")),keyboard:{inline_keyboard:[
+    [{text:en?"⬅️ Back to raffles":"⬅️ العودة للمسابقات",callback_data:"raffles_list"},{text:en?"🏆 My wins":"🏆 سجل فوزي",callback_data:"raffle_my_wins"}],
+    [{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]
+  ]}};
 }
 
 async function createRaffleTicketPurchase(env,userId,raffleId,count,requestKey) {
