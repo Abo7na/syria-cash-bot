@@ -2633,12 +2633,14 @@ async function raffleMyPrizesView(env,userId,lang="ar") {
   const rows=await database(env).prepare("SELECT id,title_snapshot,prize_type,status,created_at FROM winner_prize_entitlements WHERE telegram_id=? ORDER BY id DESC LIMIT 30").bind(String(userId)).all();
   const labels={physical:"جائزة مادية",digital:"جائزة رقمية",cash:"جائزة نقدية",points:"نقاط"};
   const statuses={pending_claim:"بانتظار المطالبة",claim_submitted:"تم إرسال المطالبة",processing:"قيد التجهيز",ready:"جاهزة",delivered:"تم التسليم",rejected:"مرفوضة",cancelled:"ملغاة"};
-  const buttons=[],lines=[];
+  const actionButtons=[],lines=[];
   for(const x of rows.results||[]){
     lines.push("🎁 <b>"+esc(x.title_snapshot)+"</b> — "+(labels[x.prize_type]||esc(x.prize_type))+"\nالحالة: <b>"+(statuses[x.status]||esc(x.status))+"</b>");
-    if(x.status==="pending_claim")buttons.push([{text:"📩 المطالبة بالجائزة #"+x.id,callback_data:"prize_claim_"+x.id}]);
-    if(x.prize_type==="digital"&&x.status==="ready")buttons.push([{text:"🔐 استلام الكود الرقمي #"+x.id,callback_data:"digital_prize_reveal_"+x.id}]);
+    if(x.status==="pending_claim")actionButtons.push({text:"📩 المطالبة بالجائزة #"+x.id,callback_data:"prize_claim_"+x.id});
+    if(x.prize_type==="digital"&&x.status==="ready")actionButtons.push({text:"🔐 استلام الكود الرقمي #"+x.id,callback_data:"digital_prize_reveal_"+x.id});
   }
+  const buttons=[];
+  for(let i=0;i<actionButtons.length;i+=2)buttons.push(actionButtons.slice(i,i+2));
   buttons.push([{text:"🏆 سجل الفوز",callback_data:"raffle_my_wins"}],[{text:"🏠 الرئيسية",callback_data:"home"}]);
   return {text:"🎁 <b>جوائزي ومطالباتي</b>\n━━━━━━━━━━━━━━━━━━\n"+(lines.join("\n\n")||"لا توجد جوائز مستحقة لك حالياً."),keyboard:{inline_keyboard:buttons}};
 }
@@ -4559,12 +4561,14 @@ async function myBotsView(env, lang = "ar") {
     text += `🤖 <b>${esc(b.name)}</b>\n`;
     if (b.description) text += `${esc(b.description)}\n`;
     text += "\n";
-    rows.push([{ text: `🤖 ${b.name}`, url }]);
+    rows.push({ text: `🤖 ${b.name}`, url });
   }
 
+  const botRows = [];
+  for (let i = 0; i < rows.length; i += 2) botRows.push(rows.slice(i, i + 2));
   const bar = actionBar(lang, { back: "hub_bots", cancel: false, includeHome: true });
-  rows.push(...bar.inline_keyboard);
-  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: rows } };
+  botRows.push(...bar.inline_keyboard);
+  return { text: safeHtmlSlice(text, 3900), keyboard: { inline_keyboard: botRows } };
 }
 
 async function adminFeaturesView(env) {
