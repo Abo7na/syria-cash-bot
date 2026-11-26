@@ -7305,9 +7305,9 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env, chat, messageId, view.text, view.keyboard);
     return;
   }
-  const pointsDetailMatch=data.match(/^points_history_view_(\d+)_(\d+)(?:_(all|earned|spent)_(day|week|month|year))?$/);
+  const pointsDetailMatch=data.match(/^points_history_view_(\d+)_(\d+)(?:_(all|earned|spent)_(all|day|week|month|year))?$/);
   if(pointsDetailMatch){await clearState(env,id);const view=await pointsHistoryDetailView(env,id,Number(pointsDetailMatch[1]),lang,Number(pointsDetailMatch[2]));if(!view){await edit(env,chat,messageId,"لم يتم العثور على الحركة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}if(pointsDetailMatch[3]&&pointsDetailMatch[4])view.keyboard.inline_keyboard[0][0].callback_data="points_history_"+pointsDetailMatch[2]+"_"+pointsDetailMatch[3]+"_"+pointsDetailMatch[4];await edit(env,chat,messageId,view.text,view.keyboard);return;}
-  const pointsHistoryMatch=data.match(/^points_history_(\d+)(?:_(all|earned|spent)_(day|week|month|year))?$/);
+  const pointsHistoryMatch=data.match(/^points_history_(\d+)(?:_(all|earned|spent)_(all|day|week|month|year))?$/);
   if(pointsHistoryMatch){await clearState(env,id);const view=await pointsHistoryView(env,id,lang,Number(pointsHistoryMatch[1]),pointsHistoryMatch[2]||"all",pointsHistoryMatch[3]||"all");await edit(env,chat,messageId,view.text,view.keyboard);return;}
   if(data==="points_promo_start"){
     if((await setting(env,"points_promo_enabled","0"))!=="1"){await edit(env,chat,messageId,lang==="en"?"Promo codes are currently unavailable.":"خدمة الأكواد الترويجية غير متاحة حالياً.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
