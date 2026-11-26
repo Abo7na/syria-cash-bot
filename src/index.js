@@ -2324,7 +2324,7 @@ function currencyPicker(prefix, lang = "ar", includeSyp = true, backData = "home
   const rows = [];
 
   for (let i = 0; i < codes.length; i += 2) {
-    rows.push(codes.slice(i, i + 4).map(code => ({
+    rows.push(codes.slice(i, i + 2).map(code => ({
       text: code === "SYP" ? "🇸🇾 SYP" : `${CURRENCIES[code][2]} ${code}`,
       callback_data: `${prefix}_${code}`
     })));
