@@ -1275,7 +1275,9 @@ async function searchOperationView(env,userId,query,lang="ar"){
   found.sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||"")));
   const results=found.slice(0,10);
   if(!results.length)return {text:en?"🔎 No matching operations found. Try another number or amount.":"🔎 لم نعثر على عملية مطابقة. جرّب رقم عملية أو مبلغاً آخر.",keyboard:{inline_keyboard:[[{text:en?"🔎 Search again":"🔎 بحث جديد",callback_data:"operation_search"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]]}};
-  const rows=results.map(x=>[{text:(x.kind==="sham"?"💸 ":x.kind==="ad"?"📣 ":x.kind==="support"?"💬 ":"🎯 ")+(en?"Record ":"عملية ")+x.id+" · "+String(x.status||"").slice(0,12),callback_data:"op_"+x.kind+"_"+x.id}]);
+  const resultButtons=results.map(x=>({text:(x.kind==="sham"?"💸 ":x.kind==="ad"?"📣 ":x.kind==="support"?"💬 ":"🎯 ")+(en?"Record ":"عملية ")+x.id+" · "+String(x.status||"").slice(0,12),callback_data:"op_"+x.kind+"_"+x.id}));
+  const rows=[];
+  for(let i=0;i<resultButtons.length;i+=2)rows.push(resultButtons.slice(i,i+2));
   rows.push([{text:en?"🔎 Search again":"🔎 بحث جديد",callback_data:"operation_search"}],[{text:en?"🏠 Home":"🏠 الرئيسية",callback_data:"home"}]);
   return {text:(en?"🔎 <b>Search Results</b>":"🔎 <b>نتائج البحث</b>")+"\n"+(en?"Matches":"النتائج")+": "+results.length,keyboard:{inline_keyboard:rows}};
 }
@@ -1479,10 +1481,12 @@ async function userSupportHistoryView(env,userId,lang="ar") {
   for(const x of list){
     const status=x.status==="replied"?(en?"Replied":"تم الرد"):(en?"Awaiting reply":"بانتظار الرد");
     text+="\n\n━━━━━━━━━━━━━━━━━━\n💬 <b>"+(en?"Support request":"طلب دعم")+" #"+x.id+"</b>\n📌 "+(en?"Status":"الحالة")+": <b>"+esc(status)+"</b>\n📝 "+esc(String(x.message||"").replace(/\s+/g," ").slice(0,150))+"\n🕒 "+esc(fmtSyriaTime(x.created_at))+(x.replied_at?"\n📩 "+(en?"Replied":"تاريخ الرد")+": "+esc(fmtSyriaTime(x.replied_at)):"");
-    rows.push([{text:en?"🔎 View request #"+x.id:"🔎 عرض الطلب #"+x.id,callback_data:"op_support_"+x.id}]);
+    rows.push({text:en?"🔎 View request #"+x.id:"🔎 عرض الطلب #"+x.id,callback_data:"op_support_"+x.id});
   }
-  rows.push(...actionBar(lang,{back:"hub_help",cancel:false,includeHome:true}).inline_keyboard);
-  return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:rows}};
+  const requestRows=[];
+  for(let i=0;i<rows.length;i+=2)requestRows.push(rows.slice(i,i+2));
+  requestRows.push(...actionBar(lang,{back:"hub_help",cancel:false,includeHome:true}).inline_keyboard);
+  return {text:safeHtmlSlice(text,3900),keyboard:{inline_keyboard:requestRows}};
 }
 
 function operationDetailKeyboard(lang,backData,receiptText="",receiptUrl=""){
