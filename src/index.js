@@ -601,12 +601,13 @@ function wheelDayKey() {
   return g("year")+"-"+g("month")+"-"+g("day");
 }
 async function verifyWheelInitData(initData,botToken) {
-  if(!initData||!botToken)return null;
+  if(!initData||initData.length>8192||!botToken)return null;
   const params=new URLSearchParams(initData),hash=params.get("hash");
   if(!hash)return null;
   params.delete("hash");
   const authDate=Number(params.get("auth_date")||0);
-  if(!Number.isSafeInteger(authDate)||Math.abs(Date.now()/1000-authDate)>86400)return null;
+  const age=Date.now()/1000-authDate;
+  if(!Number.isSafeInteger(authDate)||age>86400||age< -30)return null;
   const check=[...params.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,v])=>k+"="+v).join("\n");
   const enc=new TextEncoder();
   const key1=await crypto.subtle.importKey("raw",enc.encode("WebAppData"),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
@@ -624,6 +625,8 @@ async function handleWheelState(request,env) {
   if((await setting(env,"wheel_enabled","0"))!=="1")return wheelCorsJson({ok:false,error:"Wheel disabled"},404);
   const uid=await verifyWheelInitData(new URL(request.url).searchParams.get("initData"),env.BOT_TOKEN);
   if(!uid)return wheelCorsJson({ok:false,error:"Telegram authentication failed"},401);
+  const user=await database(env).prepare("SELECT is_banned FROM users WHERE telegram_id=?").bind(uid).first();
+  if(!user||Number(user.is_banned)===1)return wheelCorsJson({ok:false,error:"Account unavailable"},403);
   const [account,prizes,used]=await Promise.all([
     database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first(),
     database(env).prepare("SELECT id,label,points,probability FROM wheel_prizes WHERE active=1 AND probability>0 ORDER BY sort_order,id").all(),
@@ -635,9 +638,13 @@ async function handleWheelState(request,env) {
 }
 async function handleWheelSpin(request,env) {
   if((await setting(env,"wheel_enabled","0"))!=="1")return wheelCorsJson({ok:false,error:"Wheel disabled"},404);
-  let body;try{body=await request.json();}catch{return wheelCorsJson({ok:false,error:"Invalid request"},400);}
+  const parsed=await readJsonBodyLimited(request,12000);
+  if(!parsed.ok)return wheelCorsJson({ok:false,error:parsed.error},parsed.status);
+  const body=parsed.value;
   const uid=await verifyWheelInitData(body.initData,env.BOT_TOKEN);
   if(!uid)return wheelCorsJson({ok:false,error:"Telegram authentication failed"},401);
+  const user=await database(env).prepare("SELECT is_banned FROM users WHERE telegram_id=?").bind(uid).first();
+  if(!user||Number(user.is_banned)===1)return wheelCorsJson({ok:false,error:"Account unavailable"},403);
   const requestKey=String(body.requestKey||"");
   if(!/^[a-f0-9-]{20,64}$/i.test(requestKey))return wheelCorsJson({ok:false,error:"Invalid request key"},400);
   const existing=await database(env).prepare("SELECT prize_label,points_awarded,spin_type,segment_index FROM wheel_spins WHERE request_key=? AND telegram_id=?").bind(requestKey,uid).first();
