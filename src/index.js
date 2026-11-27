@@ -10878,7 +10878,7 @@ async function load() {
     \`<div class="stat"><b>\${s.active_broadcast_jobs}</b>مهام إذاعة جارية</div>\` +
     \`<div class="stat"><b>\${s.uncertain_deliveries || 0}</b>إرسالات تحتاج مراجعة</div>\` +
     \`<div class="stat"><b>\${s.mode}</b>وضع الأسعار</div>\` +
-    \`<div class="stat"><b>\${s.maintenance ? "نعم" : "لا"}</b>وضع الصيانة</div>`;
+    \`<div class="stat"><b>\${s.maintenance ? "نعم" : "لا"}</b>وضع الصيانة</div>\`;
 
   document.getElementById("ad_revenue_box").innerHTML =
     \`<b>إجمالي الإعلانات:</b> \${escHtml(s.total_ads)} | <b>النشطة:</b> \${escHtml(s.active_ads)} | <b>المنتهية:</b> \${escHtml(s.expired_ads)}<br>\` +
