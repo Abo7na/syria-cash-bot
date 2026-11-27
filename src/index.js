@@ -619,7 +619,7 @@ async function verifyWheelInitData(initData,botToken) {
   try { const u=JSON.parse(params.get("user")||"{}"); return /^\d{1,20}$/.test(String(u.id||""))?String(u.id):null; } catch { return null; }
 }
 function wheelCorsJson(data,status=200) {
-  return new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","x-content-type-options":"nosniff"}});
+  return new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
 }
 async function handleWheelState(request,env) {
   if((await setting(env,"wheel_enabled","0"))!=="1")return wheelCorsJson({ok:false,error:"Wheel disabled"},404);
