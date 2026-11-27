@@ -11985,7 +11985,7 @@ export default {
       const gameFlags=await settingsMany(env,["scratch_enabled","wheel_enabled","golden_tree_enabled"]);
       return html(gamesPageHtml(gameFlags.get("scratch_enabled")==="1",gameFlags.get("wheel_enabled")==="1",gameFlags.get("golden_tree_enabled")==="1"));
     }
-    if (request.method === "GET" && path === "/golden-tree") { if ((await setting(env,"golden_tree_enabled","0"))!=="1") return new Response("اللعبة غير متاحة حالياً.",{status:404}); return goldenTreePageHtml(); }
+    if (request.method === "GET" && path === "/golden-tree") { if ((await setting(env,"golden_tree_enabled","0"))!=="1") return new Response("اللعبة غير متاحة حالياً.",{status:404}); return html(goldenTreePageHtml()); }
     if (request.method === "POST" && path === "/golden-tree/state") return await handleGoldenTreeState(request,env);
     if (request.method === "POST" && path === "/golden-tree/spin") return await handleGoldenTreeSpin(request,env);
     if (request.method === "POST" && path === "/golden-tree/bonus-buy") return await handleGoldenTreeBonusBuy(request,env);
