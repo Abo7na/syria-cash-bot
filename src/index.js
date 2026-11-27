@@ -10882,7 +10882,7 @@ async function load() {
 
   document.getElementById("ad_revenue_box").innerHTML =
     \`<b>إجمالي الإعلانات:</b> \${escHtml(s.total_ads)} | <b>النشطة:</b> \${escHtml(s.active_ads)} | <b>المنتهية:</b> \${escHtml(s.expired_ads)}<br>\` +
-    \`<b>المال المكتسب من الإعلانات المقبولة:</b> \${escHtml(d.ad_revenue_summary || "لا توجد إيرادات بعد")}`;
+    \`<b>المال المكتسب من الإعلانات المقبولة:</b> \${escHtml(d.ad_revenue_summary || "لا توجد إيرادات بعد")}\`;
 
   document.getElementById("contact").value = d.contact || "";
   document.getElementById("bot_dev").value = d.bot_dev_contact || "";
