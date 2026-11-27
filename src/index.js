@@ -10489,7 +10489,7 @@ load().catch(e=>{set("msg",e.message);document.getElementById("send").disabled=t
 }
 function adminPage(adminPath) {
   const safeBase = JSON.stringify(adminPath);
-  const safeBaseAttr = String(adminPath).replace(/[&<>"\']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"'": "&quot;", "\'": "&#39;" }[c]));
+    const safeBaseAttr = String(adminPath).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -11027,7 +11027,7 @@ if (K) {
 
 function wheelAdminPage(adminPath) {
 const base=JSON.stringify(adminPath);
-const baseAttr=String(adminPath).replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","\'":"&#39;"}[c]));
+const baseAttr=String(adminPath).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>إدارة عجلة الحظ - Syria Cash</title><style>
 *{box-sizing:border-box}body{margin:0;background:#0b1220;color:#eef3fb;font:16px Arial;line-height:1.8}header{padding:18px;background:#121e32;border-bottom:1px solid #263650}main{max-width:900px;margin:18px auto;padding:12px}.card{background:#142239;border:1px solid #293d5b;border-radius:16px;padding:16px;margin:12px 0}input{font:inherit;border-radius:9px;padding:10px;border:1px solid #385071;background:#0b1729;color:#fff;width:100%;margin:5px 0}button{font:inherit;border:0;border-radius:9px;padding:10px 14px;background:#2878ef;color:white;margin:4px;cursor:pointer}.danger{background:#b23b42}.secondary{background:#33445e}.success{background:#278442}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.item{padding:10px;background:#0d1a2d;border:1px solid #293d5b;border-radius:10px;margin:8px 0}.muted{color:#9cb0cf;font-size:14px}@media(max-width:600px){.grid{grid-template-columns:1fr}}</style></head><body><header><b>🎡 Syria Cash — إدارة عجلة الحظ</b></header><main><div class="card" id="login"><h3>تسجيل دخول الإدارة</h3><input id="key" type="password" placeholder="مفتاح الإدارة"><button onclick="login()">دخول</button><a href="${baseAttr}" style="color:#9fcaff;margin-right:12px">لوحة الإدارة الرئيسية</a></div><div id="panel" style="display:none">
 <div class="card"><h3>الإعدادات العامة</h3><div class="grid"><label><input type="checkbox" id="enabled" style="width:auto"> تفعيل العجلة (إظهارها للمستخدم)</label><label><input type="checkbox" id="free" style="width:auto"> محاولة مجانية يومياً</label></div><label>تكلفة المحاولة الإضافية بالنقاط</label><input id="cost" type="number" min="0" step="1"><button onclick="saveConfig()" class="success">حفظ الإعدادات</button></div>
