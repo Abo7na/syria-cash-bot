@@ -10711,6 +10711,45 @@ function renderList(el, rows, formatter) {
 
 const escHtml = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+// These helpers run in the browser; server-side helpers are not in this scope.
+function adminActionLabel(action) {
+  const labels = {
+    admin_panel_open: 'فتح لوحة الإدارة',
+    ad_request_created: 'إنشاء طلب إعلان ممول',
+    ad_payment_submitted: 'إرسال إثبات دفع إعلان',
+    sham_exchange: 'إنشاء طلب تصريف شام كاش',
+    support: 'إرسال طلب دعم',
+    message: 'إرسال رسالة للبوت',
+    user_ban: 'حظر مستخدم',
+    user_unban: 'إلغاء حظر مستخدم',
+    user_remove: 'إزالة مستخدم',
+    database_reset: 'تصفير بيانات التشغيل',
+    set_rate: 'تعديل سعر عملة',
+    set_gold: 'تعديل سعر الذهب',
+    feature_toggle: 'تغيير حالة خدمة',
+    maintenance_toggle: 'تغيير وضع الصيانة',
+    ad_toggle: 'تغيير حالة الإعلانات',
+    wheel_config: 'تعديل إعدادات عجلة الحظ'
+  };
+  return labels[action] || String(action || 'إجراء غير محدد').replace(/_/g, ' ');
+}
+
+function readableLogDetails(details) {
+  const labels = {
+    user: 'المستخدم', reason: 'السبب', id: 'رقم الطلب', ad: 'الإعلان',
+    job: 'مهمة الإذاعة', kind: 'النوع', targets: 'المستهدفون',
+    channel: 'القناة', amount: 'المبلغ', tx: 'رقم العملية',
+    enabled: 'التفعيل', status: 'الحالة', err: 'الخطأ', count: 'العدد'
+  };
+  return String(details || '').split(';').map(part => {
+    const p = part.indexOf('=');
+    if (p < 1) return part;
+    const key = part.slice(0, p);
+    const value = part.slice(p + 1);
+    return (labels[key] || key.replace(/_/g, ' ')) + ': ' + value;
+  }).join(' · ');
+}
+
 async function login() {
   K = document.getElementById("key").value.trim();
   if (!K) return show("أدخل مفتاح الإدارة");
