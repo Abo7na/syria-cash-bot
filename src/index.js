@@ -10637,6 +10637,7 @@ input,textarea{background:#0b1729;color:white;width:100%;margin:5px 0}
   </div>
   <div id="panel" class="hidden">
     <div class="card"><h3>🎡 عجلة الحظ</h3><p class="muted">إدارة التفعيل والمحاولة المجانية وتكلفة الدوران والجوائز ونسب الفوز وسجل المحاولات.</p><a href="${safeBaseAttr}/wheel" style="color:#9fcaff">فتح إدارة عجلة الحظ ←</a></div>
+    <div class="card"><h3>🌳 Golden Tree</h3><p class="muted">إدارة لعبة البكرات الذهبية، قيم الرهان، شراء العلاوة، أوزان الرموز وإحصائيات اللعب.</p><a href="${safeBaseAttr}/golden-tree" style="color:#9fcaff">فتح إدارة Golden Tree ←</a></div>
     <div class="card">
       <div class="stats" id="stats"></div>
       <div class="grid" style="margin-top:12px">
