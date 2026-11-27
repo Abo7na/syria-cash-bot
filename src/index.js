@@ -11969,7 +11969,8 @@ export default {
     }
 
     if (request.method === "GET" && path === "/games") {
-      return html(gamesPageHtml((await setting(env,"scratch_enabled","0"))==="1",(await setting(env,"wheel_enabled","0"))==="1",(await setting(env,"golden_tree_enabled","0"))==="1"));
+      const gameFlags=await settingsMany(env,["scratch_enabled","wheel_enabled","golden_tree_enabled"]);
+      return html(gamesPageHtml(gameFlags.get("scratch_enabled")==="1",gameFlags.get("wheel_enabled")==="1",gameFlags.get("golden_tree_enabled")==="1"));
     }
     if (request.method === "GET" && path === "/golden-tree") { if ((await setting(env,"golden_tree_enabled","0"))!=="1") return new Response("اللعبة غير متاحة حالياً.",{status:404}); return goldenTreeHtml(); }
     if (request.method === "POST" && path === "/golden-tree/state") return await handleGoldenTreeState(request,env);
