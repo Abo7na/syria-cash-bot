@@ -2615,7 +2615,7 @@ async function menu(env, lang = "ar") {
   if ((await setting(env,"ui_points_wallet_visible","1"))==="1") items.push({ text: en ? "⭐ My Points Wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
   if ((await setting(env,"ui_my_prizes_visible","1"))==="1") items.push({ text: en ? "🎁 My Prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
   if ((await setting(env, "raffles_enabled", "0")) === "1" && (await setting(env,"ui_raffles_visible","1"))==="1") items.push({ text: en ? "🎟 Raffles & Tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
-  if ((await setting(env,"wheel_enabled","0")) === "1" || (await setting(env,"scratch_enabled","0")) === "1") items.push({ text: en ? "🎮 Games" : "🎮 الألعاب", callback_data: "games_open" });
+  if ((await setting(env,"wheel_enabled","0")) === "1" || (await setting(env,"scratch_enabled","0")) === "1" || (await setting(env,"golden_tree_enabled","0")) === "1") items.push({ text: en ? "🎮 Games" : "🎮 الألعاب", callback_data: "games_open" });
   if (fReferrals) items.push({ text: en ? "👥 Invite Friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
   items.push({ text: en ? "📋 My Operations" : "📋 عملياتي", callback_data: "my_operations" });
   items.push({ text: en ? "⭐ Favorites" : "⭐ المفضلة", callback_data: "my_favorites" });
@@ -7267,10 +7267,16 @@ async function handleCallback(env, c, publicOrigin) {
   if (data === "games_open") {
     const scratchEnabled=(await setting(env,"scratch_enabled","0"))==="1";
     const wheelEnabled=(await setting(env,"wheel_enabled","0"))==="1";
-    if(!scratchEnabled&&!wheelEnabled){await showHome(env,chat,lang,messageId);return;}
-    const gamesUrl=new URL("/games",publicOrigin||"https://syria-cash-v4.workers.dev").toString();
-    const kb={inline_keyboard:[[{text:lang==="en"?"🎮 Open Games":"🎮 افتح مركز الألعاب",web_app:{url:gamesUrl}}],[{text:lang==="en"?"⬅️ Back":"⬅️ رجوع",callback_data:"home"}]]};
-    await edit(env,chat,messageId,lang==="en"?"Choose a game in the Syria Cash games hub.":"اختر لعبتك من مركز ألعاب سوريا كاش.",kb);
+    const goldenTreeEnabled=(await setting(env,"golden_tree_enabled","0"))==="1";
+    if(!scratchEnabled&&!wheelEnabled&&!goldenTreeEnabled){await showHome(env,chat,lang,messageId);return;}
+    const origin=publicOrigin||"https://syria-cash-v4.workers.dev";
+    const rows=[];
+    if(goldenTreeEnabled) rows.push([{text:lang==="en"?"🌳 Golden Tree":"🌳 Golden Tree",web_app:{url:new URL("/golden-tree",origin).toString()}}]);
+    if(wheelEnabled) rows.push([{text:lang==="en"?"🎡 Lucky Wheel":"🎡 عجلة الحظ",web_app:{url:new URL("/wheel",origin).toString()}}]);
+    if(scratchEnabled) rows.push([{text:lang==="en"?"🎟️ Scratch & Win":"🎟️ اكشط واربح",web_app:{url:new URL("/scratch",origin).toString()}}]);
+    rows.push([{text:lang==="en"?"⬅️ Back":"⬅️ رجوع",callback_data:"home"}]);
+    const kb={inline_keyboard:rows};
+    await edit(env,chat,messageId,lang==="en"?"Choose the game you want to play:":"اختر اللعبة التي تريد لعبها:",kb);
     return;
   }
 
