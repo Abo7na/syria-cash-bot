@@ -2,7 +2,7 @@
 
 **Project:** Syria Cash  
 **Game ID:** `golden_tree`  
-**Document version:** 1.0  
+**Document version:** 1.1  
 **Status:** Authoritative implementation reference  
 **Primary UI reference:** User-provided mobile screenshots of Golden Tree on games.ichancy.com  
 **Applies to:** UI, game rules, API, points accounting, administration, QA and future changes
@@ -67,7 +67,7 @@ The dialog overlays and dims the main game. It must include:
 - A clear purchase/confirm button and close action.
 - A final confirmation before points are deducted if the purchase amount is material or easy to mis-tap.
 
-The price must be calculated from the server-approved configuration and selected bet. The UI must not invent a multiplier or calculate a different amount from the server.
+The package price and spin count must come from the server-approved package configuration. The selected bet is stored as the bonus round's bet basis; the browser cannot override package price or spin count. The UI must not invent a multiplier or calculate a different amount from the server.
 
 Bonus rounds are paid purchases only. Do not add free spins.
 
@@ -121,7 +121,7 @@ Scatter symbols are excluded from Wild substitution. Do not merge the two Scatte
 - The server provides the allowed bet values.
 - The selected bet must be one of those values.
 - The spin cost is exactly the selected bet unless a separately approved, explicit fee exists.
-- Bonus packages are configured and validated server-side.
+- Four Bonus packages (`wild1`, `wild2`, `wild3`, `mystery`) are configured and validated server-side; each package has its own price and paid-spin count.
 - Bonus purchase must check balance, deduct points once, create a durable bonus session and return the resulting state.
 - Bonus spins consume the purchased entitlement only. They are not free daily spins.
 - Reject stale, duplicated or replayed requests using an idempotency/unique operation key.
@@ -137,7 +137,7 @@ Expected route responsibilities:
 | `GET /golden-tree` | Serve the game only when enabled |
 | `POST /golden-tree/state` | Authenticate Telegram WebApp data and return balance, allowed bets, game config and current bonus state |
 | `POST /golden-tree/spin` | Validate bet, debit points, generate reels, evaluate paylines and settle payout atomically/idempotently |
-| `POST /golden-tree/bonus-buy` | Validate package and bet, debit points and create paid bonus entitlement |
+| `POST /golden-tree/bonus-buy` | Validate package ID and bet, debit that package's configured price and create the configured paid bonus-spin entitlement |
 | `POST /golden-tree/bonus-spin` | Consume one purchased bonus spin and settle its result |
 
 All POST routes must:
@@ -196,7 +196,7 @@ The admin panel must provide controls for:
 - Manage Wild multiplier settings.
 - Configure the two Scatter rules separately.
 - Configure payline patterns and validate their shape.
-- Manage Bonus packages, prices and entitlements.
+- Manage all four Bonus packages (`wild1`, `wild2`, `wild3`, `mystery`), each with an independent price and paid-spin entitlement.
 - View recent spins and bonus purchases.
 - View point debits, payouts and net game movement using the existing ledger.
 - View errors/failed settlements and safely reconcile pending operations.
@@ -244,7 +244,7 @@ A change is not complete until the relevant items below are verified:
 - [ ] Symbol artwork is consistent and not stretched or clipped.
 - [ ] Bet selector, spin button, balance and result are visible and usable.
 - [ ] Help/paytable explains Wild, both Scatter symbols and paylines.
-- [ ] Bonus dialog shows all configured packages, prices and entitlements.
+- [ ] Bonus dialog shows all four configured packages, prices and exact paid-spin entitlements.\n- [ ] Admin can independently configure the price and spin count for each package.\n- [ ] Buying a package deducts its configured price exactly once and creates exactly its configured number of paid bonus spins.
 - [ ] No placeholder jackpot values or inert controls are visible.
 
 ### Functional
