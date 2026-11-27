@@ -591,7 +591,13 @@ const SCHEMA = [
 `CREATE TABLE IF NOT EXISTS wheel_prizes (id INTEGER PRIMARY KEY AUTOINCREMENT,label TEXT NOT NULL,points INTEGER NOT NULL DEFAULT 0 CHECK(points>=0),probability REAL NOT NULL DEFAULT 0 CHECK(probability>=0 AND probability<=100),active INTEGER NOT NULL DEFAULT 1,sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
 `CREATE TABLE IF NOT EXISTS wheel_daily_usage (telegram_id TEXT NOT NULL,day_key TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(telegram_id,day_key))`,
 `CREATE TABLE IF NOT EXISTS wheel_spins (id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id TEXT NOT NULL,prize_id INTEGER,prize_label TEXT NOT NULL,points_awarded INTEGER NOT NULL DEFAULT 0,spin_type TEXT NOT NULL,day_key TEXT NOT NULL,request_key TEXT NOT NULL UNIQUE,segment_index INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
-`CREATE INDEX IF NOT EXISTS idx_wheel_spins_user ON wheel_spins(telegram_id,id DESC)`
+`CREATE INDEX IF NOT EXISTS idx_wheel_spins_user ON wheel_spins(telegram_id,id DESC)`,
+`CREATE TABLE IF NOT EXISTS scratch_prizes (id INTEGER PRIMARY KEY AUTOINCREMENT,label TEXT NOT NULL,points INTEGER NOT NULL DEFAULT 0 CHECK(points>=0),probability REAL NOT NULL DEFAULT 0 CHECK(probability>=0 AND probability<=100),active INTEGER NOT NULL DEFAULT 1,sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+`CREATE TABLE IF NOT EXISTS scratch_rounds (id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id TEXT NOT NULL,cost INTEGER NOT NULL CHECK(cost>=1),status TEXT NOT NULL DEFAULT 'creating' CHECK(status IN ('creating','open','revealed')),selected_card INTEGER,prize_id INTEGER,prize_label TEXT,points_awarded INTEGER NOT NULL DEFAULT 0 CHECK(points_awarded>=0),request_key TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,revealed_at TEXT)`,
+`CREATE TABLE IF NOT EXISTS scratch_cards (round_id INTEGER NOT NULL,card_index INTEGER NOT NULL CHECK(card_index BETWEEN 0 AND 5),prize_id INTEGER,prize_label TEXT NOT NULL,points_awarded INTEGER NOT NULL DEFAULT 0 CHECK(points_awarded>=0),PRIMARY KEY(round_id,card_index),FOREIGN KEY(round_id) REFERENCES scratch_rounds(id) ON DELETE CASCADE)`,
+`CREATE INDEX IF NOT EXISTS idx_scratch_rounds_user ON scratch_rounds(telegram_id,id DESC)`,
+`CREATE INDEX IF NOT EXISTS idx_scratch_rounds_status ON scratch_rounds(status,id DESC)`,
+`CREATE UNIQUE INDEX IF NOT EXISTS idx_scratch_one_open_round_per_user ON scratch_rounds(telegram_id) WHERE status='open'`
 ];
 
 
@@ -2604,7 +2610,7 @@ async function menu(env, lang = "ar") {
   if ((await setting(env,"ui_points_wallet_visible","1"))==="1") items.push({ text: en ? "⭐ My Points Wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
   if ((await setting(env,"ui_my_prizes_visible","1"))==="1") items.push({ text: en ? "🎁 My Prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
   if ((await setting(env, "raffles_enabled", "0")) === "1" && (await setting(env,"ui_raffles_visible","1"))==="1") items.push({ text: en ? "🎟 Raffles & Tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
-  if ((await setting(env,"wheel_enabled","0")) === "1") items.push({ text: en ? "🎡 Lucky Wheel" : "🎡 عجلة الحظ", callback_data: "wheel_open" });
+  if ((await setting(env,"wheel_enabled","0")) === "1" || (await setting(env,"scratch_enabled","0")) === "1") items.push({ text: en ? "🎮 Games" : "🎮 الألعاب", callback_data: "games_open" });
   if (fReferrals) items.push({ text: en ? "👥 Invite Friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
   items.push({ text: en ? "📋 My Operations" : "📋 عملياتي", callback_data: "my_operations" });
   items.push({ text: en ? "⭐ Favorites" : "⭐ المفضلة", callback_data: "my_favorites" });
@@ -7253,6 +7259,16 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+  if (data === "games_open") {
+    const scratchEnabled=(await setting(env,"scratch_enabled","0"))==="1";
+    const wheelEnabled=(await setting(env,"wheel_enabled","0"))==="1";
+    if(!scratchEnabled&&!wheelEnabled){await showHome(env,chat,lang,messageId);return;}
+    const gamesUrl=new URL("/games",publicOrigin||"https://syria-cash-v4.workers.dev").toString();
+    const kb={inline_keyboard:[[{text:lang==="en"?"🎮 Open Games":"🎮 افتح مركز الألعاب",web_app:{url:gamesUrl}}],[{text:lang==="en"?"⬅️ Back":"⬅️ رجوع",callback_data:"home"}]]};
+    await edit(env,chat,messageId,lang==="en"?"Choose a game in the Syria Cash games hub.":"اختر لعبتك من مركز ألعاب سوريا كاش.",kb);
+    return;
+  }
+
   if (data === "wheel_open") {
     if ((await setting(env,"wheel_enabled","0")) !== "1") { await showHome(env,chat,lang,messageId); return; }
     const wheelUrl = new URL("/wheel", publicOrigin || "https://syria-cash-v4.workers.dev").toString();
@@ -11105,6 +11121,187 @@ if (K) {
 }
 
 
+
+function scratchPickPrize(prizes) {
+  const units = prizes.map(p => Math.round(Number(p.probability) * 100));
+  const total = units.reduce((a,b) => a+b, 0);
+  if (total > 10000) throw new Error("Scratch prize probabilities exceed 100%");
+  const range = 0x100000000, limit = Math.floor(range / 10000) * 10000;
+  let word;
+  do { word = crypto.getRandomValues(new Uint32Array(1))[0]; } while (word >= limit);
+  const roll = word % 10000;
+  let edge = 0;
+  for (let i=0;i<prizes.length;i++) {
+    edge += units[i];
+    if (roll < edge) return prizes[i];
+  }
+  return null;
+}
+async function handleScratchState(request,env) {
+  if ((await setting(env,"scratch_enabled","0")) !== "1") return wheelCorsJson({ok:false,error:"اللعبة غير متاحة حالياً."},404);
+  const parsed = await readJsonBodyLimited(request,12000);
+  if (!parsed.ok) return wheelCorsJson({ok:false,error:parsed.error},parsed.status);
+  const uid = await verifyWheelInitData(parsed.value.initData,env.BOT_TOKEN);
+  if (!uid) return wheelCorsJson({ok:false,error:"تعذر التحقق من حساب Telegram."},401);
+  const user = await database(env).prepare("SELECT is_banned FROM users WHERE telegram_id=?").bind(uid).first();
+  if (!user || Number(user.is_banned)===1) return wheelCorsJson({ok:false,error:"الحساب غير متاح."},403);
+  const [account,active] = await Promise.all([
+    database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first(),
+    database(env).prepare("SELECT id,cost FROM scratch_rounds WHERE telegram_id=? AND status='open' ORDER BY id DESC LIMIT 1").bind(uid).first()
+  ]);
+  const cost = Number(await setting(env,"scratch_cost","10"));
+  if (!Number.isSafeInteger(cost) || cost < 1) return wheelCorsJson({ok:false,error:"إعداد تكلفة اللعبة غير صالح. يرجى مراجعة الإدارة."},503);
+  return wheelCorsJson({ok:true,balance:Number(account?.cached_balance||0),cost,activeRoundId:active?Number(active.id):null});
+}
+async function handleScratchStart(request,env) {
+  if ((await setting(env,"scratch_enabled","0")) !== "1") return wheelCorsJson({ok:false,error:"اللعبة غير متاحة حالياً."},404);
+  const parsed = await readJsonBodyLimited(request,12000);
+  if (!parsed.ok) return wheelCorsJson({ok:false,error:parsed.error},parsed.status);
+  const body = parsed.value;
+  const uid = await verifyWheelInitData(body.initData,env.BOT_TOKEN);
+  if (!uid) return wheelCorsJson({ok:false,error:"تعذر التحقق من حساب Telegram."},401);
+  const user = await database(env).prepare("SELECT is_banned FROM users WHERE telegram_id=?").bind(uid).first();
+  if (!user || Number(user.is_banned)===1) return wheelCorsJson({ok:false,error:"الحساب غير متاح."},403);
+  const requestKey = String(body.requestKey||"");
+  if (!/^[a-f0-9-]{20,64}$/i.test(requestKey)) return wheelCorsJson({ok:false,error:"معرف المحاولة غير صالح."},400);
+  const db = database(env);
+  const prior = await db.prepare("SELECT id,status,cost,selected_card,prize_label,points_awarded FROM scratch_rounds WHERE request_key=? AND telegram_id=?").bind(requestKey,uid).first();
+  if (prior) {
+    const balance = await db.prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
+    return wheelCorsJson({ok:true,roundId:Number(prior.id),cost:Number(prior.cost),balance:Number(balance?.cached_balance||0),reused:true,completed:prior.status==="revealed",selectedCard:prior.selected_card,prizeLabel:prior.prize_label,pointsAwarded:Number(prior.points_awarded||0)});
+  }
+  const active = await db.prepare("SELECT id,cost FROM scratch_rounds WHERE telegram_id=? AND status='open' ORDER BY id DESC LIMIT 1").bind(uid).first();
+  if (active) {
+    const balance = await db.prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
+    return wheelCorsJson({ok:true,roundId:Number(active.id),cost:Number(active.cost),balance:Number(balance?.cached_balance||0),reused:true});
+  }
+  const cost = Number(await setting(env,"scratch_cost","10"));
+  if (!Number.isSafeInteger(cost) || cost < 1 || cost > 1000000000) return wheelCorsJson({ok:false,error:"إعداد تكلفة اللعبة غير صالح."},503);
+  const prizeRows = await db.prepare("SELECT id,label,points,probability FROM scratch_prizes WHERE active=1 AND probability>0 ORDER BY sort_order,id").all();
+  const prizes = prizeRows.results || [];
+  const totalUnits = prizes.reduce((n,p)=>n+Math.round(Number(p.probability)*100),0);
+  if (totalUnits > 10000) return wheelCorsJson({ok:false,error:"إعدادات نسب الجوائز غير صحيحة؛ مجموعها يتجاوز 100%."},409);
+  const selected = [];
+  try { for (let i=0;i<6;i++) selected.push(scratchPickPrize(prizes)); }
+  catch { return wheelCorsJson({ok:false,error:"تعذر قراءة إعدادات الجوائز."},409); }
+  await db.prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid).run();
+  const stamp = now();
+  const statements = [
+    db.prepare("INSERT OR IGNORE INTO scratch_rounds(telegram_id,cost,status,request_key,created_at) VALUES(?,?,'creating',?,?)").bind(uid,cost,requestKey,stamp),
+    db.prepare("UPDATE points_accounts SET cached_balance=cached_balance-?,updated_at=? WHERE telegram_id=? AND cached_balance>=? AND changes()=1").bind(cost,stamp,uid,cost),
+    db.prepare("UPDATE scratch_rounds SET status='open' WHERE request_key=? AND telegram_id=? AND status='creating' AND changes()=1").bind(requestKey,uid),
+    db.prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key) SELECT ?,?,'scratch_attempt_cost','scratch',?,'تكلفة محاولة اكشط واربح',? WHERE EXISTS(SELECT 1 FROM scratch_rounds WHERE request_key=? AND telegram_id=? AND status='open') AND NOT EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key=?)").bind(uid,-cost,requestKey,"scratch_cost:"+requestKey,requestKey,uid,"scratch_cost:"+requestKey)
+  ];
+  for (let i=0;i<6;i++) {
+    const p = selected[i];
+    statements.push(db.prepare("INSERT OR IGNORE INTO scratch_cards(round_id,card_index,prize_id,prize_label,points_awarded) SELECT id,?,?,?,? FROM scratch_rounds WHERE request_key=? AND telegram_id=? AND status='open'").bind(i,p?.id||null,p?String(p.label):"حظ أوفر",p?Number(p.points):0,requestKey,uid));
+  }
+  try { await db.batch(statements); }
+  catch (e) {
+    const activeAfterRace = await db.prepare("SELECT id,cost FROM scratch_rounds WHERE telegram_id=? AND status='open' ORDER BY id DESC LIMIT 1").bind(uid).first();
+    if (activeAfterRace) {
+      const currentBalance = await db.prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
+      return wheelCorsJson({ok:true,roundId:Number(activeAfterRace.id),cost:Number(activeAfterRace.cost),balance:Number(currentBalance?.cached_balance||0),reused:true});
+    }
+    throw e;
+  }
+  const round = await db.prepare("SELECT id,status,cost FROM scratch_rounds WHERE request_key=? AND telegram_id=?").bind(requestKey,uid).first();
+  if (!round) return wheelCorsJson({ok:false,error:"تعذر إنشاء المحاولة. حاول مجدداً."},409);
+  if (round.status !== "open") {
+    await db.prepare("DELETE FROM scratch_rounds WHERE id=? AND status='creating'").bind(round.id).run();
+    const account = await db.prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
+    return wheelCorsJson({ok:false,error:"رصيد النقاط غير كافٍ. تحتاج إلى "+cost+" نقطة لبدء محاولة جديدة.",balance:Number(account?.cached_balance||0),cost},409);
+  }
+  const account = await db.prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
+  return wheelCorsJson({ok:true,roundId:Number(round.id),cost:Number(round.cost),balance:Number(account?.cached_balance||0)});
+}
+async function handleScratchReveal(request,env) {
+  if ((await setting(env,"scratch_enabled","0")) !== "1") return wheelCorsJson({ok:false,error:"اللعبة غير متاحة حالياً."},404);
+  const parsed = await readJsonBodyLimited(request,12000);
+  if (!parsed.ok) return wheelCorsJson({ok:false,error:parsed.error},parsed.status);
+  const body = parsed.value;
+  const uid = await verifyWheelInitData(body.initData,env.BOT_TOKEN);
+  if (!uid) return wheelCorsJson({ok:false,error:"تعذر التحقق من حساب Telegram."},401);
+  const user = await database(env).prepare("SELECT is_banned FROM users WHERE telegram_id=?").bind(uid).first();
+  if (!user || Number(user.is_banned)===1) return wheelCorsJson({ok:false,error:"الحساب غير متاح."},403);
+  const roundId = Number(body.roundId), cardIndex = Number(body.cardIndex);
+  if (!Number.isSafeInteger(roundId)||roundId<1||!Number.isInteger(cardIndex)||cardIndex<0||cardIndex>5) return wheelCorsJson({ok:false,error:"البطاقة أو المحاولة غير صالحة."},400);
+  const db = database(env);
+  const round = await db.prepare("SELECT id,status,selected_card,prize_label,points_awarded FROM scratch_rounds WHERE id=? AND telegram_id=?").bind(roundId,uid).first();
+  if (!round) return wheelCorsJson({ok:false,error:"المحاولة غير موجودة."},404);
+  if (round.status==="revealed") {
+    if (Number(round.selected_card)!==cardIndex) return wheelCorsJson({ok:false,error:"لقد اخترت بطاقة أخرى في هذه المحاولة."},409);
+    const balance = await db.prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
+    return wheelCorsJson({ok:true,roundId,cardIndex,prizeLabel:String(round.prize_label||"حظ أوفر"),pointsAwarded:Number(round.points_awarded||0),balance:Number(balance?.cached_balance||0),replayed:true});
+  }
+  if (round.status!=="open") return wheelCorsJson({ok:false,error:"المحاولة غير جاهزة للكشف."},409);
+  const card = await db.prepare("SELECT prize_id,prize_label,points_awarded FROM scratch_cards WHERE round_id=? AND card_index=?").bind(roundId,cardIndex).first();
+  if (!card) return wheelCorsJson({ok:false,error:"تعذر العثور على البطاقة."},404);
+  const stamp = now(), award = Number(card.points_awarded||0);
+  await db.batch([
+    db.prepare("UPDATE scratch_rounds SET status='revealed',selected_card=?,prize_id=?,prize_label=?,points_awarded=?,revealed_at=? WHERE id=? AND telegram_id=? AND status='open'").bind(cardIndex,card.prize_id||null,String(card.prize_label),award,stamp,roundId,uid),
+    db.prepare("UPDATE points_accounts SET cached_balance=cached_balance+?,updated_at=? WHERE telegram_id=? AND changes()=1").bind(award,stamp,uid),
+    db.prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key) SELECT ?,?,'scratch_prize','scratch',?,'جائزة اكشط واربح',? WHERE changes()=1 AND ?>0").bind(uid,award,String(roundId),"scratch_award:"+roundId,award)
+  ]);
+  const finalRound = await db.prepare("SELECT status,selected_card,prize_label,points_awarded FROM scratch_rounds WHERE id=? AND telegram_id=?").bind(roundId,uid).first();
+  if (!finalRound || finalRound.status!=="revealed" || Number(finalRound.selected_card)!==cardIndex) return wheelCorsJson({ok:false,error:"تم اختيار بطاقة أخرى لهذه المحاولة."},409);
+  const balance = await db.prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(uid).first();
+  return wheelCorsJson({ok:true,roundId,cardIndex,prizeLabel:String(finalRound.prize_label||"حظ أوفر"),pointsAwarded:Number(finalRound.points_awarded||0),balance:Number(balance?.cached_balance||0)});
+}
+function gamesPageHtml(scratchEnabled,wheelEnabled) {
+  const cards=[];
+  if (scratchEnabled) cards.push('<a class="game" href="/scratch"><span class="emoji">🎟️</span><b>اكشط واربح</b><small>اختر بطاقة واكشف جائزتك</small><span class="go">العب الآن ←</span></a>');
+  if (wheelEnabled) cards.push('<a class="game" href="/wheel"><span class="emoji">🎡</span><b>عجلة الحظ</b><small>أدر العجلة واكتشف الجائزة</small><span class="go">العب الآن ←</span></a>');
+  const empty = cards.length ? "" : '<p class="empty">لا توجد ألعاب متاحة حالياً.</p>';
+  return String.raw`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://telegram.org/js/telegram-web-app.js"></script><title>ألعاب سوريا كاش</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0%,#1b3152,#0b1425 52%,#05070d);color:#f7f2e7;font-family:Arial,sans-serif;padding:24px 14px}.wrap{max-width:520px;margin:auto}.brand{text-align:center;color:#f4d58c;font-weight:900;letter-spacing:3px;font-size:13px}h1{text-align:center;margin:15px 0 5px;font-size:28px}.sub{text-align:center;color:#aebbd0;line-height:1.8;margin:0 0 22px}.games{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}.game{min-height:190px;text-decoration:none;color:#fff;background:linear-gradient(145deg,#182943,#0b1424);border:1px solid #8e713d88;border-radius:20px;padding:18px 13px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;box-shadow:0 14px 30px #0007}.emoji{font-size:43px;filter:drop-shadow(0 5px 12px #d8b66b55)}.game b{font-size:18px;color:#ffe7a3}.game small{color:#aebbd0;text-align:center;line-height:1.6}.go{margin-top:7px;background:linear-gradient(135deg,#f6df9e,#b88b43);color:#17120a;padding:8px 16px;border-radius:10px;font-weight:900}.empty{text-align:center;color:#b9c5d5}.back{display:block;margin:22px auto 0;border:1px solid #8e713d;background:#111e33;color:#ffe7a3;border-radius:12px;padding:12px 20px;font-weight:800} @media(max-width:360px){.games{grid-template-columns:1fr}}
+</style></head><body><main class="wrap"><div class="brand">✦ SYRIA CASH ✦</div><h1>🎮 مركز الألعاب</h1><p class="sub">اختر لعبتك وابدأ التحدي</p><section class="games">__CARDS__</section>__EMPTY__<button class="back" onclick="try{Telegram.WebApp.close()}catch(e){history.back()}">العودة إلى البوت</button></main><script>try{Telegram.WebApp.ready();Telegram.WebApp.expand()}catch(e){}</script></body></html>`.replace("__CARDS__",cards.join("")).replace("__EMPTY__",empty);
+}
+function scratchPageHtml() {
+  return String.raw`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><script src="https://telegram.org/js/telegram-web-app.js"></script><title>اكشط واربح - Syria Cash</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0%,#1b3152,#0b1425 50%,#05070d);color:#f7f2e7;font-family:Arial,sans-serif;padding:20px 12px 35px;touch-action:pan-y}.wrap{max-width:520px;margin:auto}.brand{text-align:center;color:#f4d58c;font-weight:900;letter-spacing:3px;font-size:12px}h1{text-align:center;margin:12px 0 4px;color:#ffe7a3;font-size:26px}.sub{text-align:center;color:#aebbd0;font-size:13px;line-height:1.8;margin:6px 0 18px}.top{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:12px 0}.pill{background:#111e33;border:1px solid #80673d;border-radius:13px;padding:11px;text-align:center;color:#ffe7a3;font-weight:900}.pill small{display:block;color:#aebbd0;font-size:11px;margin-bottom:4px}.notice{border:1px solid #725b35;background:#151e2d;border-radius:12px;padding:10px;color:#e5cc91;text-align:center;font-size:12px;line-height:1.7}.actions{text-align:center;margin:15px 0}.start{width:100%;border:1px solid #f4d78f;border-radius:14px;padding:14px 18px;background:linear-gradient(135deg,#f6df9e,#b88b43);color:#17120a;font-weight:900;font-size:16px;box-shadow:0 8px 22px #0006}.start:disabled{opacity:.55}.status{min-height:25px;text-align:center;color:#ffe7a3;font-size:13px;margin:10px 0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}.card{position:relative;overflow:hidden;border:1px solid #a8874e;border-radius:17px;background:linear-gradient(145deg,#182943,#0a1220);padding:9px;min-height:150px;box-shadow:0 12px 24px #0006}.card .under{height:132px;border-radius:11px;background:radial-gradient(circle at 50% 30%,#243c5d,#101a2b 75%);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;color:#ffe7a3;text-align:center}.under .symbol{font-size:31px}.under .prize{font-size:17px;font-weight:900;color:#fff}.under .hint{font-size:11px;color:#c0cad8}.scratch{position:absolute;inset:9px;width:calc(100% - 18px);height:132px;border-radius:11px;touch-action:none;cursor:crosshair;transition:opacity .45s ease}.card.revealed .scratch{opacity:0;pointer-events:none}.card.disabled{opacity:.42;filter:grayscale(.4)}.card.selected{border-color:#ffe7a3;box-shadow:0 0 0 2px #d8b66b55,0 12px 24px #0008}.cardno{text-align:center;color:#aebbd0;font-size:11px;margin-top:7px}.foot{text-align:center;color:#78879c;font-size:11px;line-height:1.8;margin-top:17px}.back{display:block;margin:12px auto;border:1px solid #8e713d;background:#111e33;color:#ffe7a3;border-radius:12px;padding:11px 20px;font-weight:800}.win{color:#ffe7a3!important}.lose{color:#b9c5d5!important}@media(max-width:350px){.grid{gap:7px}.card{padding:6px}.scratch{inset:6px;width:calc(100% - 12px)}}
+</style></head><body><main class="wrap"><div class="brand">✦ SYRIA CASH ✦</div><h1>🎟️ اكشط واربح</h1><p class="sub">اختر بطاقة واحدة واكشط طبقتها الفضية لتكشف ما تخبئه لك.</p><div class="top"><div class="pill"><small>رصيد نقاطك</small><span id="balance">—</span></div><div class="pill"><small>تكلفة المحاولة</small><span id="cost">—</span></div></div><div class="notice">تحتوي كل جولة على 6 بطاقات. اختر بطاقة واحدة فقط في كل محاولة. لا توجد محاولات مجانية.</div><div class="actions"><button id="start" class="start">ابدأ المحاولة</button></div><div id="status" class="status">جارٍ تحميل اللعبة…</div><section id="grid" class="grid" hidden></section><button class="back" onclick="location.href='/games'">العودة إلى مركز الألعاب</button><div class="foot">تُحدد نتيجة البطاقة على الخادم قبل كشفها، وتُضاف النقاط بعد تأكيد النتيجة.</div></main><script>
+const tg=window.Telegram&&Telegram.WebApp;try{tg?.ready();tg?.expand();}catch(e){}
+const initData=tg?.initData||"";const el=id=>document.getElementById(id);let state=null,roundId=null,busy=false,finished=false;
+async function api(path,body){const r=await fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(Object.assign({initData},body||{}))});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"تعذر تنفيذ الطلب");return d;}
+function say(t){el("status").textContent=t;}
+function setBalance(v){el("balance").textContent=Number(v||0).toLocaleString("en-US")+" نقطة";}
+function drawCover(canvas){const w=560,h=320;canvas.width=w;canvas.height=h;const c=canvas.getContext("2d");const g=c.createLinearGradient(0,0,w,h);g.addColorStop(0,"#eef0f2");g.addColorStop(.22,"#8d969f");g.addColorStop(.45,"#d7dce0");g.addColorStop(.7,"#777f88");g.addColorStop(1,"#e8ebee");c.fillStyle=g;c.fillRect(0,0,w,h);for(let i=0;i<85;i++){c.strokeStyle=i%2?"#ffffff35":"#27313b22";c.lineWidth=2;c.beginPath();c.moveTo(Math.random()*w,Math.random()*h);c.lineTo(Math.random()*w,Math.random()*h);c.stroke();}c.fillStyle="#273447";c.font="900 43px Arial";c.textAlign="center";c.textBaseline="middle";c.fillText("اكشط هنا",w/2,h/2);c.font="700 22px Arial";c.fillText("SYRIA CASH",w/2,h/2+55);}
+function clearRatio(c){const w=c.canvas.width,h=c.canvas.height,d=c.getImageData(0,0,w,h).data;let empty=0,total=0;for(let y=0;y<h;y+=12){for(let x=0;x<w;x+=12){const a=d[(y*w+x)*4+3];if(a<90)empty++;total++;}}return empty/total;}
+function makeCards(){el("grid").innerHTML="";el("grid").hidden=false;finished=false;busy=false;for(let i=0;i<6;i++){const card=document.createElement("article");card.className="card";card.id="card-"+i;card.innerHTML='<div class="under"><div class="symbol">🎁</div><div class="prize">؟ ؟ ؟</div><div class="hint">تم إخفاء النتيجة</div></div><canvas class="scratch" aria-label="اكشط البطاقة '+(i+1)+'"></canvas><div class="cardno">البطاقة '+(i+1)+'</div>';el("grid").appendChild(card);const canvas=card.querySelector("canvas");drawCover(canvas);let drawing=false,last=null,moves=0;const point=e=>{const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};};canvas.addEventListener("pointerdown",e=>{if(busy||finished||!roundId)return;drawing=true;last=point(e);canvas.setPointerCapture(e.pointerId);const c=canvas.getContext("2d");c.globalCompositeOperation="destination-out";c.lineWidth=48;c.lineCap="round";c.beginPath();c.arc(last.x,last.y,24,0,Math.PI*2);c.fill();});canvas.addEventListener("pointermove",e=>{if(!drawing||busy||finished)return;const p=point(e),c=canvas.getContext("2d");c.globalCompositeOperation="destination-out";c.lineWidth=54;c.lineCap="round";c.lineJoin="round";c.beginPath();c.moveTo(last.x,last.y);c.lineTo(p.x,p.y);c.stroke();last=p;moves++;if(moves%7===0&&clearRatio(c)>.43){drawing=false;reveal(i,card);}});const stop=()=>{drawing=false;};canvas.addEventListener("pointerup",stop);canvas.addEventListener("pointercancel",stop);}}
+async function load(){if(!initData){say("افتح اللعبة من داخل بوت Telegram.");el("start").disabled=true;return;}try{state=await api("/scratch/state",{});setBalance(state.balance);el("cost").textContent=Number(state.cost).toLocaleString("en-US")+" نقطة";el("start").textContent="ابدأ المحاولة — "+Number(state.cost).toLocaleString("en-US")+" نقطة";el("start").disabled=false;if(state.activeRoundId){roundId=state.activeRoundId;makeCards();el("start").textContent="المحاولة الحالية قيد التنفيذ";el("start").disabled=true;say("اختر بطاقة واحدة واكشطها حتى تظهر النتيجة.");}else{say("اضغط لبدء محاولة جديدة، ثم اختر بطاقة من البطاقات الست.");}}catch(e){say(e.message);el("start").disabled=true;}}
+async function start(){if(busy||roundId)return;busy=true;el("start").disabled=true;try{const d=await api("/scratch/start",{requestKey:crypto.randomUUID()});roundId=d.roundId;setBalance(d.balance);makeCards();el("start").textContent="المحاولة الحالية قيد التنفيذ";say("تم خصم تكلفة المحاولة. اختر بطاقة واحدة واكشطها.");}catch(e){say(e.message);if(e&&e.balance!==undefined)setBalance(e.balance);el("start").disabled=false;}finally{busy=false;}}
+async function reveal(index,card){if(busy||finished)return;busy=true;for(let i=0;i<6;i++){const x=el("card-"+i);if(i!==index)x.classList.add("disabled");else x.classList.add("selected");}say("جارٍ كشف البطاقة وتأكيد النتيجة…");try{const d=await api("/scratch/reveal",{roundId,cardIndex:index});finished=true;setBalance(d.balance);const under=card.querySelector(".under");const won=String(d.prizeLabel||"حظ أوفر")!=="حظ أوفر";under.innerHTML='<div class="symbol">'+(won?"🏆":"🍀")+'</div><div class="prize '+(won?"win":"lose")+'">'+(won?(Number(d.pointsAwarded)>0?"+"+Number(d.pointsAwarded).toLocaleString("en-US")+" نقطة":escapeHtml(d.prizeLabel)):"حظ أوفر")+'</div><div class="hint">'+(won?(Number(d.pointsAwarded)>0?"مبروك! تمت إضافة الجائزة إلى رصيدك":"مبروك! لقد ربحت جائزة"):"حظ أوفر في المرة القادمة")+'</div>';card.classList.add("revealed");for(let i=0;i<6;i++){const x=el("card-"+i);if(i!==index){x.querySelector(".scratch").style.display="none";}}say(won?(Number(d.pointsAwarded)>0?"🎉 مبروك! ربحت "+Number(d.pointsAwarded).toLocaleString("en-US")+" نقطة.":"🎉 مبروك! ربحت "+String(d.prizeLabel)):"🍀 حظ أوفر! حاول مرة أخرى.");roundId=null;el("start").disabled=false;el("start").textContent="محاولة جديدة — "+Number(state.cost).toLocaleString("en-US")+" نقطة";}catch(e){say(e.message);busy=false;return;}finally{busy=false;}}
+function escapeHtml(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+el("start").addEventListener("click",start);load();
+</script></body></html>`;
+}
+function scratchHtml() {
+  return new Response(scratchPageHtml(),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","x-frame-options":"DENY","referrer-policy":"no-referrer","permissions-policy":"camera=(), microphone=(), geolocation=()","content-security-policy":"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https:; connect-src 'self'; upgrade-insecure-requests"}});
+}
+function scratchAdminPage(adminPath) {
+  const base=JSON.stringify(adminPath);
+  const baseAttr=String(adminPath).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  return String.raw`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>إدارة اكشط واربح - Syria Cash</title><style>
+*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#eef3fb;font:16px Arial;line-height:1.8}header{padding:18px;background:#121e32;border-bottom:1px solid #263650}main{max-width:920px;margin:18px auto;padding:12px}.card{background:#142239;border:1px solid #293d5b;border-radius:16px;padding:16px;margin:12px 0}input{font:inherit;border-radius:9px;padding:10px;border:1px solid #385071;background:#0b1729;color:#fff;width:100%;margin:5px 0}button{font:inherit;border:0;border-radius:9px;padding:10px 14px;background:#2878ef;color:white;margin:4px;cursor:pointer}.danger{background:#b23b42}.secondary{background:#33445e}.success{background:#278442}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.item{padding:10px;background:#0d1a2d;border:1px solid #293d5b;border-radius:10px;margin:8px 0}.muted{color:#9cb0cf;font-size:14px}a{color:#9fcaff}@media(max-width:600px){.grid{grid-template-columns:1fr}}
+</style></head><body><header><b>🎟️ Syria Cash — إدارة اكشط واربح</b></header><main><div class="card" id="login"><h3>تسجيل دخول الإدارة</h3><input id="key" type="password" placeholder="مفتاح الإدارة"><button onclick="login()">دخول</button><a href="__ADMIN_BASE__" style="margin-right:12px">لوحة الإدارة الرئيسية</a></div><div id="panel" style="display:none">
+<div class="card"><h3>إعدادات اللعبة</h3><div class="grid"><label><input type="checkbox" id="enabled" style="width:auto"> تفعيل اللعبة وإظهارها للمستخدمين</label><label>تكلفة المحاولة بالنقاط (لا تقبل الصفر)<input id="cost" type="number" min="1" step="1"></label></div><button onclick="saveConfig()" class="success">حفظ الإعدادات</button><p class="muted">لا توجد محاولات مجانية. كل جولة تكلف النقاط المحددة، وتمنح المستخدم اختيار بطاقة واحدة من ست بطاقات.</p></div>
+<div class="card"><h3 id="formtitle">إضافة جائزة</h3><input id="pid" type="hidden"><input id="label" maxlength="80" placeholder="اسم الجائزة"><div class="grid"><input id="points" type="number" min="0" placeholder="عدد النقاط"><input id="prob" type="number" min="0" max="100" step="0.01" placeholder="احتمال ظهور الجائزة %"></div><label><input id="active" type="checkbox" checked style="width:auto"> جائزة فعالة</label><button onclick="savePrize()">حفظ الجائزة</button><button class="secondary" onclick="resetForm()">تفريغ الحقول</button><p class="muted">مجموع احتمالات الجوائز الفعالة لا يتجاوز 100%. النسبة المتبقية تُخصص تلقائياً لـ«حظ أوفر».</p><div id="prizes"></div></div>
+<div class="card"><h3>آخر المحاولات</h3><div id="rounds"></div><b id="total"></b></div></div><div id="msg" class="muted"></div></main><script>
+const BASE=__BASE__;let K="";const el=id=>document.getElementById(id),say=t=>el("msg").textContent=t;
+async function api(path,body){const r=await fetch(BASE+path,{method:body?"POST":"GET",headers:Object.assign({"x-admin-key":K},body?{"content-type":"application/json"}:{}),body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"فشل الطلب");return d;}
+async function login(){K=el("key").value.trim();try{await load();el("login").style.display="none";el("panel").style.display="block";say("تم تسجيل الدخول");}catch(e){K="";say(e.message);}}
+async function load(){const d=await api("/scratch/data");el("enabled").checked=d.enabled;el("cost").value=d.cost;el("total").textContent="إجمالي المحاولات: "+d.total+" — مجموع نسب الجوائز الفعالة: "+d.probability_total+"%";el("prizes").innerHTML=d.prizes.map(p=>'<div class="item"><b>'+esc(p.label)+'</b> — '+p.points+' نقطة — '+p.probability+'% — '+(p.active?"فعالة":"معطلة")+'<br><button onclick="editPrize('+p.id+')">تعديل</button><button class="danger" onclick="deletePrize('+p.id+')">حذف</button></div>').join("")||"لا توجد جوائز بعد";el("rounds").innerHTML=d.rounds.map(x=>'<div class="item">#'+x.id+' — '+esc(x.telegram_id)+' — '+esc(x.prize_label||"لم تُكشف بعد")+' — '+Number(x.points_awarded||0)+' نقطة — '+(x.status==="revealed"?"مكتملة":"بانتظار الاختيار")+'<br><span class="muted">'+esc(x.created_at)+'</span></div>').join("")||"لا توجد محاولات";}
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function saveConfig(){try{await api("/scratch/config",{enabled:el("enabled").checked,cost:Number(el("cost").value)});await load();say("تم حفظ الإعدادات");}catch(e){say(e.message);}}
+async function savePrize(){try{const b={id:Number(el("pid").value||0),label:el("label").value.trim(),points:Number(el("points").value),probability:Number(el("prob").value),active:el("active").checked};await api("/scratch/prize",b);resetForm();await load();say("تم حفظ الجائزة");}catch(e){say(e.message);}}
+function editPrize(id){api("/scratch/data").then(d=>{const p=d.prizes.find(x=>x.id===id);if(!p)return;el("pid").value=p.id;el("label").value=p.label;el("points").value=p.points;el("prob").value=p.probability;el("active").checked=!!p.active;el("formtitle").textContent="تعديل الجائزة #"+id;window.scrollTo({top:0,behavior:"smooth"});}).catch(e=>say(e.message));}
+async function deletePrize(id){if(!confirm("حذف الجائزة؟"))return;try{await api("/scratch/prize/delete",{id});await load();say("تم حذف الجائزة");}catch(e){say(e.message);}}
+function resetForm(){el("pid").value="";el("label").value="";el("points").value="";el("prob").value="";el("active").checked=true;el("formtitle").textContent="إضافة جائزة";}
+</script></body></html>`.replace("__ADMIN_BASE__",baseAttr).replace("__BASE__",base);
+}
+
+
 function wheelAdminPage(adminPath) {
 const base=JSON.stringify(adminPath);
 const baseAttr=String(adminPath).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
@@ -11171,6 +11368,7 @@ async function handleAdmin(env, request) {
   }
 
   if (request.method === "GET" && path === adminPath + "/wheel") return html(wheelAdminPage(adminPath));
+  if (request.method === "GET" && path === adminPath + "/scratch") return html(scratchAdminPage(adminPath));
 
   if (!path.startsWith(adminPath + "/")) {
     return json({ ok: false, error: "Not found" }, 404);
@@ -11199,6 +11397,41 @@ async function handleAdmin(env, request) {
       return json({ ok: false, error: parsedBody.error }, parsedBody.status);
     }
     b = parsedBody.value;
+  }
+
+  if (request.method === "GET" && sub === "/scratch/data") {
+    const prizes=await database(env).prepare("SELECT id,label,points,probability,active,sort_order FROM scratch_prizes ORDER BY sort_order,id").all();
+    const rounds=await database(env).prepare("SELECT id,telegram_id,status,prize_label,points_awarded,created_at FROM scratch_rounds ORDER BY id DESC LIMIT 50").all();
+    const total=await database(env).prepare("SELECT COUNT(*) n FROM scratch_rounds").first();
+    const probabilityTotal=(prizes.results||[]).filter(p=>Number(p.active)===1).reduce((n,p)=>n+Number(p.probability||0),0);
+    return json({ok:true,enabled:(await setting(env,"scratch_enabled","0"))==="1",cost:Number(await setting(env,"scratch_cost","10")),prizes:prizes.results||[],rounds:rounds.results||[],total:Number(total?.n||0),probability_total:Math.round(probabilityTotal*100)/100});
+  }
+  if (request.method === "POST" && sub === "/scratch/config") {
+    const cost=Number(b.cost),enabled=b.enabled===true;
+    if(!Number.isSafeInteger(cost)||cost<1||cost>1000000000)return json({ok:false,error:"تكلفة المحاولة يجب أن تكون عدداً صحيحاً أكبر من صفر."},400);
+    await putSetting(env,"scratch_enabled",enabled?"1":"0");
+    await putSetting(env,"scratch_cost",String(cost));
+    await log(env,"scratch_config",JSON.stringify({enabled,cost}));
+    return json({ok:true});
+  }
+  if (request.method === "POST" && sub === "/scratch/prize") {
+    const id=Number(b.id||0),label=String(b.label||"").trim(),points=Number(b.points),probability=Number(b.probability),active=b.active!==false;
+    const units=Math.round(probability*100);
+    if(!label||label.length>80||!Number.isSafeInteger(points)||points<0||points>1000000000||!Number.isFinite(probability)||probability<0||probability>100||Math.abs(probability*100-units)>1e-7)return json({ok:false,error:"تحقق من اسم الجائزة والنقاط والنسبة (حتى منزلتين عشريتين)."},400);
+    const current=await database(env).prepare("SELECT probability FROM scratch_prizes WHERE active=1 AND id<>?").bind(id).all();
+    const currentUnits=(current.results||[]).reduce((sum,p)=>sum+Math.round(Number(p.probability)*100),0);
+    if(currentUnits+(active?units:0)>10000)return json({ok:false,error:"مجموع احتمالات الجوائز الفعالة لا يجوز أن يتجاوز 100%."},400);
+    if(id>0) await database(env).prepare("UPDATE scratch_prizes SET label=?,points=?,probability=?,active=?,updated_at=? WHERE id=?").bind(label,points,probability,active?1:0,now(),id).run();
+    else await database(env).prepare("INSERT INTO scratch_prizes(label,points,probability,active,sort_order,updated_at) VALUES(?,?,?,?,(SELECT COALESCE(MAX(sort_order),0)+1 FROM scratch_prizes),?)").bind(label,points,probability,active?1:0,now()).run();
+    await log(env,"scratch_prize_save",JSON.stringify({id,label,points,probability,active}));
+    return json({ok:true});
+  }
+  if (request.method === "POST" && sub === "/scratch/prize/delete") {
+    const id=Number(b.id);
+    if(!Number.isSafeInteger(id)||id<1)return json({ok:false,error:"معرف الجائزة غير صالح."},400);
+    await database(env).prepare("DELETE FROM scratch_prizes WHERE id=?").bind(id).run();
+    await log(env,"scratch_prize_delete","id="+id);
+    return json({ok:true});
   }
 
   if (request.method === "GET" && sub === "/wheel/data") {
@@ -11674,6 +11907,17 @@ export default {
       const target = `https://wa.me/?text=${encodeURIComponent(row.message)}`;
       return new Response(null, { status: 302, headers: { location: target, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
     }
+
+    if (request.method === "GET" && path === "/games") {
+      return html(gamesPageHtml((await setting(env,"scratch_enabled","0"))==="1",(await setting(env,"wheel_enabled","0"))==="1"));
+    }
+    if (request.method === "GET" && path === "/scratch") {
+      if ((await setting(env,"scratch_enabled","0")) !== "1") return new Response("اللعبة غير متاحة حالياً.",{status:404,headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"}});
+      return scratchHtml();
+    }
+    if (request.method === "POST" && path === "/scratch/state") return await handleScratchState(request,env);
+    if (request.method === "POST" && path === "/scratch/start") return await handleScratchStart(request,env);
+    if (request.method === "POST" && path === "/scratch/reveal") return await handleScratchReveal(request,env);
 
     if (request.method === "GET" && path === "/wheel") {
       return wheelHtml();
