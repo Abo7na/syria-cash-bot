@@ -11591,11 +11591,13 @@ async function handleAdmin(env, request) {
   }
   if (request.method === "POST" && sub === "/golden-tree/config") {
     const bets=Array.isArray(b.bets)?b.bets.map(Number):[],cost=Number(b.bonusCost),spins=Number(b.bonusSpins),wild=Number(b.wildWeight),scatter=Number(b.scatterWeight),packages=Array.isArray(b.bonusPackages)?b.bonusPackages:[];
-    const ids=["wild1","wild2","wild3","mystery"];\n    if(packages.length!==4||ids.some(id=>{const x=packages.find(p=>p&&p.id===id);return !x||!Number.isSafeInteger(Number(x.cost))||Number(x.cost)<1||Number(x.cost)>1000000000||!Number.isSafeInteger(Number(x.spins))||Number(x.spins)<1||Number(x.spins)>50;})||!bets.length||bets.length>8||bets.some(x=>!Number.isSafeInteger(x)||x<1||x>100000000)||new Set(bets).size!==bets.length||!Number.isSafeInteger(cost)||cost<1||cost>1000000000||!Number.isSafeInteger(spins)||spins<1||spins>20||!Number.isSafeInteger(wild)||wild<1||wild>20||!Number.isSafeInteger(scatter)||scatter<1||scatter>20)return json({ok:false,error:"تحقق من قيم الرهان والعلاوة وأوزان الرموز."},400);
+    const ids=["wild1","wild2","wild3","mystery"];
+    if(packages.length!==4||ids.some(id=>{const x=packages.find(p=>p&&p.id===id);return !x||!Number.isSafeInteger(Number(x.cost))||Number(x.cost)<1||Number(x.cost)>1000000000||!Number.isSafeInteger(Number(x.spins))||Number(x.spins)<1||Number(x.spins)>50;})||!bets.length||bets.length>8||bets.some(x=>!Number.isSafeInteger(x)||x<1||x>100000000)||new Set(bets).size!==bets.length||!Number.isSafeInteger(cost)||cost<1||cost>1000000000||!Number.isSafeInteger(spins)||spins<1||spins>20||!Number.isSafeInteger(wild)||wild<1||wild>20||!Number.isSafeInteger(scatter)||scatter<1||scatter>20)return json({ok:false,error:"تحقق من قيم الرهان والعلاوة وأوزان الرموز."},400);
     await putSetting(env,"golden_tree_enabled",b.enabled===true?"1":"0");
     await putSetting(env,"golden_tree_bets",JSON.stringify(bets));
     await putSetting(env,"golden_tree_bonus_cost",String(cost));
-    await putSetting(env,"golden_tree_bonus_spins",String(spins));\n    await putSetting(env,"golden_tree_bonus_packages",JSON.stringify(packages.map(x=>({id:x.id,cost:Number(x.cost),spins:Number(x.spins)}))));
+    await putSetting(env,"golden_tree_bonus_spins",String(spins));
+    await putSetting(env,"golden_tree_bonus_packages",JSON.stringify(packages.map(x=>({id:x.id,cost:Number(x.cost),spins:Number(x.spins)}))));
     await putSetting(env,"golden_tree_wild_weight",String(wild));
     await putSetting(env,"golden_tree_scatter_weight",String(scatter));
     await log(env,"golden_tree_config",JSON.stringify({enabled:b.enabled===true,bets,cost,spins,packages,wild,scatter}));
