@@ -619,11 +619,13 @@ async function verifyWheelInitData(initData,botToken) {
   try { const u=JSON.parse(params.get("user")||"{}"); return /^\d{1,20}$/.test(String(u.id||""))?String(u.id):null; } catch { return null; }
 }
 function wheelCorsJson(data,status=200) {
-  return new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","access-control-allow-origin":"*","x-content-type-options":"nosniff"}});
+  return new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","x-content-type-options":"nosniff"}});
 }
 async function handleWheelState(request,env) {
   if((await setting(env,"wheel_enabled","0"))!=="1")return wheelCorsJson({ok:false,error:"Wheel disabled"},404);
-  const uid=await verifyWheelInitData(new URL(request.url).searchParams.get("initData"),env.BOT_TOKEN);
+  const parsed=await readJsonBodyLimited(request,12000);
+  if(!parsed.ok)return wheelCorsJson({ok:false,error:parsed.error},parsed.status);
+  const uid=await verifyWheelInitData(parsed.value.initData,env.BOT_TOKEN);
   if(!uid)return wheelCorsJson({ok:false,error:"Telegram authentication failed"},401);
   const user=await database(env).prepare("SELECT is_banned FROM users WHERE telegram_id=?").bind(uid).first();
   if(!user||Number(user.is_banned)===1)return wheelCorsJson({ok:false,error:"Account unavailable"},403);
@@ -705,7 +707,7 @@ return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><me
 const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();const initData=tg?.initData||"";const canvas=document.getElementById("wheel"),ctx=canvas.getContext("2d");let data=null,busy=false,angle=0;
 const colors=["#214e79","#b58b3e","#17395e","#d2ad5c","#315d84","#92702f","#1b456d","#c29a49"];
 function draw(){const ps=data?.segments?.length?data.segments:[{label:"حظ أوفر",probability:100}],n=ps.length;ctx.clearRect(0,0,700,700);ctx.save();ctx.translate(350,350);ctx.rotate(angle);let cursor=-Math.PI/2;ps.forEach((p,i)=>{const step=Math.PI*2*Number(p.probability)/100,a=cursor;ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,330,a,a+step);ctx.closePath();ctx.fillStyle=colors[i%colors.length];ctx.fill();ctx.strokeStyle="#f4d27b";ctx.lineWidth=5;ctx.stroke();ctx.save();ctx.rotate(a+step/2);ctx.textAlign="right";ctx.fillStyle="#fff";ctx.font="bold 25px Arial";ctx.fillText(String(p.label).slice(0,18),290,8);ctx.restore();cursor+=step;});ctx.restore();}
-async function load(){if(!initData)throw Error("افتح العجلة من داخل Telegram");const r=await fetch("/wheel/state?initData="+encodeURIComponent(initData));const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"تعذر التحميل");data=d;document.getElementById("balance").textContent=d.balance;document.getElementById("status").textContent=d.freeAvailable?"محاولتك المجانية اليومية متاحة":"تكلفة المحاولة الإضافية: "+d.extraCost+" نقطة";document.getElementById("spin").textContent=d.freeAvailable?"🎯 المحاولة المجانية":"🎯 دوران مقابل "+d.extraCost+" نقطة";draw();}
+async function load(){if(!initData)throw Error("افتح العجلة من داخل Telegram");const r=await fetch("/wheel/state",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({initData})});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"تعذر التحميل");data=d;document.getElementById("balance").textContent=d.balance;document.getElementById("status").textContent=d.freeAvailable?"محاولتك المجانية اليومية متاحة":"تكلفة المحاولة الإضافية: "+d.extraCost+" نقطة";document.getElementById("spin").textContent=d.freeAvailable?"🎯 المحاولة المجانية":"🎯 دوران مقابل "+d.extraCost+" نقطة";draw();}
 document.getElementById("spin").onclick=async()=>{if(busy||!data)return;busy=true;const b=document.getElementById("spin");b.disabled=true;document.getElementById("result").textContent="تدور العجلة…";try{const requestKey=crypto.randomUUID();const r=await fetch("/wheel/spin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({initData,requestKey})});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"تعذر الدوران");const segs=data.segments||[],idx=Number(d.segment_index||0);let before=0;for(let i=0;i<idx&&i<segs.length;i++)before+=Number(segs[i].probability);const width=Number(segs[idx]?.probability||100);const center=-Math.PI/2+(before+width/2)*Math.PI*2/100;const n=Math.max(8,7+Math.floor(Math.random()*4));const target=angle+Math.PI*2*n-Math.PI/2-center;const start=performance.now(),from=angle;await new Promise(resolve=>{function frame(t){const x=Math.min(1,(t-start)/4200),ease=1-Math.pow(1-x,4);angle=from+(target-from)*ease;draw();if(x<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});document.getElementById("result").textContent=d.points_awarded>0?"🎉 "+d.prize_label+" — +"+d.points_awarded+" نقطة":"✨ "+d.prize_label;data.balance=d.balance;document.getElementById("balance").textContent=d.balance;await load();}catch(e){document.getElementById("result").textContent=e.message;try{await load();}catch{}}finally{busy=false;b.disabled=false;}};load().catch(e=>{document.getElementById("status").textContent=e.message;document.getElementById("spin").disabled=true;});</script></body></html>`;
 }
 
@@ -11553,7 +11555,7 @@ export default {
     if (request.method === "GET" && path === "/wheel") {
       return wheelHtml();
     }
-    if (request.method === "GET" && path === "/wheel/state") {
+    if (request.method === "POST" && path === "/wheel/state") {
       return await handleWheelState(request,env);
     }
     if (request.method === "POST" && path === "/wheel/spin") {
