@@ -636,13 +636,14 @@ async function handleWheelState(request,env) {
   ]);
   const lastFreeAt=lastFreeSpin?.created_at?Date.parse(String(lastFreeSpin.created_at).replace(" ","T")+"Z"):NaN;
   const freeNextAt=Number.isFinite(lastFreeAt)?new Date(lastFreeAt+24*60*60*1000).toISOString():null;
-  const freeAvailable=(await setting(env,"wheel_daily_free_enabled","1"))==="1"&&(!freeNextAt||Date.now()>=Date.parse(freeNextAt));
+  const freeEnabled=(await setting(env,"wheel_daily_free_enabled","1"))==="1";
+  const freeAvailable=freeEnabled&&(!freeNextAt||Date.now()>=Date.parse(freeNextAt));
   const activePrizes=prizes.results||[];
   const prizeUnits=activePrizes.map(p=>Math.round(Number(p.probability)*100));
   const totalUnits=prizeUnits.reduce((n,v)=>n+v,0);
   if(totalUnits>10000)return wheelCorsJson({ok:false,error:"إعدادات نسب الجوائز غير صحيحة؛ مجموعها يتجاوز 100%."},409);
   const segments=[...activePrizes.map((p,i)=>({...p,probability:prizeUnits[i]/100})),...(totalUnits<10000?[{id:null,label:"حظ أوفر",points:0,probability:(10000-totalUnits)/100}]:[])];
-  return wheelCorsJson({ok:true,balance:Number(account?.cached_balance||0),freeAvailable,freeNextAt:freeAvailable?null:freeNextAt,extraCost:Number(await setting(env,"wheel_extra_spin_cost","10")),prizes:activePrizes,segments});
+  return wheelCorsJson({ok:true,balance:Number(account?.cached_balance||0),freeAvailable,freeNextAt:freeEnabled&&!freeAvailable?freeNextAt:null,extraCost:Number(await setting(env,"wheel_extra_spin_cost","10")),prizes:activePrizes,segments});
 }
 async function handleWheelSpin(request,env) {
   if((await setting(env,"wheel_enabled","0"))!=="1")return wheelCorsJson({ok:false,error:"Wheel disabled"},404);
