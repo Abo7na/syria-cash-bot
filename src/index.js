@@ -140,7 +140,11 @@ const FEATURES = {
   language: ["تغيير اللغة", "Language", "feat_language"],
   share: ["مشاركة البوت", "Share bot", "feat_share"],
   channel: ["القناة الرسمية", "Official Channel", "feat_channel"],
-  referrals: ["دعوة الأصدقاء", "Invite friends", "feat_referrals"]
+  referrals: ["دعوة الأصدقاء", "Invite friends", "feat_referrals"],
+  games: ["الألعاب", "Games", "feat_games"],
+  my_operations: ["عملياتي", "My Operations", "feat_my_operations"],
+  favorites: ["المفضلة", "Favorites", "feat_favorites"],
+  account: ["حسابي", "My Account", "feat_account"]
 };
 
 let DB_INITIALIZED = false;
@@ -2592,14 +2596,16 @@ async function menu(env, lang = "ar") {
   const flags = await featuresEnabled(env, [
     "rates", "gold", "calc", "goldcalc", "sham_exchange", "alerts", "ads",
     "make_bot", "my_bots", "allrates", "faq", "support", "contact",
-    "support_bot", "language", "share", "channel", "referrals"
+    "support_bot", "language", "share", "channel", "referrals",
+    "games", "my_operations", "favorites", "account"
   ]);
   const {
     rates: fRates, gold: fGold, calc: fCalc, goldcalc: fGoldCalc,
     sham_exchange: fSham, alerts: fAlerts, ads: fAds,
     make_bot: fMakeBot, my_bots: fMyBots, allrates: fAllRates,
     faq: fFaq, support: fSupport, contact: fContact, support_bot: fSupportBot,
-    language: fLang, share: fShare, channel: fChannel, referrals: fReferrals
+    language: fLang, share: fShare, channel: fChannel, referrals: fReferrals,
+    games: fGames, my_operations: fOperations, favorites: fFavorites, account: fAccount
   } = flags;
 
   const fBotsHub = fMakeBot || fMyBots;
@@ -2612,14 +2618,14 @@ async function menu(env, lang = "ar") {
   if (fMarketHub) items.push({ text: en ? "📈 Market Prices" : "📈 أسعار السوق", callback_data: "hub_market", style: "success" });
   if (fCalcHub) items.push({ text: en ? "🧮 Financial Calculators" : "🧮 الحاسبات المالية", callback_data: "hub_calculators", style: "danger" });
   if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف شام كاش", callback_data: "sham_exchange", style: "primary" });
+  if (fGames && ((await setting(env,"wheel_enabled","0"))==="1" || (await setting(env,"scratch_enabled","0"))==="1" || (await setting(env,"golden_tree_enabled","0"))==="1")) items.push({ text: en ? "🎮 Games" : "🎮 الألعاب", callback_data: "games_open" });
   if ((await setting(env,"ui_points_wallet_visible","1"))==="1") items.push({ text: en ? "⭐ My Points Wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
   if ((await setting(env,"ui_my_prizes_visible","1"))==="1") items.push({ text: en ? "🎁 My Prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
   if ((await setting(env, "raffles_enabled", "0")) === "1" && (await setting(env,"ui_raffles_visible","1"))==="1") items.push({ text: en ? "🎟 Raffles & Tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
-  if ((await setting(env,"wheel_enabled","0")) === "1" || (await setting(env,"scratch_enabled","0")) === "1" || (await setting(env,"golden_tree_enabled","0")) === "1") items.push({ text: en ? "🎮 Games" : "🎮 الألعاب", callback_data: "games_open" });
   if (fReferrals) items.push({ text: en ? "👥 Invite Friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
-  items.push({ text: en ? "📋 My Operations" : "📋 عملياتي", callback_data: "my_operations" });
-  items.push({ text: en ? "⭐ Favorites" : "⭐ المفضلة", callback_data: "my_favorites" });
-  items.push({ text: en ? "👤 My Account" : "👤 حسابي", callback_data: "hub_account" });
+  if (fOperations) items.push({ text: en ? "📋 My Operations" : "📋 عملياتي", callback_data: "my_operations" });
+  if (fFavorites) items.push({ text: en ? "⭐ Favorites" : "⭐ المفضلة", callback_data: "my_favorites" });
+  if (fAccount) items.push({ text: en ? "👤 My Account" : "👤 حسابي", callback_data: "hub_account" });
   if (fAlerts) items.push({ text: en ? "🎯 Alerts" : "🎯 التنبيهات", callback_data: "hub_alerts" });
   if (fAds) items.push({ text: en ? "📣 Ads" : "📣 الإعلانات", callback_data: "hub_ads" });
   if (fBotsHub) items.push({ text: en ? "🤖 Bots & Services" : "🤖 البوتات والخدمات", callback_data: "hub_bots" });
@@ -7265,6 +7271,7 @@ async function handleCallback(env, c, publicOrigin) {
   }
 
   if (data === "games_open") {
+    if (!(await isFeatureEnabled(env, "games"))) { await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true})); return; }
     const scratchEnabled=(await setting(env,"scratch_enabled","0"))==="1";
     const wheelEnabled=(await setting(env,"wheel_enabled","0"))==="1";
     const goldenTreeEnabled=(await setting(env,"golden_tree_enabled","0"))==="1";
@@ -7301,6 +7308,9 @@ async function handleCallback(env, c, publicOrigin) {
     goldcalc: "goldcalc",
     sham_exchange: "sham_exchange",
     my_referrals: "referrals",
+    my_operations: "my_operations",
+    my_favorites: "favorites",
+    hub_account: "account",
     hub_alerts: "alerts",
     alert: "alerts",
     my_alerts: "alerts",
