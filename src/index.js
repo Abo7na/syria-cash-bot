@@ -7657,6 +7657,7 @@ async function handleCallback(env, c, publicOrigin) {
     const view=await favoritesView(env,id,lang,true);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   if (data === "my_operations") {
+    if (!(await isFeatureEnabled(env,"my_operations"))) { await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true})); return; }
     await clearState(env, id);
     const view = await userOperationsView(env, id, lang);
     await edit(env, chat, messageId, view.text, view.keyboard);
@@ -7724,6 +7725,7 @@ async function handleCallback(env, c, publicOrigin) {
   }
 
   if (data === "hub_account") {
+    if (!(await isFeatureEnabled(env,"account"))) { await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true})); return; }
     await clearState(env, id);
     await edit(env, chat, messageId,
       lang === "en" ? "👤 <b>My Account</b>\nChoose an option:" : "👤 <b>حسابي</b>\nاختر الخدمة المطلوبة:",
@@ -9632,7 +9634,7 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
   if (data === "adm_feat_all_1" || data === "adm_feat_all_0") {
     if (!admin) return;
     const next = data.endsWith("_1") ? "1" : "0";
-    const keys = Object.keys(FEATURES).filter(k => k !== "referrals");
+    const keys = Object.keys(FEATURES).filter(k => !["referrals","game_golden_tree","game_wheel","game_scratch"].includes(k));
     const snapshot = {};
     for (const key of keys) snapshot[key] = await isFeatureEnabled(env, key);
     const enabledCount = Object.values(snapshot).filter(Boolean).length;
@@ -9671,7 +9673,7 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
     }
     const next = String(st.data?.next);
     const snapshot = st.data?.snapshot;
-    const keys = Object.keys(FEATURES).filter(k => k !== "referrals");
+    const keys = Object.keys(FEATURES).filter(k => !["referrals","game_golden_tree","game_wheel","game_scratch"].includes(k));
     if (!["0", "1"].includes(next) || !snapshot || keys.some(k => typeof snapshot[k] !== "boolean")) {
       await clearState(env, id);
       await edit(env, chat, messageId, "⚠️ بيانات المراجعة غير صالحة. لم يتم تغيير أي ميزة.",
