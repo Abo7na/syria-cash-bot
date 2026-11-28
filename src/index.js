@@ -144,7 +144,21 @@ const FEATURES = {
   games: ["الألعاب", "Games", "feat_games"],
   my_operations: ["عملياتي", "My Operations", "feat_my_operations"],
   favorites: ["المفضلة", "Favorites", "feat_favorites"],
-  account: ["حسابي", "My Account", "feat_account"]
+  account: ["حسابي", "My Account", "feat_account"],
+  points_wallet: ["محفظة نقاطي", "Points Wallet", "ui_points_wallet_visible"],
+  game_golden_tree: ["Golden Tree", "Golden Tree", "golden_tree_enabled", "0"],
+  game_wheel: ["عجلة الحظ", "Lucky Wheel", "wheel_enabled", "0"],
+  game_scratch: ["اكشط واربح", "Scratch & Win", "scratch_enabled", "0"]
+};
+
+const FEATURE_CATEGORIES = {
+  markets: { title: "📈 الأسعار والحاسبات", keys: ["rates","gold","calc","goldcalc","allrates","refresh"] },
+  finance: { title: "💸 الخدمات المالية", keys: ["sham_exchange","alerts","referrals"] },
+  games: { title: "🎮 الألعاب", keys: ["games","game_golden_tree","game_wheel","game_scratch"] },
+  account: { title: "👤 حساب المستخدم", keys: ["account","points_wallet","my_operations","favorites"] },
+  support: { title: "💬 التواصل والدعم", keys: ["faq","support","contact","support_bot","language","share","channel"] },
+  bots: { title: "🤖 خدمات البوتات", keys: ["make_bot","my_bots"] },
+  ads: { title: "📣 الإعلانات", keys: ["ads"] }
 };
 
 let DB_INITIALIZED = false;
@@ -1362,15 +1376,15 @@ async function featuresEnabled(env, keys) {
   const settingKeys = [...new Set(keys.map(key => FEATURES[key]?.[2]).filter(Boolean))];
   const values = await settingsMany(env, settingKeys);
   return Object.fromEntries(keys.map(key => {
-    const settingKey = FEATURES[key]?.[2];
-    return [key, settingKey ? (values.get(settingKey) ?? "1") === "1" : true];
+    const cfg = FEATURES[key], settingKey = cfg?.[2];
+    return [key, settingKey ? (values.get(settingKey) ?? cfg?.[3] ?? "1") === "1" : true];
   }));
 }
 
 async function isFeatureEnabled(env, key) {
   const cfg = FEATURES[key];
   if (!cfg) return true;
-  return (await setting(env, cfg[2], "1")) === "1";
+  return (await setting(env, cfg[2], cfg[3] ?? "1")) === "1";
 }
 
 function featureDisabledMsg(lang = "ar") {
@@ -2597,7 +2611,8 @@ async function menu(env, lang = "ar") {
     "rates", "gold", "calc", "goldcalc", "sham_exchange", "alerts", "ads",
     "make_bot", "my_bots", "allrates", "faq", "support", "contact",
     "support_bot", "language", "share", "channel", "referrals",
-    "games", "my_operations", "favorites", "account"
+    "games", "my_operations", "favorites", "account", "points_wallet",
+    "game_golden_tree", "game_wheel", "game_scratch"
   ]);
   const {
     rates: fRates, gold: fGold, calc: fCalc, goldcalc: fGoldCalc,
@@ -2605,7 +2620,8 @@ async function menu(env, lang = "ar") {
     make_bot: fMakeBot, my_bots: fMyBots, allrates: fAllRates,
     faq: fFaq, support: fSupport, contact: fContact, support_bot: fSupportBot,
     language: fLang, share: fShare, channel: fChannel, referrals: fReferrals,
-    games: fGames, my_operations: fOperations, favorites: fFavorites, account: fAccount
+    games: fGames, my_operations: fOperations, favorites: fFavorites, account: fAccount,
+    points_wallet: fPointsWallet, game_golden_tree: fGoldenTree, game_wheel: fWheel, game_scratch: fScratch
   } = flags;
 
   const fBotsHub = fMakeBot || fMyBots;
@@ -2618,8 +2634,8 @@ async function menu(env, lang = "ar") {
   if (fMarketHub) items.push({ text: en ? "📈 Market Prices" : "📈 أسعار السوق", callback_data: "hub_market", style: "success" });
   if (fCalcHub) items.push({ text: en ? "🧮 Financial Calculators" : "🧮 الحاسبات المالية", callback_data: "hub_calculators", style: "danger" });
   if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف شام كاش", callback_data: "sham_exchange", style: "primary" });
-  if (fGames && ((await setting(env,"wheel_enabled","0"))==="1" || (await setting(env,"scratch_enabled","0"))==="1" || (await setting(env,"golden_tree_enabled","0"))==="1")) items.push({ text: en ? "🎮 Games" : "🎮 الألعاب", callback_data: "games_open" });
-  if ((await setting(env,"ui_points_wallet_visible","1"))==="1") items.push({ text: en ? "⭐ My Points Wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
+  if (fGames && (fWheel || fScratch || fGoldenTree)) items.push({ text: en ? "🎮 Games" : "🎮 الألعاب", callback_data: "games_open" });
+  if (fPointsWallet) items.push({ text: en ? "⭐ My Points Wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
   if ((await setting(env,"ui_my_prizes_visible","1"))==="1") items.push({ text: en ? "🎁 My Prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
   if ((await setting(env, "raffles_enabled", "0")) === "1" && (await setting(env,"ui_raffles_visible","1"))==="1") items.push({ text: en ? "🎟 Raffles & Tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
   if (fReferrals) items.push({ text: en ? "👥 Invite Friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
@@ -4817,29 +4833,34 @@ async function myBotsView(env, lang = "ar") {
 }
 
 async function adminFeaturesView(env) {
-  const keys = Object.keys(FEATURES);
   const rows = [];
-  for (let i = 0; i < keys.length; i += 2) {
-    const pair = [];
-    for (const k of keys.slice(i, i + 2)) {
-      const enabled = await isFeatureEnabled(env, k);
-      pair.push({
-        text: `${enabled ? "✅" : "❌"} ${FEATURES[k][0]}`,
-        callback_data: `adm_feat_tog_${k}`
-      });
-    }
-    rows.push(pair);
+  for (const [id, category] of Object.entries(FEATURE_CATEGORIES)) {
+    const states = await Promise.all(category.keys.map(k => isFeatureEnabled(env,k)));
+    const on = states.filter(Boolean).length;
+    rows.push([{ text: `${on===states.length?"✅":on===0?"❌":"🟡"} ${category.title} (${on}/${states.length})`, callback_data: `adm_feat_cat_${id}` }]);
   }
   rows.push([
-    { text: "✅ تفعيل بقية الميزات", callback_data: "adm_feat_all_1" },
-    { text: "❌ تعطيل بقية الميزات", callback_data: "adm_feat_all_0" }
+    { text: "✅ تفعيل الكل", callback_data: "adm_feat_all_1" },
+    { text: "❌ تعطيل الكل", callback_data: "adm_feat_all_0" }
   ]);
   rows.push([{ text: "⬅️ رجوع للوحة الإدارة", callback_data: "adm_panel" }]);
+  return { text: "🎛 <b>إدارة أزرار وميزات البوت</b>\n━━━━━━━━━━━━━━━━━━\nاختر تصنيفاً لإدارة أزراره بشكل مستقل. ستجد داخل كل تصنيف حالة كل زر وإمكانية تفعيل أو تعطيل المجموعة.", keyboard: { inline_keyboard: rows } };
+}
 
-  return {
-    text: "🎛 <b>التحكم بتفعيل وتعطيل أزرار وميزات البوت</b>\n━━━━━━━━━━━━━━━━━━\nاضغط على أي زر لفتح إجراء التفعيل أو التعطيل. تغييرات الإحالات تتطلب مراجعة وتأكيداً مستقلاً.\n\n<i>التفعيل الجماعي يشمل بقية الميزات فقط، أما الإحالات فتُدار من معالجها المستقل.</i>",
-    keyboard: { inline_keyboard: rows }
-  };
+async function adminFeatureCategoryView(env, categoryId) {
+  const category = FEATURE_CATEGORIES[categoryId];
+  if (!category) return adminFeaturesView(env);
+  const rows = [];
+  for (const key of category.keys) {
+    const enabled = await isFeatureEnabled(env,key);
+    rows.push([{ text: `${enabled?"✅":"❌"} ${FEATURES[key][0]}`, callback_data: `adm_feat_tog_${key}` }]);
+  }
+  rows.push([
+    { text: "✅ تفعيل التصنيف", callback_data: `adm_feat_cat_all_${categoryId}_1` },
+    { text: "❌ تعطيل التصنيف", callback_data: `adm_feat_cat_all_${categoryId}_0` }
+  ]);
+  rows.push([{ text: "⬅️ جميع التصنيفات", callback_data: "adm_features" }]);
+  return { text: `🎛 <b>${category.title}</b>\n━━━━━━━━━━━━━━━━━━\nاختر الزر لتغيير حالته، أو استخدم التفعيل/التعطيل الجماعي لهذا التصنيف. كل تغيير جماعي يحتاج تأكيداً.`, keyboard: { inline_keyboard: rows } };
 }
 
 async function adminUsersView(env) {
@@ -7272,15 +7293,15 @@ async function handleCallback(env, c, publicOrigin) {
 
   if (data === "games_open") {
     if (!(await isFeatureEnabled(env, "games"))) { await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true})); return; }
-    const scratchEnabled=(await setting(env,"scratch_enabled","0"))==="1";
-    const wheelEnabled=(await setting(env,"wheel_enabled","0"))==="1";
-    const goldenTreeEnabled=(await setting(env,"golden_tree_enabled","0"))==="1";
+    const scratchEnabled=(await setting(env,"scratch_enabled","0"))==="1" && await isFeatureEnabled(env,"game_scratch");
+    const wheelEnabled=(await setting(env,"wheel_enabled","0"))==="1" && await isFeatureEnabled(env,"game_wheel");
+    const goldenTreeEnabled=(await setting(env,"golden_tree_enabled","0"))==="1" && await isFeatureEnabled(env,"game_golden_tree");
     if(!scratchEnabled&&!wheelEnabled&&!goldenTreeEnabled){await showHome(env,chat,lang,messageId);return;}
     const origin=publicOrigin||"https://syria-cash-v4.workers.dev";
     const rows=[];
-    if(goldenTreeEnabled) rows.push([{text:lang==="en"?"🌳 Golden Tree":"🌳 Golden Tree",web_app:{url:new URL("/golden-tree",origin).toString()}}]);
-    if(wheelEnabled) rows.push([{text:lang==="en"?"🎡 Lucky Wheel":"🎡 عجلة الحظ",web_app:{url:new URL("/wheel",origin).toString()}}]);
-    if(scratchEnabled) rows.push([{text:lang==="en"?"🎟️ Scratch & Win":"🎟️ اكشط واربح",web_app:{url:new URL("/scratch",origin).toString()}}]);
+    if(goldenTreeEnabled && await isFeatureEnabled(env,"game_golden_tree")) rows.push([{text:lang==="en"?"🌳 Golden Tree":"🌳 Golden Tree",web_app:{url:new URL("/golden-tree",origin).toString()}}]);
+    if(wheelEnabled && await isFeatureEnabled(env,"game_wheel")) rows.push([{text:lang==="en"?"🎡 Lucky Wheel":"🎡 عجلة الحظ",web_app:{url:new URL("/wheel",origin).toString()}}]);
+    if(scratchEnabled && await isFeatureEnabled(env,"game_scratch")) rows.push([{text:lang==="en"?"🎟️ Scratch & Win":"🎟️ اكشط واربح",web_app:{url:new URL("/scratch",origin).toString()}}]);
     rows.push([{text:lang==="en"?"⬅️ Back":"⬅️ رجوع",callback_data:"home"}]);
     const kb={inline_keyboard:rows};
     await edit(env,chat,messageId,lang==="en"?"Choose the game you want to play:":"اختر اللعبة التي تريد لعبها:",kb);
@@ -9491,6 +9512,52 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
     const view = await adminFeaturesView(env);
     await edit(env, chat, messageId, view.text, view.keyboard);
     return;
+  }
+
+  if (data.startsWith("adm_feat_cat_") && !data.startsWith("adm_feat_cat_all_")) {
+    const categoryId = data.slice("adm_feat_cat_".length);
+    if (!FEATURE_CATEGORIES[categoryId]) return;
+    const view = await adminFeatureCategoryView(env,categoryId);
+    await edit(env,chat,messageId,view.text,view.keyboard);
+    return;
+  }
+
+  if (data.startsWith("adm_feat_cat_all_")) {
+    if (!admin) return;
+    const match=data.match(/^adm_feat_cat_all_([a-z_]+)_([01])$/);
+    if(!match || !FEATURE_CATEGORIES[match[1]]) return;
+    const categoryId=match[1], next=match[2], keys=FEATURE_CATEGORIES[categoryId].keys;
+    const snapshot={};
+    for(const key of keys) snapshot[key]=await isFeatureEnabled(env,key);
+    const token=crypto.randomUUID().replace(/-/g,"");
+    await setState(env,id,"admin_feature_category_bulk_review",{token,categoryId,next,snapshot});
+    await edit(env,chat,messageId,
+      "⚠️ <b>تأكيد التغيير الجماعي</b>\\nالتصنيف: <b>"+esc(FEATURE_CATEGORIES[categoryId].title)+"</b>\\nعدد الأزرار: <b>"+keys.length+"</b>\\nالإجراء: <b>"+(next==="1"?"تفعيل التصنيف":"تعطيل التصنيف")+"</b>\\n\\nلن يتغير أي زر قبل التأكيد.",
+      {inline_keyboard:[[{text:"✅ تأكيد",callback_data:"adm_feat_cat_confirm_"+token}],[{text:"❌ إلغاء",callback_data:"adm_feat_cat_cancel_"+token}]]});
+    return;
+  }
+
+  if (data.startsWith("adm_feat_cat_cancel_")) {
+    if(!admin)return;
+    const token=data.slice("adm_feat_cat_cancel_".length), st=await getState(env,id);
+    if(!st||st.state!=="admin_feature_category_bulk_review"||st.data?.token!==token)return;
+    const categoryId=st.data.categoryId;await clearState(env,id);
+    const view=await adminFeatureCategoryView(env,categoryId);
+    await edit(env,chat,messageId,"تم إلغاء التغيير.\\n\\n"+view.text,view.keyboard);return;
+  }
+
+  if (data.startsWith("adm_feat_cat_confirm_")) {
+    if(!admin)return;
+    const token=data.slice("adm_feat_cat_confirm_".length),st=await getState(env,id);
+    const categoryId=st?.data?.categoryId, next=String(st?.data?.next), snapshot=st?.data?.snapshot;
+    if(!st||st.state!=="admin_feature_category_bulk_review"||st.data?.token!==token||!FEATURE_CATEGORIES[categoryId]||!["0","1"].includes(next)||!snapshot){
+      await edit(env,chat,messageId,"⚠️ انتهت صلاحية التأكيد. لم يتم تغيير أي زر.",{inline_keyboard:[[{text:"⬅️ التصنيفات",callback_data:"adm_features"}]]});return;
+    }
+    const keys=FEATURE_CATEGORIES[categoryId].keys;
+    for(const key of keys){if(typeof snapshot[key]!=="boolean"||(await isFeatureEnabled(env,key))!==snapshot[key]){await clearState(env,id);await edit(env,chat,messageId,"⚠️ تغيرت حالة أحد الأزرار منذ بدء المراجعة. لم يتم تطبيق التغيير.",{inline_keyboard:[[{text:"⬅️ التصنيف",callback_data:"adm_feat_cat_"+categoryId}]]});return;}}
+    await database(env).batch(keys.map(key=>database(env).prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(FEATURES[key][2],next,now())));
+    SETTINGS_CACHE.clear();await clearState(env,id);await log(env,"feature_category_bulk",categoryId+"="+next+";count="+keys.length+";admin="+id);
+    const view=await adminFeatureCategoryView(env,categoryId);await edit(env,chat,messageId,"✅ تم تحديث جميع أزرار التصنيف.\\n\\n"+view.text,view.keyboard);return;
   }
 
   if (data.startsWith("adm_feat_tog_")) {
