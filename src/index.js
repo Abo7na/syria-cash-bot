@@ -146,6 +146,8 @@ const FEATURES = {
   favorites: ["المفضلة", "Favorites", "feat_favorites"],
   account: ["حسابي", "My Account", "feat_account"],
   points_wallet: ["محفظة نقاطي", "Points Wallet", "ui_points_wallet_visible"],
+  my_prizes: ["جوائزي", "My Prizes", "ui_my_prizes_visible"],
+  raffles: ["المسابقات والتذاكر", "Raffles & Tickets", "ui_raffles_visible"],
   game_golden_tree: ["Golden Tree", "Golden Tree", "golden_tree_enabled", "0"],
   game_wheel: ["عجلة الحظ", "Lucky Wheel", "wheel_enabled", "0"],
   game_scratch: ["اكشط واربح", "Scratch & Win", "scratch_enabled", "0"]
@@ -155,7 +157,7 @@ const FEATURE_CATEGORIES = {
   markets: { title: "📈 الأسعار والحاسبات", keys: ["rates","gold","calc","goldcalc","allrates","refresh"] },
   finance: { title: "💸 الخدمات المالية", keys: ["sham_exchange","alerts","referrals"] },
   games: { title: "🎮 الألعاب", keys: ["games","game_golden_tree","game_wheel","game_scratch"] },
-  account: { title: "👤 حساب المستخدم", keys: ["account","points_wallet","my_operations","favorites"] },
+  account: { title: "👤 حساب المستخدم", keys: ["account","points_wallet","my_prizes","raffles","my_operations","favorites"] },
   support: { title: "💬 التواصل والدعم", keys: ["faq","support","contact","support_bot","language","share","channel"] },
   bots: { title: "🤖 خدمات البوتات", keys: ["make_bot","my_bots"] },
   ads: { title: "📣 الإعلانات", keys: ["ads"] }
@@ -2612,7 +2614,7 @@ async function menu(env, lang = "ar") {
     "make_bot", "my_bots", "allrates", "faq", "support", "contact",
     "support_bot", "language", "share", "channel", "referrals",
     "games", "my_operations", "favorites", "account", "points_wallet",
-    "game_golden_tree", "game_wheel", "game_scratch"
+    "game_golden_tree", "game_wheel", "game_scratch", "my_prizes", "raffles"
   ]);
   const {
     rates: fRates, gold: fGold, calc: fCalc, goldcalc: fGoldCalc,
@@ -2621,7 +2623,8 @@ async function menu(env, lang = "ar") {
     faq: fFaq, support: fSupport, contact: fContact, support_bot: fSupportBot,
     language: fLang, share: fShare, channel: fChannel, referrals: fReferrals,
     games: fGames, my_operations: fOperations, favorites: fFavorites, account: fAccount,
-    points_wallet: fPointsWallet, game_golden_tree: fGoldenTree, game_wheel: fWheel, game_scratch: fScratch
+    points_wallet: fPointsWallet, my_prizes: fMyPrizes, raffles: fRaffles,
+    game_golden_tree: fGoldenTree, game_wheel: fWheel, game_scratch: fScratch
   } = flags;
 
   const fBotsHub = fMakeBot || fMyBots;
@@ -2636,8 +2639,8 @@ async function menu(env, lang = "ar") {
   if (fSham) items.push({ text: en ? "💸 Sham Cash Exchange" : "💸 تصريف شام كاش", callback_data: "sham_exchange", style: "primary" });
   if (fGames && (fWheel || fScratch || fGoldenTree)) items.push({ text: en ? "🎮 Games" : "🎮 الألعاب", callback_data: "games_open" });
   if (fPointsWallet) items.push({ text: en ? "⭐ My Points Wallet" : "⭐ محفظة نقاطي", callback_data: "my_points" });
-  if ((await setting(env,"ui_my_prizes_visible","1"))==="1") items.push({ text: en ? "🎁 My Prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
-  if ((await setting(env, "raffles_enabled", "0")) === "1" && (await setting(env,"ui_raffles_visible","1"))==="1") items.push({ text: en ? "🎟 Raffles & Tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
+  if (fMyPrizes) items.push({ text: en ? "🎁 My Prizes" : "🎁 جوائزي", callback_data: "my_prizes" });
+  if ((await setting(env, "raffles_enabled", "0")) === "1" && fRaffles) items.push({ text: en ? "🎟 Raffles & Tickets" : "🎟 المسابقات والتذاكر", callback_data: "raffles_list" });
   if (fReferrals) items.push({ text: en ? "👥 Invite Friends" : "👥 دعوة الأصدقاء", callback_data: "my_referrals" });
   if (fOperations) items.push({ text: en ? "📋 My Operations" : "📋 عملياتي", callback_data: "my_operations" });
   if (fFavorites) items.push({ text: en ? "⭐ Favorites" : "⭐ المفضلة", callback_data: "my_favorites" });
@@ -7468,11 +7471,11 @@ async function handleCallback(env, c, publicOrigin) {
     await clearState(env,id);const view=await raffleCustomerListView(env,lang);await edit(env,chat,messageId,"تم إلغاء الشراء دون خصم نقاط.\n\n"+view.text,view.keyboard);return;
   }
   if(data==="raffles_list"){
-    if((await setting(env,"ui_raffles_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
+    if(!(await isFeatureEnabled(env,"raffles"))){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
     await clearState(env,id);const view=await raffleCustomerListView(env,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   if(data==="my_prizes"){
-    if((await setting(env,"ui_my_prizes_visible","1"))!=="1"){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
+    if(!(await isFeatureEnabled(env,"my_prizes"))){await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true}));return;}
     await clearState(env,id);const view=await raffleMyPrizesView(env,id,lang);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   const prizeClaimMatch=data.match(/^prize_claim_([0-9]+)$/);
@@ -7649,6 +7652,7 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,lang==="en"?"🔎 Send the operation number or exact amount to search.":"🔎 أرسل رقم العملية أو المبلغ للبحث عنه.",{inline_keyboard:[[{text:lang==="en"?"↩️ Back":"↩️ رجوع",callback_data:"home"}]]});return;
   }
   if(data==="my_favorites"||data==="favorites_manage"){
+    if (!(await isFeatureEnabled(env,"favorites"))) { await edit(env,chat,messageId,featureDisabledMsg(lang),actionBar(lang,{back:"home",cancel:false,includeHome:true})); return; }
     const view=await favoritesView(env,id,lang,data==="favorites_manage");await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
   const favoriteToggle=data.match(/^fav_toggle_(rates|gold|calc|goldcalc|sham_exchange|hub_alerts|hub_ads|hub_bots)$/);
