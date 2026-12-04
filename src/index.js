@@ -2628,6 +2628,29 @@ async function automaticChannelRatesFooter(env) {
   return safeHtmlSlice(out, 4050);
 }
 
+async function processPointsRedemptionAudit(env) {
+  const channel=String(await setting(env,"points_redemption_channel","")||"").trim();
+  if(!channel)return;
+  const stamp=now();
+  const due=await database(env).prepare("SELECT * FROM points_redemption_audit WHERE (status='waiting_proof' AND proof_deadline<=?) OR (status='pending_publish' AND (next_attempt_at='' OR next_attempt_at<=?)) ORDER BY id ASC LIMIT 10").bind(stamp,stamp).all();
+  for(const row of due.results||[]){
+    const claim=await database(env).prepare("UPDATE points_redemption_audit SET status='publishing' WHERE id=? AND ((status='waiting_proof' AND proof_deadline<=?) OR (status='pending_publish' AND (next_attempt_at='' OR next_attempt_at<=?)))").bind(Number(row.id),stamp,stamp).run();
+    if(Number(claim?.meta?.changes||0)!==1)continue;
+    const name=esc(row.public_name||"عميل سوريا كاش"),amount=fmt(row.amount),currency=esc(row.currency||"SYP"),date=esc(fmtSyriaShortDate(row.paid_at,"ar"));
+    const caption="📢 <b>سجل استبدال مكتمل</b>\n━━━━━━━━━━━━━━━━━━\n👤 العميل: <b>"+name+"</b>\n🧾 رقم العملية: <code>#"+row.redemption_id+"</code>\n💰 مبلغ الاستبدال: <b>"+amount+" "+currency+"</b>\n📅 تاريخ التنفيذ: <b>"+date+"</b>\n"+(row.proof_file_id?"\n📸 صورة إشعار الاستلام: <i>مقدمة من العميل</i>":"\n📄 لم يقدّم العميل صورة إشعار الاستلام خلال مهلة الـ10 دقائق.");
+    try{
+      const sent=row.proof_file_id?await sendPhotoMsg(env,channel,String(row.proof_file_id),caption):await send(env,channel,caption);
+      await database(env).prepare("UPDATE points_redemption_audit SET status='published',channel_message_id=?,published_at=?,last_error='' WHERE id=? AND status='publishing'").bind(Number(sent?.message_id||0)||null,now(),Number(row.id)).run();
+      await log(env,"points_redemption_audit_published","redemption_id="+row.redemption_id+";with_photo="+(row.proof_file_id?"1":"0"));
+    }catch(e){
+      const attempts=Number(row.attempts||0)+1,delay=Math.min(60,Math.pow(2,Math.min(attempts,6)));
+      const next=new Date(Date.now()+delay*60*1000).toISOString();
+      await database(env).prepare("UPDATE points_redemption_audit SET status='pending_publish',attempts=?,next_attempt_at=?,last_error=? WHERE id=? AND status='publishing'").bind(attempts,next,String(e?.message||e).slice(0,500),Number(row.id)).run();
+      await log(env,"points_redemption_audit_publish_failed","redemption_id="+row.redemption_id+";attempt="+attempts+";error="+String(e?.message||e).slice(0,300)).catch(()=>{});
+    }
+  }
+}
+
 async function processAutomaticChannelMessages(env) {
   const configRaw = await setting(env, "auto_channel_config", "");
   const config = parseAutoChannelConfig(configRaw);
@@ -9157,6 +9180,13 @@ async function handleCallback(env, c, publicOrigin) {
   }
 
 
+  if(data==="adm_redemption_channel"){
+    if(!admin)return;
+    const current=String(await setting(env,"points_redemption_channel","")||"").trim();
+    await setState(env,id,"admin_redemption_channel_target",{});
+    await edit(env,chat,messageId,"🧾 <b>إعداد قناة سجلات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\nأرسل معرف القناة بالشكل <code>@ChannelName</code> أو رقمها بالشكل <code>-100...</code>.\n\nيجب إضافة البوت إلى القناة <b>كمشرف</b> ومنحه صلاحية نشر الرسائل والصور.\n\nالقناة الحالية: "+(current?"<code>"+esc(current)+"</code>":"غير محددة")+"\nلإلغاء الربط أرسل الرمز: <code>—</code>",{inline_keyboard:[[{text:"⬅️ رجوع إلى إعدادات البوت",callback_data:"adm_section_settings"}],[{text:"❌ إلغاء",callback_data:"adm_panel"}]]});return;
+  }
+
   if(data==="adm_points_promo_create"){
     if(!admin)return;
     const draft={step:"code",code:"",reward_points:null,max_uses:null};
@@ -12813,6 +12843,7 @@ export default {
         await syncSafe(env, false);
         await processBroadcastJobs(env, BROADCAST_MAX_MS);
         await processRaffleDeadlineAnnouncements(env);
+        await processPointsRedemptionAudit(env);
         await processAutomaticChannelMessages(env);
       } catch (e) {
         console.error("scheduled error", e);
