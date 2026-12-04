@@ -7790,7 +7790,7 @@ async function handleCallback(env, c, publicOrigin) {
     if(!m){await edit(env,chat,messageId,"⚠️ الوسيلة غير متاحة. ابدأ من جديد.");return;}
     const price=await pointsPrice(env),minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
     await setState(env,id,"points_redeem_amount",{payout_method_id:m.id,payout_method_key:m.method_key,payout_method_name:m.display_name,payout_method_instructions:m.instructions||""});
-    await edit(env,chat,messageId,"💸 <b>استبدال النقاط</b>\nالوسيلة: <b>"+esc(m.display_name)+"</b>\nالسعر: "+كل "+fmt(price.syp)+" ل.س = "+fmt(price.points)+" نقطة\nالحد الأدنى: "+fmt(minimum)+(maximum>0?"\nالحد الأعلى: "+fmt(maximum):"")+"\nأرسل عدد النقاط:",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return;
+    await edit(env,chat,messageId,"💸 <b>استبدال النقاط</b>\nالوسيلة: <b>"+esc(m.display_name)+"</b>\nالسعر: كل "+fmt(price.syp)+" ل.س = "+fmt(price.points)+" نقطة\nالحد الأدنى: "+fmt(minimum)+(maximum>0?"\nالحد الأعلى: "+fmt(maximum):"")+"\nأرسل عدد النقاط:",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return;
   }
   if(data==="points_redeem_confirm"){
     const st=await getState(env,id),d=st?.data||{};
