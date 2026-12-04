@@ -2850,10 +2850,8 @@ async function checkForceSub(env, userId, admin) {
   if (admin || (await setting(env, "force_sub_enabled", "0")) !== "1") return { ok: true };
   const channels = (await getForceSubChannels(env)).filter(x => x.enabled);
   if (!channels.length) return { ok: true };
-  const cacheKey = String(userId) + ":" + channels.map(x => x.id).join(",");
-  const cached = FORCE_SUB_MEMBER_CACHE.get(cacheKey);
-  if (cached && cached > Date.now()) return { ok: true };
-  FORCE_SUB_MEMBER_CACHE.delete(cacheKey);
+  // Always verify every enabled channel against Telegram.
+  // This prevents an old in-memory success cache from bypassing newly enforced subscriptions.
   const results = await Promise.all(channels.map(async channel => {
     try {
       const member = await tg(env, "getChatMember", { chat_id: channel.id, user_id: Number(userId) });
@@ -2865,12 +2863,6 @@ async function checkForceSub(env, userId, admin) {
   }));
   const missing = results.filter(x => !x.ok).map(x => x.channel);
   if (missing.length) return { ok: false, channels: missing, verificationError: results.some(x => x.error) };
-  FORCE_SUB_MEMBER_CACHE.set(cacheKey, Date.now() + 30000);
-  if (FORCE_SUB_MEMBER_CACHE.size > 5000) {
-    const cutoff = Date.now();
-    for (const [key, expires] of FORCE_SUB_MEMBER_CACHE) if (expires <= cutoff) FORCE_SUB_MEMBER_CACHE.delete(key);
-    if (FORCE_SUB_MEMBER_CACHE.size > 5000) FORCE_SUB_MEMBER_CACHE.clear();
-  }
   return { ok: true };
 }
 
@@ -5796,10 +5788,31 @@ async function processAdDecision(env, reqId, action) {
 
 async function handleMessageState(env, chat, id, m, text, lang, admin) {
   const st = await getState(env, id);
-  if (!st) return false;
-  if(st.state==="points_redemption_proof"){
-    if(!Array.isArray(m.photo)||!m.photo.length){await send(env,chat,"📸 أرسل صورة إشعار الاستلام كصورة عبر تيليجرام. المهلة 10 دقائق من وقت تأكيد التحويل.");return true;}
-    const d=st.data||{},rid=Number(d.redemption_id),proof=String(m.photo[m.photo.length-1]?.file_id||"");
+  const hasPhoto = Array.isArray(m.photo) && m.photo.length > 0;
+  let proofData = st?.state === "points_redemption_proof" ? (st.data || {}) : null;
+
+  // Recover the proof request from its durable audit row if the temporary user state
+  // was cleared or overwritten before the customer sent the Telegram photo.
+  if (hasPhoto && !proofData) {
+    const waiting = await database(env).prepare(
+      "SELECT redemption_id FROM points_redemption_audit WHERE telegram_id=? AND status='waiting_proof' AND proof_deadline>? ORDER BY id DESC LIMIT 1"
+    ).bind(String(id), now()).first();
+    if (waiting) {
+      proofData = { redemption_id: Number(waiting.redemption_id) };
+      await log(env, "points_redemption_proof_state_recovered", "redemption_id=" + waiting.redemption_id + ";user=" + id).catch(() => {});
+    }
+  }
+
+  if (proofData) {
+    if (!hasPhoto) {
+      await send(env, chat, "📸 أرسل صورة إشعار الاستلام كصورة عبر تيليجرام. المهلة 10 دقائق من وقت تأكيد التحويل.");
+      return true;
+    }
+    const rid=Number(proofData.redemption_id),proof=String(m.photo[m.photo.length-1]?.file_id||"");
+    if (!Number.isSafeInteger(rid) || rid <= 0 || !proof) {
+      await send(env, chat, "⚠️ تعذر قراءة الصورة. أعد إرسالها من المعرض كصورة.");
+      return true;
+    }
     const audit=await database(env).prepare("SELECT status,proof_deadline FROM points_redemption_audit WHERE redemption_id=? AND telegram_id=?").bind(rid,String(id)).first();
     if(!audit||audit.status!=="waiting_proof"||Date.parse(audit.proof_deadline)<=Date.now()){
       await clearState(env,id);await send(env,chat,"⏳ انتهت مهلة إرسال الصورة. سيُنشر سجل العملية تلقائياً دون صورة.");return true;
@@ -5808,6 +5821,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if(Number(saved?.meta?.changes||0)!==1){await clearState(env,id);await send(env,chat,"⏳ انتهت مهلة إرسال الصورة. سيُنشر سجل العملية دون صورة.");return true;}
     await clearState(env,id);await send(env,chat,"✅ تم استلام صورة إشعارك وربطها بطلب الاستبدال #"+rid+". ستُنشر مع سجل العملية في القناة الرسمية.");return true;
   }
+  if (!st) return false;
   if(admin&&text&&st.state==="admin_redemption_channel_target"){
     const value=String(text).trim(),target=value==="—"?"":value;
     if(target&&!(/^@[A-Za-z0-9_]{5,32}$/.test(target)||/^-100\d{6,}$/.test(target))){await send(env,chat,"⚠️ معرف القناة غير صالح. أرسل @username أو رقم القناة -100...");return true;}
@@ -10872,6 +10886,13 @@ async function handleUpdate(env, request, ctx) {
       else await handleTelegram(env, update);
     } catch (e) {
       console.error("Telegram update failed", e);
+      if (Array.isArray(update?.message?.photo) && update.message.photo.length && update.message.chat?.id) {
+        try {
+          await send(env, update.message.chat.id, "⚠️ تعذر حفظ صورة إشعار الاستلام بسبب خطأ مؤقت. لم يتم إلغاء العملية؛ يرجى إعادة إرسال الصورة الآن أو التواصل مع الدعم إذا استمرت المشكلة.");
+        } catch (notifyError) {
+          console.error("Could not notify user about photo processing failure", notifyError?.message || notifyError);
+        }
+      }
     }
   })();
 
