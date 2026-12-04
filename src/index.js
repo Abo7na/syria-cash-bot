@@ -2913,6 +2913,7 @@ async function adminKeyboard(env) {
       [{ text: "🎟 إدارة المسابقات", callback_data: "adm_section_raffles" }],
       [{ text: "🎁 مطالبات وتسليم الجوائز", callback_data: "adm_prize_claims" }],
       [{ text: "🔐 مخزون الأكواد الرقمية", callback_data: "adm_digital_inventory" }],
+      [{ text: "📢 الرسائل التلقائية للقناة", url: "https://syria-cash-v4.abo7na2002.workers.dev/admin-panel" }],
       [{ text: "🗑️ تصفير بيانات البوت", callback_data: "adm_section_data" }],
       [
         { text: "🏠 القائمة الرئيسية", callback_data: "home" }
