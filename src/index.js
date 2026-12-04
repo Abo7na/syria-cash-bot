@@ -2487,8 +2487,21 @@ function removeRepeatedShareLinks(text, urls) {
 async function bulletinShareText(env, html) {
   const bot = await botLink(env);
   const { url: channel } = await getChannelTarget(env);
-  const plain = removeRepeatedShareLinks(htmlToShareText(html), [bot, channel]);
-  return `${plain}\n\n📲 Syria Cash\n🤖 البوت: ${bot}\n📢 القناة: ${channel}`;
+
+  const plain = removeRepeatedShareLinks(
+    htmlToShareText(html),
+    [bot, channel]
+  );
+
+  const cleanLines = plain
+    .split("\n")
+    .filter(line => !/^(?:🤖\s*البوت|📢\s*القناة)\s*:/u.test(line.trim()));
+
+  const footer = ["📲 Syria Cash"];
+  if (bot) footer.push(`🤖 البوت: ${bot}`);
+  if (channel) footer.push(`📢 القناة: ${channel}`);
+
+  return `${cleanLines.join("\n").trim()}\n\n${footer.join("\n")}`.trim();
 }
 
 
@@ -2639,14 +2652,26 @@ async function processAutomaticChannelMessages(env) {
       const finalMessage = await automaticChannelRatesFooter(env);
       const bot = await botLink(env);
       const { url: channelUrl } = await getChannelTarget(env);
+
+      const textLinks = [];
+      if (bot) textLinks.push(`🤖 البوت: <a href="${esc(bot)}">افتح البوت</a>`);
+      if (channelUrl) textLinks.push(`📢 القناة: <a href="${esc(channelUrl)}">القناة الرسمية</a>`);
+
+      const bulletinMessage = textLinks.length
+        ? `${finalMessage}\n\n${textLinks.join("\n")}`
+        : finalMessage;
+
+      const shareText = await bulletinShareText(env, bulletinMessage);
+      const shareLink = await createWhatsAppShareLink(
+        env,
+        "https://syria-cash-v4.workers.dev",
+        shareText
+      );
       const keyboardRows = [];
 
       if (bot) keyboardRows.push([{ text: "🧮 حاسبة العملات", url: bot + "?start=calc" }]);
 
-      const linksRow = [];
-      if (bot) linksRow.push({ text: "🤖 افتح البوت", url: bot });
-      if (channelUrl) linksRow.push({ text: "📢 القناة الرسمية", url: channelUrl });
-      if (linksRow.length) keyboardRows.push(linksRow);
+      keyboardRows.push([{ text: "📲 نشر عبر واتساب", url: shareLink }]);
 
       const buttonText = String(slot.buttonText || "").trim();
       const buttonUrl = String(slot.buttonUrl || "").trim();
@@ -2654,8 +2679,8 @@ async function processAutomaticChannelMessages(env) {
 
       const keyboard = keyboardRows.length ? { inline_keyboard: keyboardRows } : null;
       const photo = String(slot.photo || "").trim();
-      if (photo) await sendPhotoMsg(env, target, photo, finalMessage, keyboard);
-      else await send(env, target, finalMessage, keyboard);
+      if (photo) await sendPhotoMsg(env, target, photo, bulletinMessage, keyboard);
+      else await send(env, target, bulletinMessage, keyboard);
 
       const completedState = JSON.parse(JSON.stringify(state));
       completedState[dayStateKey][slotId] = { status: "sent", at: now() };
