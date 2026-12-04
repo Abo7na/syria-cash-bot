@@ -3767,6 +3767,7 @@ async function adminSectionKeyboard(env, section) {
       [{ text: maint ? "🟢 إيقاف الصيانة" : "🔴 تشغيل الصيانة", callback_data: "adm_maint_toggle" }, { text: "✏️ رسالة الصيانة", callback_data: "adm_maint_msg" }],
       [{ text: showMenu ? "🙈 إخفاء قائمة المستخدم" : "👁 إظهار قائمة المستخدم", callback_data: "adm_menu_toggle" }, { text: "🎛 تفعيل/تعطيل الأزرار", callback_data: "adm_features" }],
       [{ text: "👁️‍🗨️ إظهار وإخفاء أقسام المستخدم", callback_data: "adm_user_ui" }],
+      [{ text: "🧾 قناة سجلات استبدال النقاط", callback_data: "adm_redemption_channel" }],
     ],
     data: [
       [{ text: "🔴 تصفير شامل", callback_data: "adm_reset_db_confirm" }],
@@ -5772,6 +5773,23 @@ async function processAdDecision(env, reqId, action) {
 async function handleMessageState(env, chat, id, m, text, lang, admin) {
   const st = await getState(env, id);
   if (!st) return false;
+  if(st.state==="points_redemption_proof"){
+    if(!Array.isArray(m.photo)||!m.photo.length){await send(env,chat,"📸 أرسل صورة إشعار الاستلام كصورة عبر تيليجرام. المهلة 10 دقائق من وقت تأكيد التحويل.");return true;}
+    const d=st.data||{},rid=Number(d.redemption_id),proof=String(m.photo[m.photo.length-1]?.file_id||"");
+    const audit=await database(env).prepare("SELECT status,proof_deadline FROM points_redemption_audit WHERE redemption_id=? AND telegram_id=?").bind(rid,String(id)).first();
+    if(!audit||audit.status!=="waiting_proof"||Date.parse(audit.proof_deadline)<=Date.now()){
+      await clearState(env,id);await send(env,chat,"⏳ انتهت مهلة إرسال الصورة. سيُنشر سجل العملية تلقائياً دون صورة.");return true;
+    }
+    const saved=await database(env).prepare("UPDATE points_redemption_audit SET proof_file_id=?,status='pending_publish',next_attempt_at='',last_error='' WHERE redemption_id=? AND telegram_id=? AND status='waiting_proof' AND proof_deadline>?").bind(proof,rid,String(id),now()).run();
+    if(Number(saved?.meta?.changes||0)!==1){await clearState(env,id);await send(env,chat,"⏳ انتهت مهلة إرسال الصورة. سيُنشر سجل العملية دون صورة.");return true;}
+    await clearState(env,id);await send(env,chat,"✅ تم استلام صورة إشعارك وربطها بطلب الاستبدال #"+rid+". ستُنشر مع سجل العملية في القناة الرسمية.");return true;
+  }
+  if(admin&&text&&st.state==="admin_redemption_channel_target"){
+    const value=String(text).trim(),target=value==="—"?"":value;
+    if(target&&!(/^@[A-Za-z0-9_]{5,32}$/.test(target)||/^-100\\d{6,}$/.test(target))){await send(env,chat,"⚠️ معرف القناة غير صالح. أرسل @username أو رقم القناة -100...");return true;}
+    await putSetting(env,"points_redemption_channel",target);await clearState(env,id);await log(env,"points_redemption_channel_updated","admin="+id+";configured="+(target?"1":"0"));
+    await send(env,chat,"✅ تم حفظ إعداد قناة سجلات الاستبدال."+(target?"\nالقناة: <code>"+esc(target)+"</code>":"\nتم إلغاء ربط القناة."),{inline_keyboard:[[{text:"⬅️ إعدادات البوت",callback_data:"adm_section_settings"}]]});return true;
+  }
   if(admin&&text&&st.state==="admin_auto_channel_target"){
     const value=String(text).trim(),cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config","")),target=value==="—"?"":value;
     if(target&&!(/^@[A-Za-z0-9_]{5,32}$/.test(target)||/^-100\\d{6,}$/.test(target))){await send(env,chat,"⚠️ معرف القناة غير صالح. أرسل @username أو رقم -100...");return true;}
