@@ -11322,7 +11322,7 @@ function renderAutoSlots() {
       <b>موعد الرسالة #\${index + 1}</b>
       <div class="grid">
         <label><input class="am-active" type="checkbox" style="width:auto" \${slot.enabled ? "checked" : ""}> تفعيل هذا الموعد</label>
-        <label>وقت النشر (دمشق)<input class="am-time" type="time" step="600" value="\${escHtml(slot.time || "10:00")}"></label>
+        <label>وقت النشر (دمشق)<input class="am-time" type="time" step="60" value="\${escHtml(slot.time || "10:00")}"></label>
       </div>
       <label>نوع الرسالة<select class="am-mode"><option value="fixed" \${slot.mode !== "rotate" ? "selected" : ""}>رسالة ثابتة</option><option value="rotate" \${slot.mode === "rotate" ? "selected" : ""}>اختيار عشوائي من رسائل بديلة</option></select></label>
       <label>نص الرسالة الثابتة (يدعم HTML في Telegram)<textarea class="am-text" rows="3" maxlength="4000">\${escHtml(slot.text || "")}</textarea></label>
