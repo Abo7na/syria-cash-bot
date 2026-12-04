@@ -2506,6 +2506,33 @@ function parseAutoChannelConfig(raw) {
   } catch { return fallback; }
 }
 
+async function autoChannelTelegramView(env) {
+  const config = parseAutoChannelConfig(await setting(env, "auto_channel_config", ""));
+  const sentRaw = await setting(env, "auto_channel_sent", "{}");
+  let sent = {}; try { sent = JSON.parse(sentRaw || "{}"); } catch {}
+  const today = syriaClockParts().day, status = sent?.[today] || {};
+  const target = config.target || (await getChannelTarget(env)).ch || "غير محددة";
+  const active = config.slots.filter(x => x?.enabled).length;
+  const rows = [
+    [{text:config.enabled?"🟢 إيقاف النشر التلقائي":"🔴 تفعيل النشر التلقائي",callback_data:"adm_auto_toggle"}],
+    [{text:"➖",callback_data:"adm_auto_count_dec"},{text:"عدد الرسائل: "+config.dailyCount,callback_data:"adm_auto_refresh"},{text:"➕",callback_data:"adm_auto_count_inc"}],
+    [{text:"📢 تغيير القناة",callback_data:"adm_auto_target"}],
+    [{text:"➕ إضافة رسالة وموعد",callback_data:"adm_auto_add"}]
+  ];
+  for (const slot of config.slots.slice(0,10)) rows.push([{text:(slot.enabled?"⏸ ":"▶️ ")+slot.time+" — "+(status[slot.id]?.status==="sent"?"أُرسلت اليوم":status[slot.id]?.status==="failed"?"فشل الإرسال":slot.enabled?"مفعّلة":"متوقفة"),callback_data:"adm_auto_slot_"+slot.id}]);
+  rows.push([{text:"⬅️ لوحة الإدارة",callback_data:"adm_panel"}]);
+  const details=config.slots.length?config.slots.map(x=>"• "+esc(x.time)+" — "+(x.enabled?"مفعّل":"متوقف")+(status[x.id]?.status==="sent"?" (أُرسل اليوم)":status[x.id]?.status==="failed"?" (فشل)":"")).join("\n"):"لا توجد مواعيد.";
+  return {text:"📢 <b>الرسائل التلقائية للقناة</b>\n━━━━━━━━━━━━━━━━━━\nالحالة: <b>"+(config.enabled?"مفعّل":"متوقف")+"</b>\nالعدد اليومي: <b>"+config.dailyCount+"</b>\nالمواعيد المفعّلة: <b>"+active+"</b>\nالقناة: <code>"+esc(target)+"</code>\nالتاريخ: "+today+"\n\n<b>المواعيد:</b>\n"+details+"\n\nتوقيت دمشق، والدقائق بفواصل 10 دقائق.",keyboard:{inline_keyboard:rows}};
+}
+async function saveAutoChannelTelegramConfig(env, config, adminId) {
+  const active=config.slots.filter(x=>x?.enabled).length;
+  if(config.enabled&&(config.dailyCount<1||config.dailyCount>active))return {ok:false,error:"لا يمكن التفعيل: عدد الرسائل اليومية يجب ألا يتجاوز عدد المواعيد المفعّلة."};
+  if(config.dailyCount<0||config.dailyCount>10||config.slots.length>10)return {ok:false,error:"القيم خارج الحدود المسموحة (0–10)."};
+  await putSetting(env,"auto_channel_config",JSON.stringify(config));
+  await log(env,"auto_channel_config_telegram","admin="+adminId+";enabled="+(config.enabled?"1":"0")+";daily_count="+config.dailyCount);
+  return {ok:true};
+}
+
 function syriaClockParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: SYRIA_TZ, year: "numeric", month: "2-digit", day: "2-digit",
@@ -2913,7 +2940,7 @@ async function adminKeyboard(env) {
       [{ text: "🎟 إدارة المسابقات", callback_data: "adm_section_raffles" }],
       [{ text: "🎁 مطالبات وتسليم الجوائز", callback_data: "adm_prize_claims" }],
       [{ text: "🔐 مخزون الأكواد الرقمية", callback_data: "adm_digital_inventory" }],
-      [{ text: "📢 الرسائل التلقائية للقناة", url: "https://syria-cash-v4.abo7na2002.workers.dev/admin-panel" }],
+      [{ text: "📢 الرسائل التلقائية للقناة", callback_data: "adm_auto_messages" }],
       [{ text: "🗑️ تصفير بيانات البوت", callback_data: "adm_section_data" }],
       [
         { text: "🏠 القائمة الرئيسية", callback_data: "home" }
@@ -5593,6 +5620,20 @@ async function processAdDecision(env, reqId, action) {
 async function handleMessageState(env, chat, id, m, text, lang, admin) {
   const st = await getState(env, id);
   if (!st) return false;
+  if(admin&&text&&["admin_auto_channel_target","admin_auto_channel_add","admin_auto_channel_edit"].includes(st.state)){
+    const value=String(text).trim();
+    if(st.state==="admin_auto_channel_target"){
+      const cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));const target=value==="—"?"":value;
+      if(target&&!(/^@[A-Za-z0-9_]{5,32}$/.test(target)||/^-100\d{6,}$/.test(target))){await send(env,chat,"⚠️ معرف القناة غير صالح. أرسل @username أو رقم -100...");return true;}
+      cfg.target=target;await putSetting(env,"auto_channel_config",JSON.stringify(cfg));await log(env,"auto_channel_target_telegram","admin="+id);await clearState(env,id);const v=await autoChannelTelegramView(env);await send(env,chat,"✅ تم حفظ القناة.\n\n"+v.text,v.keyboard);return true;
+    }
+    const parts=value.split("|"),time=normalizeDigits(String(parts.shift()||"").trim()),body=parts.join("|").trim();
+    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)||Number(time.slice(3,5))%10!==0||!body||body.length>MAX_BROADCAST_CHARS){await send(env,chat,"⚠️ التنسيق غير صحيح. أرسل HH:MM | نص الرسالة، والدقائق بفواصل 10 دقائق، والنص حتى 4000 حرف.");return true;}
+    const cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));
+    if(st.state==="admin_auto_channel_add"){if(cfg.slots.length>=10){await clearState(env,id);await send(env,chat,"⚠️ الحد الأقصى 10 مواعيد.");return true;}cfg.slots.push({id:"tg_"+Date.now().toString(36),enabled:true,time,mode:"fixed",text:body,photo:"",buttonText:"",buttonUrl:"",variants:[]});}
+    else{const slot=cfg.slots.find(x=>String(x.id)===String(st.data?.slot_id));if(!slot){await clearState(env,id);await send(env,chat,"⚠️ الموعد غير موجود.");return true;}slot.time=time;slot.text=body;slot.mode="fixed";slot.variants=[];}
+    const saved=await saveAutoChannelTelegramConfig(env,cfg,id);if(!saved.ok){await send(env,chat,"⚠️ "+esc(saved.error));return true;}await clearState(env,id);const v=await autoChannelTelegramView(env);await send(env,chat,"✅ تم حفظ الرسالة والموعد.\n\n"+v.text,v.keyboard);return true;
+  }
 
 
   if((st.state==="admin_raffle_create"||st.state==="admin_raffle_prize")&&admin&&text){
@@ -9526,6 +9567,33 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
       await edit(env,chat,messageId,"✅ تم نشر الإعلان. المبيعات ما زالت مغلقة حتى اكتمال نظام الشراء وتفعيله لاحقاً.\n\n"+updated.text,updated.keyboard);
     }catch(e){await database(env).prepare("UPDATE raffles SET announcement_status='failed' WHERE id=? AND status='draft'").bind(rid).run().catch(()=>{});await log(env,"raffle_announcement_failed","raffle_id="+rid+";admin="+id+";error="+String(e?.message||e).slice(0,200)).catch(()=>{});await edit(env,chat,messageId,"⚠️ تعذّر تأكيد النشر. راجع القناة قبل إعادة المحاولة لتجنب التكرار.\n"+esc(String(e?.message||e).slice(0,200)),v.keyboard);}
     return;
+  }
+
+  if (data === "adm_auto_messages" || data === "adm_auto_refresh") {
+    if(!admin)return; await clearState(env,id); const v=await autoChannelTelegramView(env); await edit(env,chat,messageId,v.text,v.keyboard); return;
+  }
+  if (["adm_auto_toggle","adm_auto_count_inc","adm_auto_count_dec"].includes(data)) {
+    if(!admin)return; const cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));
+    if(data==="adm_auto_toggle")cfg.enabled=!cfg.enabled;
+    if(data==="adm_auto_count_inc")cfg.dailyCount=Math.min(10,cfg.dailyCount+1);
+    if(data==="adm_auto_count_dec")cfg.dailyCount=Math.max(0,cfg.dailyCount-1);
+    const saved=await saveAutoChannelTelegramConfig(env,cfg,id);
+    if(!saved.ok){await edit(env,chat,messageId,"⚠️ "+esc(saved.error),{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}
+    const v=await autoChannelTelegramView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;
+  }
+  if(data==="adm_auto_target"||data==="adm_auto_add"){
+    if(!admin)return;
+    if(data==="adm_auto_target"){await setState(env,id,"admin_auto_channel_target");await edit(env,chat,messageId,"📢 أرسل معرف القناة @username أو رقم -100... وأرسل — لاستخدام القناة الافتراضية.",{inline_keyboard:[[{text:"⬅️ إلغاء",callback_data:"adm_auto_messages"}]]});}
+    else {const cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));if(cfg.slots.length>=10){await edit(env,chat,messageId,"⚠️ الحد الأقصى 10 مواعيد.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}await setState(env,id,"admin_auto_channel_add");await edit(env,chat,messageId,"➕ أرسل: <code>HH:MM | نص الرسالة</code>\nمثال: <code>10:00 | صباح الخير من سوريا كاش</code>\nالدقائق بفواصل 10 دقائق.",{inline_keyboard:[[{text:"⬅️ إلغاء",callback_data:"adm_auto_messages"}]]});}
+    return;
+  }
+  const slotPick=data.match(/^adm_auto_slot_([A-Za-z0-9_-]{1,40})$/);
+  if(slotPick){if(!admin)return;const cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));const slot=cfg.slots.find(x=>String(x.id)===slotPick[1]);if(!slot){await edit(env,chat,messageId,"⚠️ الموعد غير موجود.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}await edit(env,chat,messageId,"📝 <b>"+esc(slot.time)+"</b>\n"+esc(slot.text||"بدون نص"),{inline_keyboard:[[{text:slot.enabled?"⏸ إيقاف الموعد":"▶️ تفعيل الموعد",callback_data:"adm_auto_slot_toggle_"+slot.id}],[{text:"✏️ تعديل الوقت والرسالة",callback_data:"adm_auto_slot_edit_"+slot.id}],[{text:"🗑 حذف الموعد",callback_data:"adm_auto_slot_delete_"+slot.id}],[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}
+  const slotAction=data.match(/^adm_auto_slot_(toggle|edit|delete)_([A-Za-z0-9_-]{1,40})$/);
+  if(slotAction){if(!admin)return;const [,action,sid]=slotAction;const cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));const slot=cfg.slots.find(x=>String(x.id)===sid);if(!slot){await edit(env,chat,messageId,"⚠️ الموعد غير موجود.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}
+    if(action==="toggle"){slot.enabled=!slot.enabled;const saved=await saveAutoChannelTelegramConfig(env,cfg,id);if(!saved.ok){slot.enabled=!slot.enabled;await edit(env,chat,messageId,"⚠️ "+esc(saved.error),{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}const v=await autoChannelTelegramView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
+    if(action==="delete"){cfg.slots=cfg.slots.filter(x=>String(x.id)!==sid);const saved=await saveAutoChannelTelegramConfig(env,cfg,id);if(!saved.ok){await edit(env,chat,messageId,"⚠️ "+esc(saved.error),{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}const v=await autoChannelTelegramView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
+    await setState(env,id,"admin_auto_channel_edit",{slot_id:sid});await edit(env,chat,messageId,"✏️ أرسل: <code>HH:MM | نص الرسالة</code>\nالموعد الحالي: <code>"+esc(slot.time)+"</code>",{inline_keyboard:[[{text:"⬅️ إلغاء",callback_data:"adm_auto_messages"}]]});return;
   }
 
   if (data === "adm_panel") {
