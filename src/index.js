@@ -1,5 +1,5 @@
 const APP = "Syria Cash";
-const VERSION = "8.6.4-auto-channel-messages";
+const VERSION = "8.6.5-auto-channel-minute-precision";
 const DEFAULT_ADMIN_PATH = "/admin-panel";
 const DEFAULT_ADMIN_CMD = "/adminpanel";
 const API = "https://lirascope.syria-cloud.sy/api/v1";
@@ -2514,8 +2514,17 @@ function autoChannelTimePickerView(stage, data = {}) {
     rows.push([{text:"❌ إلغاء",callback_data:"adm_auto_messages"}]);
     return {text:"🕒 <b>اختر ساعة النشر</b>\nالتوقيت المعتمد: سوريا (دمشق)",keyboard:{inline_keyboard:rows}};
   }
-  const hour=String(data.hour||"00").padStart(2,"0"),mins=[0,10,20,30,40,50];
-  return {text:"🕒 <b>اختر دقائق النشر</b>\nالساعة المحددة: <b>"+hour+"</b>\nاختر الدقائق:",keyboard:{inline_keyboard:[mins.slice(0,3).map(m=>({text:hour+":"+String(m).padStart(2,"0"),callback_data:"adm_auto_minute_"+mode+"_"+hour+"_"+String(m).padStart(2,"0")})),mins.slice(3).map(m=>({text:hour+":"+String(m).padStart(2,"0"),callback_data:"adm_auto_minute_"+mode+"_"+hour+"_"+String(m).padStart(2,"0")})),[{text:"⬅️ تغيير الساعة",callback_data:"adm_auto_time_back_"+mode}],[{text:"❌ إلغاء",callback_data:"adm_auto_messages"}]]}};
+  const hour=String(data.hour||"00").padStart(2,"0");
+  const minuteRows=[];
+  for(let m=0;m<60;m+=10){
+    minuteRows.push(Array.from({length:10},(_,j)=>{
+      const minute=m+j,mm=String(minute).padStart(2,"0");
+      return {text:hour+":"+mm,callback_data:"adm_auto_minute_"+mode+"_"+hour+"_"+mm};
+    }));
+  }
+  minuteRows.push([{text:"⬅️ تغيير الساعة",callback_data:"adm_auto_time_back_"+mode}]);
+  minuteRows.push([{text:"❌ إلغاء",callback_data:"adm_auto_messages"}]);
+  return {text:"🕒 <b>اختر دقائق النشر</b>\nالساعة المحددة: <b>"+hour+"</b>\nاختر دقيقة من 00 إلى 59:",keyboard:{inline_keyboard:minuteRows}};
 }
 
 async function autoChannelTelegramView(env) {
@@ -2534,7 +2543,7 @@ async function autoChannelTelegramView(env) {
   for (const slot of config.slots.slice(0,10)) rows.push([{text:(slot.enabled?"⏸ ":"▶️ ")+slot.time+" — "+(status[slot.id]?.status==="sent"?"أُرسلت اليوم":status[slot.id]?.status==="failed"?"فشل الإرسال":slot.enabled?"مفعّلة":"متوقفة"),callback_data:"adm_auto_slot_"+slot.id}]);
   rows.push([{text:"⬅️ لوحة الإدارة",callback_data:"adm_panel"}]);
   const details=config.slots.length?config.slots.map(x=>"• "+esc(x.time)+" — "+(x.enabled?"مفعّل":"متوقف")+(status[x.id]?.status==="sent"?" (أُرسل اليوم)":status[x.id]?.status==="failed"?" (فشل)":"")).join("\n"):"لا توجد مواعيد.";
-  return {text:"📢 <b>الرسائل التلقائية للقناة</b>\n━━━━━━━━━━━━━━━━━━\nالحالة: <b>"+(config.enabled?"مفعّل":"متوقف")+"</b>\nالعدد اليومي: <b>"+config.dailyCount+"</b>\nالمواعيد المفعّلة: <b>"+active+"</b>\nالقناة: <code>"+esc(target)+"</code>\nالتاريخ: "+today+"\n\n<b>المواعيد:</b>\n"+details+"\n\nتوقيت دمشق، والدقائق بفواصل 10 دقائق.",keyboard:{inline_keyboard:rows}};
+  return {text:"📢 <b>الرسائل التلقائية للقناة</b>\n━━━━━━━━━━━━━━━━━━\nالحالة: <b>"+(config.enabled?"مفعّل":"متوقف")+"</b>\nالعدد اليومي: <b>"+config.dailyCount+"</b>\nالمواعيد المفعّلة: <b>"+active+"</b>\nالقناة: <code>"+esc(target)+"</code>\nالتاريخ: "+today+"\n\n<b>المواعيد:</b>\n"+details+"\n\nتوقيت دمشق، مع إمكانية اختيار أي دقيقة من 00 إلى 59.",keyboard:{inline_keyboard:rows}};
 }
 async function saveAutoChannelTelegramConfig(env, config, adminId) {
   const active=config.slots.filter(x=>x?.enabled).length;
@@ -12217,8 +12226,8 @@ async function handleAdmin(env, request) {
         return json({ ok: false, error: "معرف أحد المواعيد غير صالح أو مكرر." }, 400);
       }
       ids.add(id);
-      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || Number(time.slice(3, 5)) % 10 !== 0) {
-        return json({ ok: false, error: "أوقات النشر يجب أن تكون صحيحة وعلى فواصل 10 دقائق بسبب جدولة Cloudflare الحالية." }, 400);
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+        return json({ ok: false, error: "وقت النشر غير صالح؛ استخدم صيغة HH:MM من 00:00 إلى 23:59." }, 400);
       }
       if (photo && photo.length > 1024) return json({ ok: false, error: "رابط الصورة أو file_id أطول من المسموح." }, 400);
       if (buttonText.length > 64 || buttonUrl.length > 2000) return json({ ok: false, error: "نص زر الرابط أو رابطه أطول من المسموح." }, 400);
