@@ -118,7 +118,24 @@ Security principles:
 - **Proposed fix:** Keep security audit events in a separate append-only store or export them to an external log sink before reset; never delete security events as part of routine operational reset.
 - **Verification:** Run reset in staging and confirm prior security events remain queryable outside the operational database.
 
-## 4. Positive controls observed
+
+### F-10 — Receipt upload endpoints buffer the request body before validating the bearer token
+- **Severity:** Medium (availability / resource-exhaustion risk; subject to Cloudflare platform limits).
+- **Location:** Worker fetch handler, `POST /receipt-download/{token}` and `POST /receipt/{token}` (near lines 12750–12790 in the reviewed revision).
+- **Evidence:** Both routes call `request.arrayBuffer()` before checking whether the token exists and is valid. They rely first on the optional `Content-Length` header and only check the actual byte length after the complete body has been buffered.
+- **Impact:** An unauthenticated caller can send a large body with a syntactically valid but nonexistent token (or omit/understate Content-Length), forcing unnecessary body buffering before the request is rejected. Platform request limits reduce but do not eliminate avoidable resource consumption.
+- **Proposed fix:** Validate token existence/expiry and request method before reading the body; enforce a streaming byte limit that cancels immediately once 1.5 MB is exceeded; reject unexpected transfer/content encodings; apply edge rate limits to receipt routes.
+- **Verification:** Send missing/invalid/expired tokens with absent, false, and oversized Content-Length headers; confirm the body is not consumed for invalid tokens and streaming stops immediately over the limit.
+
+## 4.1. Additional static scan notes
+
+- No literal Telegram bot token pattern or obvious long hard-coded API-key/secret assignment was found in the scanned `src/index.js` text. This does **not** scan Git history, Actions logs, account settings, or Cloudflare secrets.
+- No `eval()` or `new Function()` use was found in the source scan.
+- No wildcard `Access-Control-Allow-Origin: *` declaration was found in the scan.
+- The three template-literal SQL statements containing interpolation were inspected: two interpolate placeholder counts for bound `IN (...)` values; the reset statement interpolates table names from a fixed internal list. Continue to treat this as a regression-sensitive area.
+- Two binary `request.arrayBuffer()` reads were found in the receipt routes and are covered by F-10.
+
+## 5. Positive controls observed
 
 - Telegram webhook checks `X-Telegram-Bot-Api-Secret-Token` against `WEBHOOK_SECRET` using timing-safe comparison before processing updates.
 - Webhook JSON body is read with an explicit size limit.
@@ -135,7 +152,7 @@ Security principles:
 
 These controls are useful but do not replace runtime configuration checks or adversarial tests.
 
-## 5. Full audit checklist
+## 6. Full audit checklist
 
 ### A. Identity and access
 - [ ] Verify Telegram webhook secret is configured, rotated, and never logged.
@@ -200,7 +217,7 @@ These controls are useful but do not replace runtime configuration checks or adv
 - [ ] Prepare a response plan for bot-token leak, admin-key leak, GitHub compromise, D1 corruption, and fraudulent payouts.
 - [ ] Document emergency disable switches for payouts, games, referrals, and admin access.
 
-## 6. Remediation workflow
+## 7. Remediation workflow
 
 For every finding:
 1. Record exact file/function/line and a minimal reproduction.
@@ -213,7 +230,7 @@ For every finding:
 8. Obtain approval before production deployment.
 9. Record commit, test evidence, deployment version, and rollback plan here.
 
-## 7. Current status
+## 8. Current status
 
 - [x] Create central security review tracker.
 - [x] Initial static review of key source/configuration areas.
