@@ -2587,10 +2587,8 @@ async function automaticChannelRatesFooter(env) {
   out += "🟢 سعر المبيع: <b>" + fmt(usd.sell) + "</b> ل.س\n";
   out += "🔴 سعر الشراء: <b>" + fmt(usd.buy) + "</b> ل.س\n";
   if (central > 0) out += "🏛 السعر الرسمي التقريبي: <b>" + fmt(central) + "</b> ل.س\n";
-  out += "🇸🇾 العملة المقابلة: الليرة السورية (SYP)\n";
   out += "━━━━━━━━━━━━━━━━━━\n";
-  out += "🕒 آخر تحديث للأسعار: <b>" + esc(fmtSyriaTime(updatedAt)) + "</b>\n";
-  out += "📌 الأسعار وفق آخر بيانات محفوظة في سوريا كاش.";
+  out += "🕒 آخر تحديث: <b>" + esc(fmtSyriaTime(updatedAt)) + "</b>";
   return safeHtmlSlice(out, 4050);
 }
 
@@ -2639,11 +2637,22 @@ async function processAutomaticChannelMessages(env) {
 
     try {
       const finalMessage = await automaticChannelRatesFooter(env);
+      const bot = await botLink(env);
+      const { url: channelUrl } = await getChannelTarget(env);
+      const keyboardRows = [];
+
+      if (bot) keyboardRows.push([{ text: "🧮 حاسبة العملات", url: bot + "?start=calc" }]);
+
+      const linksRow = [];
+      if (bot) linksRow.push({ text: "🤖 افتح البوت", url: bot });
+      if (channelUrl) linksRow.push({ text: "📢 القناة الرسمية", url: channelUrl });
+      if (linksRow.length) keyboardRows.push(linksRow);
+
       const buttonText = String(slot.buttonText || "").trim();
       const buttonUrl = String(slot.buttonUrl || "").trim();
-      const keyboard = buttonText && buttonUrl
-        ? { inline_keyboard: [[{ text: buttonText, url: buttonUrl }]] }
-        : null;
+      if (buttonText && buttonUrl) keyboardRows.push([{ text: buttonText, url: buttonUrl }]);
+
+      const keyboard = keyboardRows.length ? { inline_keyboard: keyboardRows } : null;
       const photo = String(slot.photo || "").trim();
       if (photo) await sendPhotoMsg(env, target, photo, finalMessage, keyboard);
       else await send(env, target, finalMessage, keyboard);
@@ -7384,6 +7393,7 @@ async function handleTelegram(env, update) {
   const startMatch = isStartCommand
     ? txt.match(/^\/start(?:@\w+)?(?:\s+ref_(\d{1,20}))?$/)
     : null;
+  const startCalc = isStartCommand && /^\/start(?:@\w+)?\s+calc$/.test(txt);
   const startExistingUser = isStartCommand
     ? await database(env).prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(String(id)).first()
     : null;
@@ -7403,7 +7413,18 @@ async function handleTelegram(env, update) {
 
   if (isStartCommand) {
     await clearState(env, id);
-    await showHome(env, chat, lang);
+    if (startCalc) {
+      await setState(env, id, "currency_amount");
+      await send(
+        env, chat,
+        lang === "en"
+          ? "🧮 <b>Currency Calculator</b>\nSend the amount to convert:"
+          : "🧮 <b>حاسبة العملات</b>\nأرسل المبلغ الذي تريد تحويله:",
+        actionBar(lang, { back: "hub_calculators", cancel: true, includeHome: true })
+      );
+    } else {
+      await showHome(env, chat, lang);
+    }
     return;
   }
 
