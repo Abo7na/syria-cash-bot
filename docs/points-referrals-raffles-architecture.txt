@@ -1179,6 +1179,9 @@ ADDITIONAL APPROVED REQUIREMENTS — MULTI-CHANNEL FORCED SUBSCRIPTION
   required channels from both Telegram administration and the web
   administration panel. The UI displays each channel's title/identifier,
   public or private join URL, and enabled state.
+- Enforce a practical maximum of 20 configured channels to bound Telegram API
+  calls; cache successful membership checks briefly in Worker memory, keyed by
+  user and active channel list, and recheck when the configuration changes.
 - Support public channels by @username or numeric chat ID, and private
   channels by numeric chat ID plus a valid invite URL. Validate non-empty
   identifiers and safe Telegram HTTPS invite/public URLs before saving.
@@ -1257,3 +1260,17 @@ IMPLEMENTATION STATUS NOTE — 2026-12-04
 - Requirements recorded on the feature/multi-channel-force-sub-redemption-feed
   branch for implementation and review.
 - No production D1 data or balances are modified by this architecture update.
+
+
+IMPLEMENTATION PROGRESS — 2026-12-04
+- Multi-channel forced subscription is implemented on the feature branch:
+  versioned JSON list in the existing settings table, backward-compatible
+  fallback to the legacy single channel, up to 20 channels, public/private
+  Telegram identifiers and invite links, Telegram and web admin bulk editors,
+  bot-admin permission validation before saving, all-channel membership
+  checks, and a short in-memory cache for successful checks.
+- No D1 schema migration is required for this feature.
+- Pending validation in Termux: node --check src/index.js and git diff --check.
+- Not merged to main and not deployed to production.
+- Public points-redemption activity publication remains documented only; it
+  has not yet been implemented or deployed.
