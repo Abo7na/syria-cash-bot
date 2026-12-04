@@ -9,4 +9,4 @@ database_name = "syria_cash_v4_db"
 database_id = "11364b9f-18d9-459c-b47d-7d570cdaf585"
 
 [triggers]
-crons = ["*/10 * * * *"]
+crons = ["* * * * *"]
