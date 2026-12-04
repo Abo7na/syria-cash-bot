@@ -2751,15 +2751,15 @@ async function getForceSubChannels(env) {
     try {
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
-      return parsed.slice(0, 20).map(item => {
+      const normalized = parsed.slice(0, 20).map(item => {
         const id = String(item?.id || "").trim(), url = String(item?.url || "").trim();
         const name = String(item?.name || id).trim().slice(0, 80);
         const validId = /^@[A-Za-z0-9_]{5,32}$/.test(id) || /^-100[0-9]{5,16}$/.test(id);
         const validUrl = /^https:\/\/t\.me\/[A-Za-z0-9_+/-]+(?:\?[^\s]*)?$/i.test(url);
         return validId && validUrl ? { id, url, name: name || id, enabled: item?.enabled !== false } : null;
       });
-      if (parsed.length && parsed.some(x => !x)) return [{ id: "__invalid_force_sub_config__", url: CHANNEL_DEFAULT, name: "إعداد القنوات يحتاج مراجعة", enabled: true }];
-      return parsed.filter(Boolean);
+      if (normalized.some(x => !x)) return [{ id: "__invalid_force_sub_config__", url: CHANNEL_DEFAULT, name: "إعداد القنوات يحتاج مراجعة", enabled: true }];
+      return normalized;
     } catch (e) { console.error("Invalid force_sub_channels:", e?.message || e); return [{ id: "__invalid_force_sub_config__", url: CHANNEL_DEFAULT, name: "إعداد القنوات يحتاج مراجعة", enabled: true }]; }
   }
   const id = String(await setting(env, "force_sub_channel", env.CHANNEL_ID || "@DCo_Sy") || "").trim();
