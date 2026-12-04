@@ -8821,38 +8821,16 @@ async function handleCallback(env, c, publicOrigin) {
       return;
     }
     if(next==="1"){
-      let latest={};
-      if(service==="topup"){
-        latest={
-          rate:String(await setting(env,"points_topup_rate_points_per_1000","0")),
-          minimum:String(await setting(env,"points_min_topup_amount","0")),
-          shamLink:String(await setting(env,"sham_cash_link","")||"").trim()
-        };
-        if(latest.rate!==st.data.snapshot?.rate||latest.minimum!==st.data.snapshot?.minimum||
-           latest.shamLink!==st.data.snapshot?.shamLink||
-           !Number.isSafeInteger(Number(latest.rate))||Number(latest.rate)<=0||
-           !Number.isSafeInteger(Number(latest.minimum))||Number(latest.minimum)<=0||!latest.shamLink){
-          await clearState(env,id);
-          await edit(env,chat,messageId,"⚠️ تغيرت إعدادات شحن النقاط أو لم تعد مكتملة. لم يتم التفعيل؛ راجع الإعدادات وابدأ من جديد.",
-            {inline_keyboard:[[ {text:"⚙️ إعدادات شحن النقاط",callback_data:"adm_points_topup_config"} ]]});
-          return;
-        }
-      }else{
-        latest={
-          rate:String(await setting(env,"points_per_currency_unit","0")),
-          minimum:String(await setting(env,"points_min_redemption","0")),
-          maximum:String(await setting(env,"points_max_redemption","0"))
-        };
-        const rate=Number(latest.rate),minimum=Number(latest.minimum),maximum=Number(latest.maximum);
-        if(latest.rate!==st.data.snapshot?.rate||latest.minimum!==st.data.snapshot?.minimum||
-           latest.maximum!==st.data.snapshot?.maximum||!Number.isSafeInteger(rate)||rate<=0||
-           !Number.isSafeInteger(minimum)||minimum<=0||!Number.isSafeInteger(maximum)||maximum<0||
-           (maximum>0&&maximum<minimum)){
-          await clearState(env,id);
-          await edit(env,chat,messageId,"⚠️ تغيرت إعدادات الاستبدال أو لم تعد مكتملة. لم يتم التفعيل؛ راجع الإعدادات وابدأ من جديد.",
-            {inline_keyboard:[[ {text:"⚙️ إعدادات استبدال النقاط",callback_data:"adm_points_redemption_config"} ]]});
-          return;
-        }
+      const price=await pointsPrice(env),minimum=Number(await setting(env,service==="topup"?"points_min_topup_amount":"points_min_redemption","0"));
+      const maximum=service==="redemption"?Number(await setting(env,"points_max_redemption","0")):0;
+      const shamLink=service==="topup"?String(await setting(env,"sham_cash_link","")||"").trim():"";
+      const snap=st.data.snapshot||{};
+      if(!price.valid||String(price.syp)!==snap.price_syp||String(price.points)!==snap.price_points||
+         !Number.isSafeInteger(minimum)||minimum<=0||
+         (service==="redemption"&&(!Number.isSafeInteger(maximum)||maximum<0||(maximum>0&&maximum<minimum)))||
+         (service==="topup"&&!shamLink)){
+        await clearState(env,id);
+        await edit(env,chat,messageId,"⚠️ تغير السعر الموحد أو إعدادات الخدمة منذ بدء المراجعة. لم يتم التفعيل؛ راجع الإعدادات وابدأ مجدداً.",{inline_keyboard:[[ {text:"⬅️ إدارة النقاط",callback_data:"adm_points_home"} ]]});return;
       }
     }
     await putSetting(env,settingKey,next);
