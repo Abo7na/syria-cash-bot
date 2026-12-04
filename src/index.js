@@ -9075,6 +9075,16 @@ async function handleCallback(env, c, publicOrigin) {
         { inline_keyboard: [[{ text: "⬅️ لوحة الإدارة", callback_data: "adm_panel" }]] });
       return;
     }
+    if (cfg.key === "force_sub_enabled" && next === "1") {
+      const channels = await getForceSubChannels(env);
+      const botCheck = await validateForceSubChannelsForBot(env, channels);
+      if (!botCheck.ok) {
+        await clearState(env, id);
+        await edit(env, chat, messageId, "⚠️ " + esc(botCheck.error) + "\nلم يتم تفعيل الاشتراك الإجباري.",
+          { inline_keyboard: [[{ text: "📢 إدارة القنوات", callback_data: "adm_fsub_edit" }], [{ text: "⬅️ إعدادات البوت", callback_data: "adm_section_settings" }]] });
+        return;
+      }
+    }
     await putSetting(env, cfg.key, next);
     await clearState(env, id);
     await log(env, cfg.log, "enabled=" + next + ";admin=" + id);
@@ -12267,6 +12277,11 @@ async function handleAdmin(env, request) {
 
   if (request.method === "POST" && sub === "/fsub/toggle") {
     const next = (await setting(env, "force_sub_enabled", "0")) === "1" ? "0" : "1";
+    if (next === "1") {
+      const channels = await getForceSubChannels(env);
+      const botCheck = await validateForceSubChannelsForBot(env, channels);
+      if (!botCheck.ok) return json({ ok: false, error: botCheck.error }, 400);
+    }
     await putSetting(env, "force_sub_enabled", next);
     await log(env, "fsub_toggle_web", `enabled=${next}`);
     return json({ ok: true, force_sub_enabled: next });
