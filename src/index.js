@@ -2525,7 +2525,7 @@ async function processAutomaticChannelMessages(env) {
   if (!config.enabled || config.dailyCount < 1 || config.dailyCount > AUTO_CHANNEL_MAX_MESSAGES) return;
 
   const slots = config.slots
-    .filter(slot => slot && slot.enabled === true && /^([01]\\d|2[0-3]):[0-5]\\d$/.test(String(slot.time || "")))
+    .filter(slot => slot && slot.enabled === true && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(slot.time || "")))
     .sort((a, b) => String(a.time).localeCompare(String(b.time)))
     .slice(0, config.dailyCount);
   if (!slots.length) return;
@@ -12089,7 +12089,7 @@ async function handleAdmin(env, request) {
     if (rawSlots.length > AUTO_CHANNEL_MAX_MESSAGES) {
       return json({ ok: false, error: "الحد الأقصى هو 10 مواعيد يومية." }, 400);
     }
-    if (target && !(/^@[A-Za-z0-9_]{5,32}$/.test(target) || /^-100\\d{6,}$/.test(target))) {
+    if (target && !(/^@[A-Za-z0-9_]{5,32}$/.test(target) || /^-100\d{6,}$/.test(target))) {
       return json({ ok: false, error: "معرف القناة يجب أن يكون @username أو رقم قناة يبدأ بـ -100." }, 400);
     }
 
@@ -12109,7 +12109,7 @@ async function handleAdmin(env, request) {
         return json({ ok: false, error: "معرف أحد المواعيد غير صالح أو مكرر." }, 400);
       }
       ids.add(id);
-      if (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time) || Number(time.slice(3, 5)) % 10 !== 0) {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || Number(time.slice(3, 5)) % 10 !== 0) {
         return json({ ok: false, error: "أوقات النشر يجب أن تكون صحيحة وعلى فواصل 10 دقائق بسبب جدولة Cloudflare الحالية." }, 400);
       }
       if (photo && photo.length > 1024) return json({ ok: false, error: "رابط الصورة أو file_id أطول من المسموح." }, 400);
