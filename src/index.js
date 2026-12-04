@@ -2540,6 +2540,7 @@ async function processAutomaticChannelMessages(env) {
   let state;
   try { state = JSON.parse(stateRaw || "{}"); } catch { state = {}; }
   if (!state || typeof state !== "object" || Array.isArray(state)) state = {};
+  for (const oldDay of Object.keys(state)) if (oldDay !== dayStateKey) delete state[oldDay];
   if (!state[dayStateKey] || typeof state[dayStateKey] !== "object") state[dayStateKey] = {};
 
   for (const slot of slots) {
