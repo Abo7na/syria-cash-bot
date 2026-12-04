@@ -189,6 +189,7 @@ const SCHEMA = [
  telegram_id TEXT PRIMARY KEY,
  username TEXT,
  first_name TEXT,
+ last_name TEXT NOT NULL DEFAULT '',
  language TEXT NOT NULL DEFAULT 'ar',
  is_banned INTEGER NOT NULL DEFAULT 0,
  ban_reason TEXT NOT NULL DEFAULT '',
@@ -444,6 +445,25 @@ const SCHEMA = [
  request_key TEXT NOT NULL DEFAULT '',
  payout_reference TEXT NOT NULL DEFAULT ''
 )`,
+`CREATE TABLE IF NOT EXISTS points_redemption_audit (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ redemption_id INTEGER NOT NULL UNIQUE,
+ telegram_id TEXT NOT NULL,
+ public_name TEXT NOT NULL DEFAULT '',
+ amount REAL NOT NULL,
+ currency TEXT NOT NULL DEFAULT 'SYP',
+ paid_at TEXT NOT NULL,
+ proof_file_id TEXT NOT NULL DEFAULT '',
+ proof_deadline TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'waiting_proof' CHECK(status IN ('waiting_proof','pending_publish','publishing','published')),
+ attempts INTEGER NOT NULL DEFAULT 0,
+ next_attempt_at TEXT NOT NULL DEFAULT '',
+ channel_message_id INTEGER,
+ published_at TEXT,
+ last_error TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE INDEX IF NOT EXISTS idx_points_redemption_audit_queue ON points_redemption_audit(status,proof_deadline,next_attempt_at)`,
 `CREATE TABLE IF NOT EXISTS points_promo_codes (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  code TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -1183,6 +1203,7 @@ async function initOnce(env) {
   try {
     await database(env).batch(SCHEMA.map(q => database(env).prepare(q)));
 
+    await safeAlter(env, "ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0");
     await safeAlter(env, "ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE users ADD COLUMN banned_at TEXT");
@@ -1288,7 +1309,8 @@ async function initOnce(env) {
       ["ad_url", ""],
       ["ad_expires_at", ""],
       ["auto_channel_config", "{\"enabled\":false,\"dailyCount\":2,\"target\":\"\",\"slots\":[]}"],
-      ["auto_channel_sent", "{}"]
+      ["auto_channel_sent", "{}"],
+      ["points_redemption_channel", ""]
     ];
 
     await database(env).batch(
@@ -3796,11 +3818,12 @@ async function clearState(env, id) {
 async function upsertUser(env, u) {
   const ts = now();
   await database(env).prepare(`
-    INSERT INTO users(telegram_id,username,first_name,created_at,last_seen)
-    VALUES(?,?,?,?,?)
+    INSERT INTO users(telegram_id,username,first_name,last_name,created_at,last_seen)
+    VALUES(?,?,?,?,?,?)
     ON CONFLICT(telegram_id) DO UPDATE SET
       username=excluded.username,
       first_name=excluded.first_name,
+      last_name=excluded.last_name,
       last_seen=CASE
         WHEN users.last_seen IS NULL
           OR julianday(excluded.last_seen) >= julianday(users.last_seen) + (5.0 / 1440.0)
@@ -3809,9 +3832,10 @@ async function upsertUser(env, u) {
       END
     WHERE users.username IS NOT excluded.username
       OR users.first_name IS NOT excluded.first_name
+      OR users.last_name IS NOT excluded.last_name
       OR users.last_seen IS NULL
       OR julianday(excluded.last_seen) >= julianday(users.last_seen) + (5.0 / 1440.0)
-  `).bind(String(u.id), u.username || "", u.first_name || "", ts, ts).run();
+  `).bind(String(u.id), u.username || "", u.first_name || "", u.last_name || "", ts, ts).run();
 }
 
 async function userLang(env, id) {
