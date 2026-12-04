@@ -101,6 +101,23 @@ Security principles:
 - **Proposed fix:** Add automated tests that assert: cached balance equals ledger sum (or documented opening balance plus ledger); no negative balance; each request key produces at most one debit and one award; every completed game has a corresponding ledger effect; retry after timeout is safe; concurrent free-spin and bonus claims cannot exceed policy.
 - **Verification:** Parallel requests using same and different request keys, forced failures between each batch statement, and D1 production-like integration tests.
 
+
+### F-08 — Destructive database reset has no separate step-up authorization or backup gate
+- **Severity:** High impact if the admin key/session is compromised or an operator makes a mistake.
+- **Location:** `handleAdmin()` route `POST /db/reset` and `resetOperationalDatabase()`.
+- **Evidence:** The route invokes the destructive reset after the shared admin-key check. The reset clears multiple operational tables, including users, activity, receipt records, and `admin_logs`; no separate confirmation token, second administrator approval, or verified pre-reset backup is enforced in this server-side path.
+- **Impact:** A stolen admin key or accidental request can cause broad operational data loss and erase much of the local audit trail.
+- **Proposed fix:** Require step-up MFA/re-authentication and explicit server-validated confirmation for destructive actions; require a recent successful backup marker; use a staged reset preview and a second approval for production; retain security audit records outside the tables being reset.
+- **Verification:** Confirm the route refuses requests without step-up proof and a fresh backup; test rollback/restore on staging.
+
+### F-09 — Admin audit records can be erased by the operational reset
+- **Severity:** Medium (forensic/accountability weakness).
+- **Location:** `resetOperationalDatabase()`.
+- **Evidence:** `admin_logs` is included in `tablesToClear`, then a new reset log entry is written after clearing.
+- **Impact:** Previous administrator actions are lost during reset, reducing the ability to investigate abuse or disputes.
+- **Proposed fix:** Keep security audit events in a separate append-only store or export them to an external log sink before reset; never delete security events as part of routine operational reset.
+- **Verification:** Run reset in staging and confirm prior security events remain queryable outside the operational database.
+
 ## 4. Positive controls observed
 
 - Telegram webhook checks `X-Telegram-Bot-Api-Secret-Token` against `WEBHOOK_SECRET` using timing-safe comparison before processing updates.
