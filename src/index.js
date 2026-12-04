@@ -2632,9 +2632,10 @@ async function processPointsRedemptionAudit(env) {
   const channel=String(await setting(env,"points_redemption_channel","")||"").trim();
   if(!channel)return;
   const stamp=now();
-  const due=await database(env).prepare("SELECT * FROM points_redemption_audit WHERE (status='waiting_proof' AND proof_deadline<=?) OR (status='pending_publish' AND (next_attempt_at='' OR next_attempt_at<=?)) ORDER BY id ASC LIMIT 10").bind(stamp,stamp).all();
+  const due=await database(env).prepare("SELECT * FROM points_redemption_audit WHERE (status='waiting_proof' AND proof_deadline<=?) OR (status='pending_publish' AND (next_attempt_at='' OR next_attempt_at<=?)) OR (status='publishing' AND next_attempt_at<=?) ORDER BY id ASC LIMIT 10").bind(stamp,stamp,stamp).all();
   for(const row of due.results||[]){
-    const claim=await database(env).prepare("UPDATE points_redemption_audit SET status='publishing' WHERE id=? AND ((status='waiting_proof' AND proof_deadline<=?) OR (status='pending_publish' AND (next_attempt_at='' OR next_attempt_at<=?)))").bind(Number(row.id),stamp,stamp).run();
+    const lockUntil=new Date(Date.now()+5*60*1000).toISOString();
+    const claim=await database(env).prepare("UPDATE points_redemption_audit SET status='publishing',next_attempt_at=? WHERE id=? AND ((status='waiting_proof' AND proof_deadline<=?) OR (status='pending_publish' AND (next_attempt_at='' OR next_attempt_at<=?)) OR (status='publishing' AND next_attempt_at<=?))").bind(lockUntil,Number(row.id),stamp,stamp,stamp).run();
     if(Number(claim?.meta?.changes||0)!==1)continue;
     const name=esc(row.public_name||"عميل سوريا كاش"),amount=fmt(row.amount),currency=esc(row.currency||"SYP"),date=esc(fmtSyriaShortDate(row.paid_at,"ar"));
     const caption="📢 <b>سجل استبدال مكتمل</b>\n━━━━━━━━━━━━━━━━━━\n👤 العميل: <b>"+name+"</b>\n🧾 رقم العملية: <code>#"+row.redemption_id+"</code>\n💰 مبلغ الاستبدال: <b>"+amount+" "+currency+"</b>\n📅 تاريخ التنفيذ: <b>"+date+"</b>\n"+(row.proof_file_id?"\n📸 صورة إشعار الاستلام: <i>مقدمة من العميل</i>":"\n📄 لم يقدّم العميل صورة إشعار الاستلام خلال مهلة الـ10 دقائق.");
@@ -7470,7 +7471,7 @@ async function reviewPointsRedemption(env, adminId, requestId, decision, payoutR
       const proofDeadline=new Date(Date.now()+10*60*1000).toISOString();
       await database(env).prepare("INSERT OR IGNORE INTO points_redemption_audit(redemption_id,telegram_id,public_name,amount,currency,paid_at,proof_deadline,status,created_at) VALUES(?,?,?,?,?,?,?,'waiting_proof',?)").bind(id,String(row.telegram_id),publicName,Number(row.payout_amount),String(row.payout_currency||"SYP"),stamp,proofDeadline,stamp).run();
       await setState(env,row.telegram_id,"points_redemption_proof",{redemption_id:id,proof_deadline:proofDeadline});
-      try { await send(env,row.telegram_id,"📸 <b>نرجو إرسال صورة إشعار استلام التحويل</b>\n\nلإضافة الصورة إلى سجل الاستبدال المنشور في القناة الرسمية، أرسل صورة الإشعار خلال <b>10 دقائق</b>.\n\nإذا لم ترسل الصورة خلال المهلة، سينشر البوت سجل العملية تلقائياً باسمك وبدون صورة.\n\n🔒 لن نعرض بيانات الاستلام أو رقم هاتفك أو مرجع التحويل."); } catch {}
+      try { await send(env,row.telegram_id,"📸 <b>نرجو إرسال صورة إشعار استلام التحويل</b>\n\nلإضافة الصورة إلى سجل الاستبدال المنشور في القناة الرسمية، أرسل صورة الإشعار خلال <b>10 دقائق</b> بعد إخفاء رقم الهاتف وبيانات الحساب والأرصدة وأي معلومات خاصة لا تخص عملية التحويل.\n\nإذا لم ترسل الصورة خلال المهلة، سينشر البوت سجل العملية تلقائياً باسمك وبدون صورة.\n\n🔒 لن نعرض بيانات الاستلام أو رقم هاتفك أو مرجع التحويل."); } catch {}
     } catch(e) {
       await log(env,"points_redemption_proof_setup_failed","redemption_id="+id+";error="+String(e?.message||e).slice(0,300)).catch(()=>{});
     }
