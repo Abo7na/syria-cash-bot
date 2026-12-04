@@ -1264,11 +1264,15 @@ IMPLEMENTATION STATUS NOTE — 2026-12-04
 
 IMPLEMENTATION PROGRESS — 2026-12-04
 - Multi-channel forced subscription is implemented on the feature branch:
-  versioned JSON list in the existing settings table, backward-compatible
-  fallback to the legacy single channel, up to 20 channels, public/private
-  Telegram identifiers and invite links, Telegram and web admin bulk editors,
+  JSON list in the existing settings table, backward-compatible fallback to
+  the legacy single channel, up to 20 channels, public/private Telegram
+  identifiers and invite links, Telegram and web admin bulk editors,
   bot-admin permission validation before saving, all-channel membership
   checks, and a short in-memory cache for successful checks.
+- A shared URL/identifier validator is used by configuration loading and
+  both admin editors: public @usernames must exactly match their t.me URL;
+  private numeric -100 chat IDs require a Telegram invite URL (+hash or
+  joinchat/hash). Mismatched, malformed, or duplicate entries are rejected.
 - No D1 schema migration is required for this feature.
 - Pending validation in Termux: node --check src/index.js and git diff --check.
 - Not merged to main and not deployed to production.
