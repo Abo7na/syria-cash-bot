@@ -9615,7 +9615,7 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
   const autoTimeBack=data.match(/^adm_auto_time_back_(add|edit)$/);
   if(autoTimeBack){if(!admin)return;const mode=autoTimeBack[1],v=autoChannelTimePickerView("hour",{mode});await edit(env,chat,messageId,v.text,v.keyboard);return;}
   const autoHourPick=data.match(/^adm_auto_hour_(add|edit)_(\\d{2})$/);
-  if(autoHourPick){if(!admin)return;const [,mode,hour]=autoHourPick;await setState(env,id,"admin_auto_channel_time_pick",{mode,hour});const v=autoChannelTimePickerView("minute",{mode,hour});await edit(env,chat,messageId,v.text,v.keyboard);return;}
+  if(autoHourPick){if(!admin)return;const [,mode,hour]=autoHourPick,prior=await getState(env,id);await setState(env,id,"admin_auto_channel_time_pick",{...(prior?.data||{}),mode,hour});const v=autoChannelTimePickerView("minute",{mode,hour});await edit(env,chat,messageId,v.text,v.keyboard);return;}
   const autoMinutePick=data.match(/^adm_auto_minute_(add|edit)_(\\d{2})_(\\d{2})$/);
   if(autoMinutePick){if(!admin)return;const [,mode,hour,minute]=autoMinutePick,time=hour+":"+minute,cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));
     if(mode==="add"){if(cfg.slots.length>=10){await edit(env,chat,messageId,"⚠️ الحد الأقصى 10 مواعيد.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}cfg.slots.push({id:"tg_"+Date.now().toString(36),enabled:true,time,mode:"auto",text:"",photo:"",buttonText:"",buttonUrl:"",variants:[]});}
