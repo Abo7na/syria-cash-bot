@@ -2560,6 +2560,7 @@ async function processAutomaticChannelMessages(env) {
     if (Number(claim?.meta?.changes || 0) !== 1) return;
     state = claimedState;
     stateRaw = nextRaw;
+    SETTINGS_CACHE.set("auto_channel_sent", { val: stateRaw, ts: Date.now() });
 
     try {
       const variants = Array.isArray(slot.variants) ? slot.variants.filter(x => typeof x === "string" && x.trim()) : [];
@@ -2584,6 +2585,7 @@ async function processAutomaticChannelMessages(env) {
       if (Number(saved?.meta?.changes || 0) === 1) {
         state = completedState;
         stateRaw = completedRaw;
+        SETTINGS_CACHE.set("auto_channel_sent", { val: stateRaw, ts: Date.now() });
       }
     } catch (error) {
       const failedState = JSON.parse(JSON.stringify(state));
@@ -2599,6 +2601,7 @@ async function processAutomaticChannelMessages(env) {
       if (Number(saved?.meta?.changes || 0) === 1) {
         state = failedState;
         stateRaw = failedRaw;
+        SETTINGS_CACHE.set("auto_channel_sent", { val: stateRaw, ts: Date.now() });
       }
       console.error("automatic channel message failed", slotId, error);
     }
