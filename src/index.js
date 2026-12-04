@@ -5809,7 +5809,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
   }
   if(admin&&text&&st.state==="admin_redemption_channel_target"){
     const value=String(text).trim(),target=value==="—"?"":value;
-    if(target&&!(/^@[A-Za-z0-9_]{5,32}$/.test(target)||/^-100\\d{6,}$/.test(target))){await send(env,chat,"⚠️ معرف القناة غير صالح. أرسل @username أو رقم القناة -100...");return true;}
+    if(target&&!(/^@[A-Za-z0-9_]{5,32}$/.test(target)||/^-100\d{6,}$/.test(target))){await send(env,chat,"⚠️ معرف القناة غير صالح. أرسل @username أو رقم القناة -100...");return true;}
     await putSetting(env,"points_redemption_channel",target);await clearState(env,id);await log(env,"points_redemption_channel_updated","admin="+id+";configured="+(target?"1":"0"));
     await send(env,chat,"✅ تم حفظ إعداد قناة سجلات الاستبدال."+(target?"\nالقناة: <code>"+esc(target)+"</code>":"\nتم إلغاء ربط القناة."),{inline_keyboard:[[{text:"⬅️ إعدادات البوت",callback_data:"adm_section_settings"}]]});return true;
   }
