@@ -1,5 +1,5 @@
 const APP = "Syria Cash";
-const VERSION = "8.6.3-sham-exchange-dev";
+const VERSION = "8.6.4-auto-channel-messages";
 const DEFAULT_ADMIN_PATH = "/admin-panel";
 const DEFAULT_ADMIN_CMD = "/adminpanel";
 const API = "https://lirascope.syria-cloud.sy/api/v1";
@@ -10,6 +10,7 @@ const CHANNEL_DEFAULT = "https://t.me/DCo_Sy";
 const SYRIA_TZ = "Asia/Damascus";
 const STATE_TTL_MS = 30 * 60 * 1000;
 const BROADCAST_MAX_MS = 18000;
+const AUTO_CHANNEL_MAX_MESSAGES = 10;
 
 const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 const MAX_ADMIN_BODY_BYTES = 64 * 1024;
@@ -1284,7 +1285,9 @@ async function initOnce(env) {
       ["ad_enabled", "0"],
       ["ad_text", ""],
       ["ad_url", ""],
-      ["ad_expires_at", ""]
+      ["ad_expires_at", ""],
+      ["auto_channel_config", "{\"enabled\":false,\"dailyCount\":2,\"target\":\"\",\"slots\":[]}"],
+      ["auto_channel_sent", "{}"]
     ];
 
     await database(env).batch(
@@ -2487,6 +2490,124 @@ async function bulletinShareText(env, html) {
   const plain = removeRepeatedShareLinks(htmlToShareText(html), [bot, channel]);
   return `${plain}\n\n📲 Syria Cash\n🤖 البوت: ${bot}\n📢 القناة: ${channel}`;
 }
+
+
+function parseAutoChannelConfig(raw) {
+  const fallback = { enabled: false, dailyCount: 2, target: "", slots: [] };
+  try {
+    const value = JSON.parse(String(raw || ""));
+    if (!value || typeof value !== "object" || Array.isArray(value)) return fallback;
+    return {
+      enabled: value.enabled === true,
+      dailyCount: Number.isInteger(Number(value.dailyCount)) ? Number(value.dailyCount) : 2,
+      target: String(value.target || ""),
+      slots: Array.isArray(value.slots) ? value.slots : []
+    };
+  } catch { return fallback; }
+}
+
+function syriaClockParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: SYRIA_TZ, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+  }).formatToParts(date);
+  const get = type => parts.find(part => part.type === type)?.value || "";
+  return {
+    day: get("year") + "-" + get("month") + "-" + get("day"),
+    hour: Number(get("hour")),
+    minute: Number(get("minute"))
+  };
+}
+
+async function processAutomaticChannelMessages(env) {
+  const configRaw = await setting(env, "auto_channel_config", "");
+  const config = parseAutoChannelConfig(configRaw);
+  if (!config.enabled || config.dailyCount < 1 || config.dailyCount > AUTO_CHANNEL_MAX_MESSAGES) return;
+
+  const slots = config.slots
+    .filter(slot => slot && slot.enabled === true && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(slot.time || "")))
+    .sort((a, b) => String(a.time).localeCompare(String(b.time)))
+    .slice(0, config.dailyCount);
+  if (!slots.length) return;
+
+  const clock = syriaClockParts();
+  const currentMinute = clock.hour * 60 + clock.minute;
+  const dayStateKey = clock.day;
+  const target = String(config.target || (await getChannelTarget(env)).ch || "").trim();
+  if (!target) throw Error("automatic channel messages: target channel is not configured");
+
+  let stateRaw = await setting(env, "auto_channel_sent", "{}");
+  let state;
+  try { state = JSON.parse(stateRaw || "{}"); } catch { state = {}; }
+  if (!state || typeof state !== "object" || Array.isArray(state)) state = {};
+  for (const oldDay of Object.keys(state)) if (oldDay !== dayStateKey) delete state[oldDay];
+  if (!state[dayStateKey] || typeof state[dayStateKey] !== "object") state[dayStateKey] = {};
+
+  for (const slot of slots) {
+    const [hour, minute] = String(slot.time).split(":").map(Number);
+    if (currentMinute < hour * 60 + minute) continue;
+    const slotId = String(slot.id || "");
+    if (!slotId) continue;
+    const prior = state[dayStateKey][slotId];
+    if (prior && ["sending", "sent", "failed", "uncertain"].includes(prior.status)) continue;
+
+    const claimedState = JSON.parse(JSON.stringify(state));
+    claimedState[dayStateKey][slotId] = { status: "sending", at: now() };
+    const nextRaw = JSON.stringify(claimedState);
+    const claim = await database(env).prepare(
+      "UPDATE settings SET value=?,updated_at=? WHERE key='auto_channel_sent' AND value=?"
+    ).bind(nextRaw, now(), stateRaw).run();
+    if (Number(claim?.meta?.changes || 0) !== 1) return;
+    state = claimedState;
+    stateRaw = nextRaw;
+    SETTINGS_CACHE.set("auto_channel_sent", { val: stateRaw, ts: Date.now() });
+
+    try {
+      const variants = Array.isArray(slot.variants) ? slot.variants.filter(x => typeof x === "string" && x.trim()) : [];
+      const message = slot.mode === "rotate" && variants.length
+        ? variants[Math.floor(Math.random() * variants.length)]
+        : String(slot.text || "");
+      const buttonText = String(slot.buttonText || "").trim();
+      const buttonUrl = String(slot.buttonUrl || "").trim();
+      const keyboard = buttonText && buttonUrl
+        ? { inline_keyboard: [[{ text: buttonText, url: buttonUrl }]] }
+        : null;
+      const photo = String(slot.photo || "").trim();
+      if (photo) await sendPhotoMsg(env, target, photo, message, keyboard);
+      else await send(env, target, message, keyboard);
+
+      const completedState = JSON.parse(JSON.stringify(state));
+      completedState[dayStateKey][slotId] = { status: "sent", at: now() };
+      const completedRaw = JSON.stringify(completedState);
+      const saved = await database(env).prepare(
+        "UPDATE settings SET value=?,updated_at=? WHERE key='auto_channel_sent' AND value=?"
+      ).bind(completedRaw, now(), stateRaw).run();
+      if (Number(saved?.meta?.changes || 0) === 1) {
+        state = completedState;
+        stateRaw = completedRaw;
+        SETTINGS_CACHE.set("auto_channel_sent", { val: stateRaw, ts: Date.now() });
+      }
+    } catch (error) {
+      const failedState = JSON.parse(JSON.stringify(state));
+      failedState[dayStateKey][slotId] = {
+        status: "failed",
+        at: now(),
+        error: String(error?.message || error).slice(0, 180)
+      };
+      const failedRaw = JSON.stringify(failedState);
+      const saved = await database(env).prepare(
+        "UPDATE settings SET value=?,updated_at=? WHERE key='auto_channel_sent' AND value=?"
+      ).bind(failedRaw, now(), stateRaw).run();
+      if (Number(saved?.meta?.changes || 0) === 1) {
+        state = failedState;
+        stateRaw = failedRaw;
+        SETTINGS_CACHE.set("auto_channel_sent", { val: stateRaw, ts: Date.now() });
+      }
+      console.error("automatic channel message failed", slotId, error);
+    }
+  }
+}
+
 async function getChannelTarget(env) {
   const ch = String(await setting(env, "force_sub_channel", env.CHANNEL_ID || "@DCo_Sy") || "@DCo_Sy").trim();
   const rawUrl = String(await setting(env, "force_sub_url", env.CHANNEL_URL || CHANNEL_DEFAULT) || CHANNEL_DEFAULT).trim();
@@ -10727,6 +10848,21 @@ input,textarea{background:#0b1729;color:white;width:100%;margin:5px 0}
   <div id="panel" class="hidden">
     <div class="card"><h3>🎡 عجلة الحظ</h3><p class="muted">إدارة التفعيل والمحاولة المجانية وتكلفة الدوران والجوائز ونسب الفوز وسجل المحاولات.</p><a href="${safeBaseAttr}/wheel" style="color:#9fcaff">فتح إدارة عجلة الحظ ←</a></div>
     <div class="card"><h3>🌳 Golden Tree</h3><p class="muted">إدارة لعبة البكرات الذهبية، قيم الرهان، شراء العلاوة، أوزان الرموز وإحصائيات اللعب.</p><a href="${safeBaseAttr}/golden-tree" style="color:#9fcaff">فتح إدارة Golden Tree ←</a></div>
+
+    <div class="card">
+      <h3>📢 الرسائل التلقائية للقناة</h3>
+      <label><input id="auto_enabled" type="checkbox" style="width:auto"> تفعيل النشر التلقائي</label>
+      <div class="grid">
+        <label>عدد الرسائل اليومية (0 إلى 10)<input id="auto_count" type="number" min="0" max="10" step="1" value="2"></label>
+        <label>معرف القناة (اتركه فارغاً لاستخدام قناة الاشتراك)<input id="auto_target" placeholder="@Channel أو -100123456789"></label>
+      </div>
+      <div id="auto_slots"></div>
+      <button onclick="addAutoSlot()" class="secondary">إضافة موعد ورسالة</button>
+      <button onclick="saveAutoMessages()" class="success">حفظ إعدادات الرسائل التلقائية</button>
+      <p class="muted">التوقيت بتوقيت دمشق. بسبب Cron الحالي، اختر دقائق تنتهي بـ 00 أو 10 أو 20 أو 30 أو 40 أو 50. يمكن لكل موعد إرسال نص ثابت أو اختيار رسالة عشوائية من مجموعة بدائل. الصورة تقبل رابطاً مباشراً أو Telegram file_id، وزر الرابط اختياري. العدد يحدد عدد المواعيد المفعّلة التي ستُنشر يومياً.</p>
+      <div id="auto_status" class="muted"></div>
+    </div>
+
     <div class="card">
       <div class="stats" id="stats"></div>
       <div class="grid" style="margin-top:12px">
@@ -10988,6 +11124,26 @@ async function load() {
   document.getElementById("fsub_ch").value = d.force_sub_channel || "@DCo_Sy";
   document.getElementById("fsub_url").value = d.force_sub_url || "";
 
+  const autoData = await apiCall("/auto-messages/data");
+  const autoConfig = autoData.config || {};
+  document.getElementById("auto_enabled").checked = autoConfig.enabled === true;
+  document.getElementById("auto_count").value = Number(autoConfig.dailyCount ?? 2);
+  document.getElementById("auto_target").value = autoConfig.target || "";
+  AUTO_SLOTS = Array.isArray(autoConfig.slots) ? autoConfig.slots : [];
+  renderAutoSlots();
+  const statusItems = Object.entries(autoData.today_status || {}).map(([id, status]) => id + ": " + (status.status === "sent" ? "تم الإرسال" : status.status === "failed" ? "فشل الإرسال" : status.status === "sending" ? "قيد الإرسال" : status.status));
+  const statusHost = document.getElementById("auto_status");
+  statusHost.textContent = "حالة رسائل اليوم (" + autoData.today + "): " + (statusItems.join(" | ") || "لم يحن موعد أي رسالة بعد.");
+  for (const [slotId, item] of Object.entries(autoData.today_status || {})) {
+    if (item && item.status === "failed") {
+      const retryButton = document.createElement("button");
+      retryButton.type = "button"; retryButton.className = "secondary";
+      retryButton.textContent = "إعادة محاولة الموعد " + slotId;
+      retryButton.onclick = () => retryAutoMessage(slotId);
+      statusHost.appendChild(document.createTextNode(" ")); statusHost.appendChild(retryButton);
+    }
+  }
+
   renderList(document.getElementById("users_list"), d.users || [], x =>
     \`<b>\${escHtml(x.telegram_id)}</b> \${x.username ? "(@" + escHtml(x.username) + ")" : ""} — \${Number(x.is_banned) === 1 ? "🚫 محظور" : "🟢 نشط"} \${x.ban_reason ? "(" + escHtml(x.ban_reason) + ")" : ""}<br>\` +
     (Number(x.is_banned) === 1
@@ -11040,6 +11196,92 @@ async function load() {
   renderList(document.getElementById("logs"), d.logs || [], x =>
     \`<b>\${escHtml(adminActionLabel(x.action))}</b>: \${escHtml(readableLogDetails(x.details) || "لا توجد تفاصيل إضافية")} <span class="muted">(\${escHtml(x.created_at_syria || x.created_at)})</span>\`
   );
+}
+
+
+let AUTO_SLOTS = [];
+
+function renderAutoSlots() {
+  const host = document.getElementById("auto_slots");
+  host.innerHTML = AUTO_SLOTS.map((slot, index) => {
+    const variants = Array.isArray(slot.variants) ? slot.variants.join("\n---\n") : "";
+    return \`<div class="item auto-slot" data-index="\${index}">
+      <b>موعد الرسالة #\${index + 1}</b>
+      <div class="grid">
+        <label><input class="am-active" type="checkbox" style="width:auto" \${slot.enabled ? "checked" : ""}> تفعيل هذا الموعد</label>
+        <label>وقت النشر (دمشق)<input class="am-time" type="time" step="600" value="\${escHtml(slot.time || "10:00")}"></label>
+      </div>
+      <label>نوع الرسالة<select class="am-mode"><option value="fixed" \${slot.mode !== "rotate" ? "selected" : ""}>رسالة ثابتة</option><option value="rotate" \${slot.mode === "rotate" ? "selected" : ""}>اختيار عشوائي من رسائل بديلة</option></select></label>
+      <label>نص الرسالة الثابتة (يدعم HTML في Telegram)<textarea class="am-text" rows="3" maxlength="4000">\${escHtml(slot.text || "")}</textarea></label>
+      <label>الرسائل البديلة (في الوضع العشوائي: افصل بين كل رسالة والسطر التالي ---)<textarea class="am-variants" rows="4">\${escHtml(variants)}</textarea></label>
+      <label>الصورة (رابط مباشر أو Telegram file_id، اختياري)<input class="am-photo" value="\${escHtml(slot.photo || "")}" maxlength="1024"></label>
+      <div class="grid">
+        <label>نص زر الرابط (اختياري)<input class="am-button-text" value="\${escHtml(slot.buttonText || "")}" maxlength="64"></label>
+        <label>رابط الزر<input class="am-button-url" value="\${escHtml(slot.buttonUrl || "")}" maxlength="2000"></label>
+      </div>
+      <button type="button" class="danger" onclick="removeAutoSlot(\${index})">حذف هذا الموعد</button>
+    </div>\`;
+  }).join("") || '<div class="muted">لم تتم إضافة مواعيد بعد.</div>';
+}
+
+function collectAutoSlots() {
+  return [...document.querySelectorAll("#auto_slots .auto-slot")].map((card, index) => {
+    const mode = card.querySelector(".am-mode").value;
+    const variantsRaw = card.querySelector(".am-variants").value;
+    const variants = variantsRaw.split(/\n\s*---\s*\n/).map(x => x.trim()).filter(Boolean);
+    return {
+      id: String(AUTO_SLOTS[index]?.id || ("slot_" + (index + 1))),
+      enabled: card.querySelector(".am-active").checked,
+      time: card.querySelector(".am-time").value,
+      mode,
+      text: card.querySelector(".am-text").value,
+      variants,
+      photo: card.querySelector(".am-photo").value.trim(),
+      buttonText: card.querySelector(".am-button-text").value.trim(),
+      buttonUrl: card.querySelector(".am-button-url").value.trim()
+    };
+  });
+}
+
+function addAutoSlot() {
+  if (AUTO_SLOTS.length >= 10) return show("الحد الأقصى 10 مواعيد يومية.");
+  AUTO_SLOTS = collectAutoSlots();
+  const hour = 10 + AUTO_SLOTS.length;
+  AUTO_SLOTS.push({
+    id: "slot_" + Date.now().toString(36),
+    enabled: true,
+    time: String(hour % 24).padStart(2, "0") + ":00",
+    mode: "fixed", text: "", variants: [], photo: "", buttonText: "", buttonUrl: ""
+  });
+  renderAutoSlots();
+}
+
+function removeAutoSlot(index) {
+  AUTO_SLOTS = collectAutoSlots();
+  AUTO_SLOTS.splice(index, 1);
+  renderAutoSlots();
+}
+
+async function retryAutoMessage(slotId) {
+  return run(async () => {
+    await apiCall("/auto-messages/retry", { slotId });
+    await load();
+    show("تمت إعادة تهيئة الموعد لإعادة الإرسال في دورة Cron التالية.");
+  });
+}
+
+async function saveAutoMessages() {
+  return run(async () => {
+    const body = {
+      enabled: document.getElementById("auto_enabled").checked,
+      dailyCount: Number(document.getElementById("auto_count").value),
+      target: document.getElementById("auto_target").value.trim(),
+      slots: collectAutoSlots()
+    };
+    await apiCall("/auto-messages/config", body);
+    await load();
+    show("تم حفظ إعدادات النشر التلقائي للقناة.");
+  });
 }
 
 async function run(fn) {
@@ -11826,6 +12068,103 @@ async function handleAdmin(env, request) {
     return json({ ok: true });
   }
 
+
+  if (request.method === "GET" && sub === "/auto-messages/data") {
+    const config = parseAutoChannelConfig(await setting(env, "auto_channel_config", ""));
+    const sentRaw = await setting(env, "auto_channel_sent", "{}");
+    let sent = {};
+    try { sent = JSON.parse(sentRaw || "{}"); } catch {}
+    const today = syriaClockParts().day;
+    return json({
+      ok: true, config, today,
+      today_status: sent && typeof sent === "object" ? (sent[today] || {}) : {},
+      fallback_channel: (await getChannelTarget(env)).ch
+    });
+  }
+
+  if (request.method === "POST" && sub === "/auto-messages/config") {
+    const enabled = b.enabled === true;
+    const dailyCount = Number(b.dailyCount);
+    const target = String(b.target || "").trim();
+    const rawSlots = Array.isArray(b.slots) ? b.slots : [];
+    if (!Number.isSafeInteger(dailyCount) || dailyCount < 0 || dailyCount > AUTO_CHANNEL_MAX_MESSAGES) {
+      return json({ ok: false, error: "عدد الرسائل اليومية يجب أن يكون بين 0 و10." }, 400);
+    }
+    if (rawSlots.length > AUTO_CHANNEL_MAX_MESSAGES) {
+      return json({ ok: false, error: "الحد الأقصى هو 10 مواعيد يومية." }, 400);
+    }
+    if (target && !(/^@[A-Za-z0-9_]{5,32}$/.test(target) || /^-100\d{6,}$/.test(target))) {
+      return json({ ok: false, error: "معرف القناة يجب أن يكون @username أو رقم قناة يبدأ بـ -100." }, 400);
+    }
+
+    const slots = [];
+    const ids = new Set();
+    for (let i = 0; i < rawSlots.length; i++) {
+      const x = rawSlots[i] || {};
+      const id = String(x.id || ("slot_" + (i + 1))).trim();
+      const time = String(x.time || "").trim();
+      const mode = x.mode === "rotate" ? "rotate" : "fixed";
+      const text = String(x.text || "").trim();
+      const photo = String(x.photo || "").trim();
+      const buttonText = String(x.buttonText || "").trim();
+      const buttonUrl = String(x.buttonUrl || "").trim();
+      const variants = Array.isArray(x.variants) ? x.variants.map(v => String(v || "").trim()).filter(Boolean) : [];
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || ids.has(id)) {
+        return json({ ok: false, error: "معرف أحد المواعيد غير صالح أو مكرر." }, 400);
+      }
+      ids.add(id);
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || Number(time.slice(3, 5)) % 10 !== 0) {
+        return json({ ok: false, error: "أوقات النشر يجب أن تكون صحيحة وعلى فواصل 10 دقائق بسبب جدولة Cloudflare الحالية." }, 400);
+      }
+      if (photo && photo.length > 1024) return json({ ok: false, error: "رابط الصورة أو file_id أطول من المسموح." }, 400);
+      if (buttonText.length > 64 || buttonUrl.length > 2000) return json({ ok: false, error: "نص زر الرابط أو رابطه أطول من المسموح." }, 400);
+      if (!!buttonText !== !!buttonUrl) return json({ ok: false, error: "أدخل نص زر الرابط ورابطه معاً أو اتركهما فارغين." }, 400);
+      if (buttonUrl) {
+        try {
+          const u = new URL(buttonUrl);
+          if (!["http:", "https:"].includes(u.protocol)) throw Error();
+        } catch { return json({ ok: false, error: "رابط الزر غير صالح؛ استخدم http أو https." }, 400); }
+      }
+      const maxText = photo ? 1000 : MAX_BROADCAST_CHARS;
+      if (mode === "rotate") {
+        if (!variants.length || variants.length > 20 || variants.some(v => !v || v.length > maxText)) {
+          return json({ ok: false, error: "أضف من 1 إلى 20 رسالة بديلة، مع مراعاة حد 1000 حرف عند إرفاق صورة." }, 400);
+        }
+      } else if (!text || text.length > maxText) {
+        return json({ ok: false, error: photo ? "نص الرسالة مع الصورة يجب ألا يتجاوز 1000 حرف." : "أدخل نصاً لا يتجاوز 4000 حرف." }, 400);
+      }
+      slots.push({
+        id, enabled: x.enabled === true, time, mode, text, photo,
+        buttonText, buttonUrl, variants: mode === "rotate" ? variants : []
+      });
+    }
+    const activeSlots = slots.filter(x => x.enabled);
+    if (enabled && dailyCount > activeSlots.length) {
+      return json({ ok: false, error: "عدد الرسائل اليومية أكبر من عدد المواعيد المفعّلة." }, 400);
+    }
+    const config = { enabled, dailyCount, target, slots };
+    await putSetting(env, "auto_channel_config", JSON.stringify(config));
+    await log(env, "auto_channel_config", "enabled=" + (enabled ? "1" : "0") + ";daily_count=" + dailyCount + ";slots=" + slots.length);
+    return json({ ok: true, config });
+  }
+
+  if (request.method === "POST" && sub === "/auto-messages/retry") {
+    const slotId = String(b.slotId || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(slotId)) return json({ ok: false, error: "معرف الموعد غير صالح." }, 400);
+    const raw = await setting(env, "auto_channel_sent", "{}");
+    let state = {};
+    try { state = JSON.parse(raw || "{}"); } catch {}
+    const today = syriaClockParts().day;
+    const item = state && state[today] ? state[today][slotId] : null;
+    if (!item || item.status !== "failed") {
+      return json({ ok: false, error: "لا توجد رسالة فاشلة قابلة لإعادة المحاولة لهذا الموعد اليوم." }, 400);
+    }
+    delete state[today][slotId];
+    await putSetting(env, "auto_channel_sent", JSON.stringify(state));
+    await log(env, "auto_channel_retry", "slot=" + slotId);
+    return json({ ok: true });
+  }
+
   if (request.method === "POST" && sub === "/sham/link") {
     const link = String(b.link || "").trim();
     if (!link) return json({ ok: false, error: "أدخل رابط أو حساب شام كاش" }, 400);
@@ -12177,6 +12516,7 @@ export default {
         await syncSafe(env, false);
         await processBroadcastJobs(env, BROADCAST_MAX_MS);
         await processRaffleDeadlineAnnouncements(env);
+        await processAutomaticChannelMessages(env);
       } catch (e) {
         console.error("scheduled error", e);
       }
