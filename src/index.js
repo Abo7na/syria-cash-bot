@@ -11,6 +11,7 @@ const SYRIA_TZ = "Asia/Damascus";
 const STATE_TTL_MS = 30 * 60 * 1000;
 const BROADCAST_MAX_MS = 18000;
 const AUTO_CHANNEL_MAX_MESSAGES = 10;
+const FORCE_SUB_MEMBER_CACHE = new Map();
 
 const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 const MAX_ADMIN_BODY_BYTES = 64 * 1024;
@@ -2750,7 +2751,7 @@ async function getForceSubChannels(env) {
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return [];
+      if (!Array.isArray(parsed) || parsed.length > 20) return [{ id: "__invalid_force_sub_config__", url: CHANNEL_DEFAULT, name: "إعداد القنوات يحتاج مراجعة", enabled: true }];
       const normalized = parsed.slice(0, 20).map(item => {
         const id = String(item?.id || "").trim(), url = String(item?.url || "").trim();
         const name = String(item?.name || id).trim().slice(0, 80);
@@ -2791,6 +2792,10 @@ async function checkForceSub(env, userId, admin) {
   if (admin || (await setting(env, "force_sub_enabled", "0")) !== "1") return { ok: true };
   const channels = (await getForceSubChannels(env)).filter(x => x.enabled);
   if (!channels.length) return { ok: true };
+  const cacheKey = String(userId) + ":" + channels.map(x => x.id).join(",");
+  const cached = FORCE_SUB_MEMBER_CACHE.get(cacheKey);
+  if (cached && cached > Date.now()) return { ok: true };
+  FORCE_SUB_MEMBER_CACHE.delete(cacheKey);
   const results = await Promise.all(channels.map(async channel => {
     try {
       const member = await tg(env, "getChatMember", { chat_id: channel.id, user_id: Number(userId) });
@@ -2801,7 +2806,14 @@ async function checkForceSub(env, userId, admin) {
     }
   }));
   const missing = results.filter(x => !x.ok).map(x => x.channel);
-  return missing.length ? { ok: false, channels: missing, verificationError: results.some(x => x.error) } : { ok: true };
+  if (missing.length) return { ok: false, channels: missing, verificationError: results.some(x => x.error) };
+  FORCE_SUB_MEMBER_CACHE.set(cacheKey, Date.now() + 30000);
+  if (FORCE_SUB_MEMBER_CACHE.size > 5000) {
+    const cutoff = Date.now();
+    for (const [key, expires] of FORCE_SUB_MEMBER_CACHE) if (expires <= cutoff) FORCE_SUB_MEMBER_CACHE.delete(key);
+    if (FORCE_SUB_MEMBER_CACHE.size > 5000) FORCE_SUB_MEMBER_CACHE.clear();
+  }
+  return { ok: true };
 }
 
 function forceSubPrompt(lang, channels, verificationError = false) {
