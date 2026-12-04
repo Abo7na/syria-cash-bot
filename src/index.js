@@ -6194,9 +6194,9 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
     const d=st.data||{}, proof=m.photo[m.photo.length-1]?.file_id||"";
     const ref=String(d.transaction_reference||"");
     const currentMinimum=Number(await setting(env,"points_min_topup_amount","0"));
-    const snapshotRate=Number(d.rate_points_per_1000),price=await pointsPrice(env);
+    const snapshotRate=Number(d.rate_points_per_1000),snapshotSyp=Number(d.price_syp_snapshot),snapshotPoints=Number(d.price_points_snapshot);
     if(!Number.isSafeInteger(currentMinimum)||currentMinimum<=0||!Number.isSafeInteger(Number(d.payment_amount))||Number(d.payment_amount)<currentMinimum){await clearState(env,id);await send(env,chat,lang==="en"?"⚠️ The minimum top-up amount changed. Please start a new request.":"⚠️ تغير الحد الأدنى للشحن. ابدأ طلباً جديداً من محفظة النقاط.");return true;}
-    if(!price.valid||price.syp!==Number(d.price_syp_snapshot)||price.points!==Number(d.price_points_snapshot)||!Number.isFinite(snapshotRate)||snapshotRate<=0||Number(d.points_amount)!==Math.floor(Number(d.payment_amount)*price.points/price.syp)){await clearState(env,id);await send(env,chat,lang==="en"?"⚠️ The top-up calculation is no longer valid. Please start again.":"⚠️ تعذر التحقق من احتساب النقاط. ابدأ طلباً جديداً.");return true;}
+    if(!Number.isSafeInteger(snapshotSyp)||snapshotSyp<=0||!Number.isSafeInteger(snapshotPoints)||snapshotPoints<=0||!Number.isFinite(snapshotRate)||snapshotRate<=0||Math.abs(snapshotRate-snapshotPoints/snapshotSyp)>1e-12||Number(d.points_amount)!==Math.floor(Number(d.payment_amount)*snapshotPoints/snapshotSyp)){await clearState(env,id);await send(env,chat,lang==="en"?"⚠️ The top-up calculation is no longer valid. Please start again.":"⚠️ تعذر التحقق من احتساب النقاط. ابدأ طلباً جديداً.");return true;}
     if(!proof||!ref||!Number.isSafeInteger(Number(d.payment_amount))||!Number.isSafeInteger(Number(d.points_amount))){await clearState(env,id);await send(env,chat,"⚠️ بيانات الطلب غير مكتملة. ابدأ طلباً جديداً من محفظة النقاط.");return true;}
     let inserted;
     try {
