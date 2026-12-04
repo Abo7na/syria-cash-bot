@@ -1165,3 +1165,116 @@ K.13. SCHEDULED DRAW TIME — SCHEMA DEPENDENCY
   draw time until a separately reviewed schema migration adds that field.
 - Until that migration is approved and deployed, draw execution remains a
   separate administrator-triggered action.
+
+================================================================
+ADDITIONAL APPROVED REQUIREMENTS — MULTI-CHANNEL FORCED SUBSCRIPTION
+================================================================
+
+- Replace the single-channel forced-subscription configuration with a
+  managed list of channels while preserving backward compatibility with
+  the existing force_sub_enabled, force_sub_channel and force_sub_url
+  settings. If no new list exists, the legacy single channel remains the
+  effective configuration until migrated safely.
+- Administrators can add, edit, enable/disable, and remove multiple
+  required channels from both Telegram administration and the web
+  administration panel. The UI displays each channel's title/identifier,
+  public or private join URL, and enabled state.
+- Enforce a practical maximum of 20 configured channels to bound Telegram API
+  calls; cache successful membership checks briefly in Worker memory, keyed by
+  user and active channel list, and recheck when the configuration changes.
+- Support public channels by @username or numeric chat ID, and private
+  channels by numeric chat ID plus a valid invite URL. Validate non-empty
+  identifiers and safe Telegram HTTPS invite/public URLs before saving.
+- The bot must be an administrator in every enabled required channel.
+  A Telegram getChatMember error is a verification failure, never an
+  implicit subscription success. Show a useful admin diagnostic for
+  missing bot permissions or invalid channel identifiers.
+- A non-admin user must be a member of every enabled required channel
+  before proceeding. Accept member, administrator, and creator statuses;
+  treat left, kicked, restricted/non-member states as not subscribed.
+- The join prompt renders one join link per missing channel and one
+  "Verify subscription" action. Recheck all enabled channels on every
+  explicit verification; do not allow partial completion.
+- Preserve the existing admin bypass, forced-subscription enable/disable
+  confirmation workflow, and downstream user flow. Do not repeatedly
+  check channels when the user has not attempted verification or entered
+  a protected flow; keep checks bounded and avoid unnecessary D1 reads.
+- If the required-channel list is empty, do not lock users out. When the
+  legacy single-channel settings are present and enabled, use them as a
+  backward-compatible fallback.
+- Store the channel list in the existing settings table as versioned JSON;
+  no new D1 database, table, cron, polling, or external service is needed.
+- Log administrator add/edit/remove/toggle actions without logging private
+  invite tokens beyond the minimum necessary; never expose private
+  invite URLs in public user messages.
+- All administrative mutations require authorization, input validation,
+  and a final review/confirmation where they change active enforcement.
+  Cancellation must leave the persisted configuration unchanged.
+- Test zero channels, one legacy channel, multiple public channels,
+  private invite channels, partial membership, bot permission errors,
+  disabled channels, admin bypass, and recovery after a channel is removed.
+
+================================================================
+ADDITIONAL APPROVED REQUIREMENTS — PUBLIC POINTS REDEMPTION ACTIVITY
+================================================================
+
+- Publish a public receipt only after an existing points_redemptions row
+  has successfully transitioned to paid and its matching payout_records
+  row has been created. Approval alone is not completion.
+- Use a separate public activity channel configured by an administrator.
+  Do not reuse the main announcement channel by default. Channel setup
+  and publication can be independently enabled/disabled.
+- Public receipts contain only a non-sensitive public reference, points
+  redeemed, payout amount and currency, and completion date. Never publish
+  Telegram user IDs/usernames, receiving details, payout references,
+  admin IDs, or private notes.
+- Add an idempotent publication ledger in the existing D1 database keyed
+  uniquely by redemption ID. It tracks pending/sent/failed/uncertain states,
+  Telegram message ID, attempts, timestamps, and a sanitized error code.
+  It must not be possible for retries or duplicate callbacks to publish
+  multiple receipts for one redemption.
+- Keep payment completion independent from publication. A Telegram send
+  failure must never roll back a paid redemption, refund points, or repeat
+  a payout. Use an outbox-style insert in the same D1 batch as the paid
+  transition and payout record; a safe retry action processes only pending
+  or confirmed-failed rows. An uncertain send result requires administrator
+  reconciliation before retry to avoid duplicate public receipts.
+- Provide admin controls for the destination channel, publication toggle,
+  pending/failed/uncertain queue, safe retry/reconciliation, and a preview.
+  Do not automatically publish historical paid requests when the feature
+  is first enabled; only new completions are eligible unless an admin
+  explicitly starts a separately reviewed backfill.
+- Provide weekly and monthly aggregate statistics from paid redemptions:
+  completed count, points total, payout total grouped by currency. Exclude
+  pending, approved, rejected, and cancelled requests. Do not expose
+  individual private payout information.
+- No separate database, scheduled polling, or external service. Prefer
+  event-triggered publication after payment confirmation and
+  administrator-triggered retry/statistics views.
+- Preserve all existing atomic points reservation, refund, payout
+  idempotency, and user notification behavior. Validate with duplicate
+  payment callbacks, send failure, uncertain send, retries, and concurrent
+  admin actions before production deployment.
+
+IMPLEMENTATION STATUS NOTE — 2026-12-04
+- Requirements recorded on the feature/multi-channel-force-sub-redemption-feed
+  branch for implementation and review.
+- No production D1 data or balances are modified by this architecture update.
+
+
+IMPLEMENTATION PROGRESS — 2026-12-04
+- Multi-channel forced subscription is implemented on the feature branch:
+  JSON list in the existing settings table, backward-compatible fallback to
+  the legacy single channel, up to 20 channels, public/private Telegram
+  identifiers and invite links, Telegram and web admin bulk editors,
+  bot-admin permission validation before saving, all-channel membership
+  checks, and a short in-memory cache for successful checks.
+- A shared URL/identifier validator is used by configuration loading and
+  both admin editors: public @usernames must exactly match their t.me URL;
+  private numeric -100 chat IDs require a Telegram invite URL (+hash or
+  joinchat/hash). Mismatched, malformed, or duplicate entries are rejected.
+- No D1 schema migration is required for this feature.
+- Pending validation in Termux: node --check src/index.js and git diff --check.
+- Not merged to main and not deployed to production.
+- Public points-redemption activity publication remains documented only; it
+  has not yet been implemented or deployed.

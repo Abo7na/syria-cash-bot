@@ -11,6 +11,7 @@ const SYRIA_TZ = "Asia/Damascus";
 const STATE_TTL_MS = 30 * 60 * 1000;
 const BROADCAST_MAX_MS = 18000;
 const AUTO_CHANNEL_MAX_MESSAGES = 10;
+const FORCE_SUB_MEMBER_CACHE = new Map();
 
 const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 const MAX_ADMIN_BODY_BYTES = 64 * 1024;
@@ -2745,48 +2746,96 @@ async function bulletinLinks(env) {
   return out;
 }
 
-async function checkForceSub(env, userId, admin) {
-  if (admin) return { ok: true };
-  const enabled = (await setting(env, "force_sub_enabled", "0")) === "1";
-  if (!enabled) return { ok: true };
-
-  const { ch: channel, url } = await getChannelTarget(env);
-  if (!channel) return { ok: true };
-
+function isValidForceSubChannelLink(id, rawUrl) {
+  const channelId = String(id || "").trim();
+  const link = String(rawUrl || "").trim();
+  if (!/^@[A-Za-z0-9_]{5,32}$/.test(channelId) && !/^-100[0-9]{5,16}$/.test(channelId)) return false;
   try {
-    const member = await tg(env, "getChatMember", {
-      chat_id: channel,
-      user_id: Number(userId)
-    });
-    const status = String(member?.status || "");
-    if (["member", "administrator", "creator"].includes(status)) {
-      return { ok: true };
-    }
-    return { ok: false, channel, url };
-  } catch (e) {
-    console.error("forceSub check error:", e.message);
-    return { ok: false, channel, url, verificationError: true };
-  }
+    const url = new URL(link);
+    if (url.protocol !== "https:" || url.hostname.toLowerCase() !== "t.me" || url.port || url.username || url.password || url.hash) return false;
+    const path = url.pathname.replace(/^\/+|\/+$/g, "");
+    if (channelId.startsWith("@")) return path.toLowerCase() === channelId.slice(1).toLowerCase() && !url.search;
+    return /^\+[A-Za-z0-9_-]{8,}$/.test(path) || /^joinchat\/[A-Za-z0-9_-]{8,}$/.test(path);
+  } catch { return false; }
 }
 
-function forceSubPrompt(lang, url, verificationError = false) {
-  const en = lang === "en";
-  const safeUrl = safeHttpUrl(url, CHANNEL_DEFAULT);
-  return {
-    text: en
-      ? (verificationError
-        ? "⚠️ <b>Subscription verification is temporarily unavailable.</b>\n\nPlease try again shortly. Make sure the bot is an administrator in the official channel."
-        : "📢 <b>Channel Subscription Required</b>\n\nPlease join our official channel first to use the bot, then press <b>Verify Subscription</b>.")
-      : (verificationError
-        ? "⚠️ <b>تعذر التحقق من الاشتراك مؤقتاً.</b>\n\nيرجى المحاولة بعد قليل، والتأكد من إضافة البوت مشرفاً في القناة الرسمية."
-        : "📢 <b>الاشتراك الإجباري في القناة</b>\n\nيرجى الاشتراك في قناتنا الرسمية أولاً لتتمكن من استخدام خدمات البوت، ثم اضغط على <b>تحقق من الاشتراك</b>:") ,
-    keyboard: {
-      inline_keyboard: [
-        [{ text: en ? "📢 Join Channel" : "📢 اشترك في القناة الآن", url: safeUrl }],
-        [{ text: en ? "✅ Verify Subscription" : "✅ تحقق من الاشتراك", callback_data: "check_sub" }]
-      ]
+async function getForceSubChannels(env) {
+  const raw = String(await setting(env, "force_sub_channels", "") || "").trim();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length > 20) return [{ id: "__invalid_force_sub_config__", url: CHANNEL_DEFAULT, name: "إعداد القنوات يحتاج مراجعة", enabled: true }];
+      const normalized = parsed.slice(0, 20).map(item => {
+        const id = String(item?.id || "").trim(), url = String(item?.url || "").trim();
+        const name = String(item?.name || id).trim().slice(0, 80);
+        const validLink = isValidForceSubChannelLink(id, url);
+        return validLink ? { id, url, name: name || id, enabled: item?.enabled !== false } : null;
+      });
+      if (normalized.some(x => !x)) return [{ id: "__invalid_force_sub_config__", url: CHANNEL_DEFAULT, name: "إعداد القنوات يحتاج مراجعة", enabled: true }];
+      return normalized;
+    } catch (e) { console.error("Invalid force_sub_channels:", e?.message || e); return [{ id: "__invalid_force_sub_config__", url: CHANNEL_DEFAULT, name: "إعداد القنوات يحتاج مراجعة", enabled: true }]; }
+  }
+  const id = String(await setting(env, "force_sub_channel", env.CHANNEL_ID || "@DCo_Sy") || "").trim();
+  const url = safeHttpUrl(String(await setting(env, "force_sub_url", env.CHANNEL_URL || CHANNEL_DEFAULT) || CHANNEL_DEFAULT), CHANNEL_DEFAULT);
+  return id ? [{ id, url, name: "القناة الرسمية", enabled: true }] : [];
+}
+
+async function validateForceSubChannelsForBot(env, channels) {
+  const active = (Array.isArray(channels) ? channels : []).filter(x => x.enabled);
+  if (!active.length) return { ok: true };
+  let me;
+  try { me = await tg(env, "getMe", {}); }
+  catch (e) { return { ok: false, error: "تعذر التحقق من حساب البوت: " + String(e?.message || e).slice(0,120) }; }
+  if (!me?.id) return { ok: false, error: "تعذر الحصول على معرف البوت من Telegram." };
+  for (const channel of active) {
+    try {
+      const member = await tg(env, "getChatMember", { chat_id: channel.id, user_id: Number(me.id) });
+      if (!["administrator", "creator"].includes(String(member?.status || ""))) {
+        return { ok: false, error: "يجب إضافة البوت مشرفاً في القناة " + channel.id + " قبل تفعيلها." };
+      }
+    } catch (e) {
+      return { ok: false, error: "تعذر الوصول إلى القناة " + channel.id + ". تحقق من المعرف ورابط الدعوة ومنح البوت صلاحية المشرف." };
     }
-  };
+  }
+  return { ok: true };
+}
+
+async function checkForceSub(env, userId, admin) {
+  if (admin || (await setting(env, "force_sub_enabled", "0")) !== "1") return { ok: true };
+  const channels = (await getForceSubChannels(env)).filter(x => x.enabled);
+  if (!channels.length) return { ok: true };
+  const cacheKey = String(userId) + ":" + channels.map(x => x.id).join(",");
+  const cached = FORCE_SUB_MEMBER_CACHE.get(cacheKey);
+  if (cached && cached > Date.now()) return { ok: true };
+  FORCE_SUB_MEMBER_CACHE.delete(cacheKey);
+  const results = await Promise.all(channels.map(async channel => {
+    try {
+      const member = await tg(env, "getChatMember", { chat_id: channel.id, user_id: Number(userId) });
+      return { channel, ok: ["member", "administrator", "creator"].includes(String(member?.status || "")), error: false };
+    } catch (e) {
+      console.error("forceSub check error:", channel.id, e?.message || e);
+      return { channel, ok: false, error: true };
+    }
+  }));
+  const missing = results.filter(x => !x.ok).map(x => x.channel);
+  if (missing.length) return { ok: false, channels: missing, verificationError: results.some(x => x.error) };
+  FORCE_SUB_MEMBER_CACHE.set(cacheKey, Date.now() + 30000);
+  if (FORCE_SUB_MEMBER_CACHE.size > 5000) {
+    const cutoff = Date.now();
+    for (const [key, expires] of FORCE_SUB_MEMBER_CACHE) if (expires <= cutoff) FORCE_SUB_MEMBER_CACHE.delete(key);
+    if (FORCE_SUB_MEMBER_CACHE.size > 5000) FORCE_SUB_MEMBER_CACHE.clear();
+  }
+  return { ok: true };
+}
+
+function forceSubPrompt(lang, channels, verificationError = false) {
+  const en = lang === "en", list = Array.isArray(channels) ? channels.slice(0, 20) : [];
+  const text = en
+    ? (verificationError ? "⚠️ <b>Subscription verification failed for one or more channels.</b>\n\nPlease retry shortly and ensure the bot is an administrator in every required channel." : "📢 <b>Channel Subscription Required</b>\n\nJoin every channel below, then press <b>Verify Subscription</b>.")
+    : (verificationError ? "⚠️ <b>تعذر التحقق من الاشتراك في قناة أو أكثر.</b>\n\nيرجى المحاولة لاحقاً والتأكد من إضافة البوت مشرفاً في جميع القنوات المطلوبة." : "📢 <b>الاشتراك الإجباري في القنوات</b>\n\nيرجى الاشتراك في جميع القنوات التالية، ثم اضغط «تحقق من الاشتراك».") ;
+  const rows = list.map((c,i) => [{ text: (en ? "📢 Join channel " : "📢 اشترك في القناة ") + (i+1) + (c.name && c.name !== c.id ? " — " + c.name : ""), url: safeHttpUrl(c.url, CHANNEL_DEFAULT) }]);
+  rows.push([{ text: en ? "✅ Verify Subscription" : "✅ تحقق من الاشتراك", callback_data: "check_sub" }]);
+  return { text, keyboard: { inline_keyboard: rows } };
 }
 
 function actionBar(lang = "ar", { back = "home", retry = null, cancel = false, includeHome = true } = {}) {
@@ -6669,22 +6718,31 @@ ${invoice}
     return true;
   }
 
-  if (st.state === "admin_fsub_channel" && admin && text) {
-    const parts = text.split("|").map(s => s.trim());
-    const chId = parts[0] || "";
-    const candidateUrl = parts[1] || (chId.startsWith("@") ? `https://t.me/${chId.slice(1)}` : CHANNEL_DEFAULT);
-    const chUrl = safeHttpUrl(candidateUrl, CHANNEL_DEFAULT);
-    if (!chId) {
-      await send(env, chat, "أرسل معرف القناة مثل:\n<code>@DCo_Sy | https://t.me/DCo_Sy</code>", {
-        inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]]
-      });
+  if (st.state === "admin_fsub_channels" && admin && text) {
+    const lines = text.trim().toUpperCase() === "EMPTY" ? [] : text.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    if (lines.length > 20) {
+      await send(env, chat, "⚠️ الحد الأقصى 20 قناة. قلّل القائمة ثم أعد إرسالها.", { inline_keyboard: [[{ text: "❌ إلغاء", callback_data: "adm_fsub_cancel" }]] });
       return true;
     }
-    await putSetting(env, "force_sub_channel", chId);
-    await putSetting(env, "force_sub_url", chUrl);
+    const channels = [];
+    for (const line of lines) {
+      const p = line.split("|").map(x => x.trim()), chId = p[0] || "";
+      const url = p[1] || (chId.startsWith("@") ? `https://t.me/${chId.slice(1)}` : "");
+      const name = (p[2] || chId).slice(0,80), enabled = p[3] !== "0";
+      const validLink = isValidForceSubChannelLink(chId, url);
+      if (!validLink || channels.some(x => x.id === chId)) {
+        await send(env, chat, "⚠️ صيغة أو معرف القناة غير صالح أو مكرر. الصيغة لكل سطر:\n<code>@ChannelName | https://t.me/ChannelName | اسم القناة | 1</code>\nللقناة الخاصة: معرف -100... ورابط دعوة https://t.me/+... . استخدم 0 لتعطيل القناة.");
+        return true;
+      }
+      channels.push({ id: chId, url, name, enabled });
+    }
+    const botCheck = await validateForceSubChannelsForBot(env, channels);
+    if (!botCheck.ok) { await send(env, chat, "⚠️ " + esc(botCheck.error) + "\nلم يتم حفظ أي تغيير."); return true; }
+    await putSetting(env, "force_sub_channels", JSON.stringify(channels));
+    if (channels[0]) { await putSetting(env, "force_sub_channel", channels[0].id); await putSetting(env, "force_sub_url", channels[0].url); }
     await clearState(env, id);
-    await log(env, "fsub_channel_update", `${chId} | ${chUrl}`);
-    await send(env, chat, `✅ تم حفظ قناة الاشتراك الإجباري:\nالمعرف: <code>${esc(chId)}</code>\nالرابط: ${esc(chUrl)}`, await adminKeyboard(env));
+    await log(env, "fsub_channels_update", "count=" + channels.length + ";admin=" + id);
+    await send(env, chat, "✅ تم حفظ قائمة الاشتراك الإجباري (" + channels.length + " قناة).", await adminKeyboard(env));
     return true;
   }
 
@@ -6956,7 +7014,7 @@ async function guardAccess(env, chat, id, chatType, lang, isCallback = false, kn
 
   const subCheck = await checkForceSub(env, id, admin);
   if (!subCheck.ok) {
-    const prompt = forceSubPrompt(lang, subCheck.url, Boolean(subCheck.verificationError));
+    const prompt = forceSubPrompt(lang, subCheck.channels || [], Boolean(subCheck.verificationError));
     if (!isCallback) await send(env, chat, prompt.text, prompt.keyboard);
     return { ok: false, admin, reason: "force_sub", prompt };
   }
@@ -9028,6 +9086,16 @@ async function handleCallback(env, c, publicOrigin) {
         { inline_keyboard: [[{ text: "⬅️ لوحة الإدارة", callback_data: "adm_panel" }]] });
       return;
     }
+    if (cfg.key === "force_sub_enabled" && next === "1") {
+      const channels = await getForceSubChannels(env);
+      const botCheck = await validateForceSubChannelsForBot(env, channels);
+      if (!botCheck.ok) {
+        await clearState(env, id);
+        await edit(env, chat, messageId, "⚠️ " + esc(botCheck.error) + "\nلم يتم تفعيل الاشتراك الإجباري.",
+          { inline_keyboard: [[{ text: "📢 إدارة القنوات", callback_data: "adm_fsub_edit" }], [{ text: "⬅️ إعدادات البوت", callback_data: "adm_section_settings" }]] });
+        return;
+      }
+    }
     await putSetting(env, cfg.key, next);
     await clearState(env, id);
     await log(env, cfg.log, "enabled=" + next + ";admin=" + id);
@@ -10244,16 +10312,19 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
   
 
   if (data === "adm_fsub_edit") {
-    await setState(env, id, "admin_fsub_channel");
-    const curCh = await setting(env, "force_sub_channel", "@DCo_Sy");
-    const curUrl = await setting(env, "force_sub_url", CHANNEL_DEFAULT);
-    await edit(
-      env,
-      chat,
-      messageId,
-      `📢 <b>تعديل قناة الاشتراك الإجباري</b>\nالحالية: <code>${esc(curCh)}</code>\nالرابط: ${esc(curUrl)}\n\nأرسل المعرف والرابط بهذا الشكل (يجب أن يكون البوت مشرفاً في القناة):\n<code>@ChannelUsername | https://t.me/ChannelUsername</code>`,
-      { inline_keyboard: [[{ text: "⬅️ رجوع", callback_data: "adm_panel" }]] }
-    );
+    if (!admin) return;
+    const channels = await getForceSubChannels(env);
+    const current = channels.map(c => [c.id,c.url,c.name,c.enabled ? "1" : "0"].join(" | ")).join("\n");
+    await setState(env, id, "admin_fsub_channels", {});
+    await edit(env, chat, messageId,
+      "📢 <b>إدارة قنوات الاشتراك الإجباري</b>\nأرسل القائمة كاملة، قناة واحدة في كل سطر. تعديل السطر يحدّث القناة وحذف السطر يزيلها.\n\nالصيغة: <code>المعرف | الرابط | الاسم | 1 أو 0</code>\nمثال عام: <code>@ChannelName | https://t.me/ChannelName | القناة الأولى | 1</code>\nمثال خاص: <code>-1001234567890 | https://t.me/+InviteCode | قناة خاصة | 1</code>\n\nالقائمة الحالية:\n" + (current ? "<code>" + esc(current) + "</code>" : "لا توجد قنوات.") + "\n\nأرسل EMPTY لمسح القائمة. يجب أن يكون البوت مشرفاً في كل قناة مفعّلة.",
+      { inline_keyboard: [[{ text: "❌ إلغاء", callback_data: "adm_fsub_cancel" }]] });
+    return;
+  }
+  if (data === "adm_fsub_cancel") {
+    if (!admin) return;
+    await clearState(env, id);
+    await edit(env, chat, messageId, "تم إلغاء التعديل دون حفظ.", await adminKeyboard(env));
     return;
   }
 
@@ -11059,10 +11130,9 @@ input,textarea{background:#0b1729;color:white;width:100%;margin:5px 0}
       <div class="grid">
         <input id="fluct_pct" placeholder="نسبة التقلب % (مثال: 1.5)">
         <input id="fluct_cd" placeholder="فاصل الانتظار بالدقائق (مثال: 30)">
-        <input id="fsub_ch" placeholder="معرف القناة (مثال: @DCo_Sy)">
-        <input id="fsub_url" placeholder="رابط القناة (مثال: https://t.me/DCo_Sy)">
+        <textarea id="fsub_channels" rows="5" placeholder="@ChannelName | https://t.me/ChannelName | اسم القناة | 1&#10;-1001234567890 | https://t.me/+InviteCode | قناة خاصة | 1"></textarea>
       </div>
-      <button onclick="saveFluctAndFsub()">حفظ التقلبات والقناة</button>
+      <button onclick="saveFluctAndFsub()">حفظ التقلبات وقائمة القنوات</button>
       <button onclick="toggleFsub()" class="secondary">تفعيل / إيقاف الاشتراك الإجباري</button>
     </div>
 
@@ -11284,8 +11354,7 @@ async function load() {
   document.getElementById("ad_promo").value = d.ad_promo_text || "";
   document.getElementById("fluct_pct").value = d.fluct_min_pct || "1.0";
   document.getElementById("fluct_cd").value = d.fluct_cooldown_min || "30";
-  document.getElementById("fsub_ch").value = d.force_sub_channel || "@DCo_Sy";
-  document.getElementById("fsub_url").value = d.force_sub_url || "";
+  document.getElementById("fsub_channels").value = (d.force_sub_channels || []).map(c => [c.id,c.url,c.name,c.enabled ? "1" : "0"].join(" | ")).join("\n");
 
   const autoData = await apiCall("/auto-messages/data");
   const autoConfig = autoData.config || {};
@@ -11507,10 +11576,12 @@ const saveFluctAndFsub = () => run(async () => {
     min_pct: Number(document.getElementById("fluct_pct").value.trim()),
     cooldown_min: Number(document.getElementById("fluct_cd").value.trim())
   });
-  await apiCall("/fsub/config", {
-    channel: document.getElementById("fsub_ch").value.trim(),
-    url: document.getElementById("fsub_url").value.trim()
+  const channelLines = document.getElementById("fsub_channels").value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  const channels = channelLines.map(line => {
+    const p = line.split("|").map(x => x.trim());
+    return { id: p[0] || "", url: p[1] || "", name: p[2] || p[0] || "", enabled: p[3] !== "0" };
   });
+  await apiCall("/fsub/config", { channels });
   await load();
   show("تم حفظ إعدادات التقلبات والاشتراك الإجباري");
 });
@@ -12161,6 +12232,7 @@ async function handleAdmin(env, request) {
       fluct_cooldown_min: await setting(env, "fluct_cooldown_min", "30"),
       force_sub_channel: await setting(env, "force_sub_channel", "@DCo_Sy"),
       force_sub_url: await setting(env, "force_sub_url", CHANNEL_DEFAULT),
+      force_sub_channels: await getForceSubChannels(env),
       users: recentUsers.results || [],
       my_bots: myBots.results || [],
       ad_plans: adPlans.results || [],
@@ -12216,19 +12288,33 @@ async function handleAdmin(env, request) {
 
   if (request.method === "POST" && sub === "/fsub/toggle") {
     const next = (await setting(env, "force_sub_enabled", "0")) === "1" ? "0" : "1";
+    if (next === "1") {
+      const channels = await getForceSubChannels(env);
+      const botCheck = await validateForceSubChannelsForBot(env, channels);
+      if (!botCheck.ok) return json({ ok: false, error: botCheck.error }, 400);
+    }
     await putSetting(env, "force_sub_enabled", next);
     await log(env, "fsub_toggle_web", `enabled=${next}`);
     return json({ ok: true, force_sub_enabled: next });
   }
 
   if (request.method === "POST" && sub === "/fsub/config") {
-    const ch = String(b.channel || "").trim();
-    const chUrl = safeHttpUrl(b.url || (ch.startsWith("@") ? `https://t.me/${ch.slice(1)}` : CHANNEL_DEFAULT), CHANNEL_DEFAULT);
-    if (!ch) return json({ ok: false, error: "أدخل معرف القناة" }, 400);
-    await putSetting(env, "force_sub_channel", ch);
-    await putSetting(env, "force_sub_url", chUrl);
-    await log(env, "fsub_cfg_web", `${ch} | ${chUrl}`);
-    return json({ ok: true });
+    const input = Array.isArray(b.channels) ? b.channels : null;
+    if (!input || input.length > 20) return json({ ok: false, error: "قائمة القنوات غير صالحة (الحد الأقصى 20)." }, 400);
+    const channels = [];
+    for (const item of input) {
+      const id = String(item?.id || "").trim(), url = String(item?.url || "").trim();
+      const name = String(item?.name || id).trim().slice(0,80);
+      const validLink = isValidForceSubChannelLink(id, url);
+      if (!validLink || channels.some(x => x.id === id)) return json({ ok: false, error: "تحقق من تطابق معرف القناة مع رابطها، ومن صحة رابط الدعوة للقنوات الخاصة، وعدم تكرار المعرفات." }, 400);
+      channels.push({ id, url, name: name || id, enabled: item?.enabled !== false });
+    }
+    const botCheck = await validateForceSubChannelsForBot(env, channels);
+    if (!botCheck.ok) return json({ ok: false, error: botCheck.error }, 400);
+    await putSetting(env, "force_sub_channels", JSON.stringify(channels));
+    if (channels[0]) { await putSetting(env, "force_sub_channel", channels[0].id); await putSetting(env, "force_sub_url", channels[0].url); }
+    await log(env, "fsub_cfg_web", "count=" + channels.length);
+    return json({ ok: true, count: channels.length });
   }
 
 
