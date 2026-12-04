@@ -7291,9 +7291,9 @@ async function adminPointsView(env) {
  [{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],
  [{text:"🎟 إدارة الأكواد الترويجية",callback_data:"adm_points_promo"}],
  [{text:"👥 إعدادات الإحالات والمكافآت",callback_data:"adm_referral_config"}],
- [{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],
+ [{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_price_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],
  [{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],
- [{text:"💸 إعدادات الاستبدال",callback_data:"adm_points_redemption_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],
+ [{text:"💸 إعدادات الاستبدال",callback_data:"adm_points_price_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],
  [{text:"💳 إدارة وسائل الاستلام",callback_data:"adm_payout_methods"},{text:"📤 طلبات الاستبدال",callback_data:"adm_points_redemptions"}],
  [{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]
 ]}}; 
@@ -7390,7 +7390,7 @@ async function createPointsRedemption(env, userId, pointsAmount, shamDetails, ra
   const maximum=Number(await setting(env,"points_max_redemption","0"));
   if ((await setting(env,"points_redemption_enabled","0"))!=="1") return {ok:false,error:"خدمة الاستبدال متوقفة حالياً."};
   if (!/^\d{1,20}$/.test(uid) || !Number.isSafeInteger(points) || points<=0 || points>1000000000000 ||
-      !Number.isSafeInteger(rate) || rate<=0 || rate!==configuredRate || !Number.isSafeInteger(minimum) || minimum<=0 ||
+      !Number.isFinite(rate) || rate<=0 || Math.abs(rate-configuredRate)>1e-12 || !Number.isSafeInteger(minimum) || minimum<=0 ||
       !Number.isSafeInteger(maximum) || maximum<0 || points<minimum || (maximum>0 && points>maximum) ||
       details.length<5 || details.length>300 || !method || method.display_name!==methodName || detailsSnapshot.length<5 || detailsSnapshot.length>300 || !Number.isSafeInteger(feeAmountMinor) || feeAmountMinor<0) return {ok:false,error:"بيانات طلب الاستبدال غير صالحة أو تغيرت الإعدادات."};
   const payout=Math.floor(points*price.syp/price.points);
