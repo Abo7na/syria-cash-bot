@@ -6130,37 +6130,28 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
     await setState(env,id,d.method_id?"admin_payout_method_edit_review":"admin_payout_method_review",{...d,name:d.name,instructions});await send(env,chat,"🧾 <b>مراجعة الوسيلة</b>\n"+esc(d.name)+"\n"+esc(instructions||"لا توجد تعليمات"),{inline_keyboard:[[{text:d.method_id?"✅ تأكيد التعديل":"✅ تأكيد الإضافة",callback_data:d.method_id?"adm_payout_method_edit_confirm":"adm_payout_method_confirm"}],[{text:"❌ إلغاء",callback_data:"adm_payout_cancel"}]]});return true;
   }
   if (st.state === "points_redeem_amount" && text) {
-    const points=Number(normalizeDigits(text));
-    const rate=Number(await setting(env,"points_per_currency_unit","0"));
-    const minimum=Number(await setting(env,"points_min_redemption","0"));
-    const maximum=Number(await setting(env,"points_max_redemption","0"));
-    if ((await setting(env,"points_redemption_enabled","0"))!=="1" || !Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(minimum)||minimum<=0||!Number.isSafeInteger(maximum)||maximum<0) {
-      await clearState(env,id); await send(env,chat,"⚠️ خدمة استبدال النقاط غير مهيأة حالياً. يرجى مراجعة الإدارة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true})); return true;
-    }
-    if(!Number.isSafeInteger(points)||points<=0||points>1000000000000||points<minimum||(maximum>0&&points>maximum)) {
-      await send(env,chat,"⚠️ أدخل عدداً صحيحاً من النقاط ضمن الحدود المحددة. الحد الأدنى: <b>"+fmt(minimum)+"</b>"+(maximum>0?"\nالحد الأعلى: <b>"+fmt(maximum)+"</b>":"")+".",actionBar(lang,{back:"my_points",cancel:true,includeHome:true})); return true;
-    }
-    const acc=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(String(id)).first();
-    const balance=Number(acc?.cached_balance||0);
-    if(points>balance){await send(env,chat,"⚠️ رصيدك الحالي لا يكفي. رصيدك المتاح: <b>"+fmt(balance)+" نقطة</b>.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return true;}
-    const payout=Math.floor(points/rate);
-    if(!Number.isSafeInteger(payout)||payout<=0){await send(env,chat,"⚠️ عدد النقاط لا ينتج عنه مبلغ تحويل صالح وفق سعر التحويل الحالي.");return true;}
-    await setState(env,id,"points_redeem_details",{...(st.data||{}),points_amount:points,rate_snapshot:rate,payout_amount:payout});
-    await send(env,chat,"💳 <b>بيانات الاستلام — "+esc(st.data?.payout_method_name||"شام كاش")+"</b>\n"+esc(st.data?.payout_method_instructions||"أرسل بيانات الحساب أو الهاتف.")+"\nأرسل بياناتك لهذه الوسيلة.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));
-    return true;
+    const points=Number(normalizeDigits(text)),price=await pointsPrice(env);
+    const minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
+    if((await setting(env,"points_redemption_enabled","0"))!=="1"||!price.valid||!Number.isSafeInteger(minimum)||minimum<=0||!Number.isSafeInteger(maximum)||maximum<0){await clearState(env,id);await send(env,chat,"⚠️ خدمة الاستبدال غير مهيأة حالياً.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return true;}
+    if(!Number.isSafeInteger(points)||points<=0||points>1000000000000||points<minimum||(maximum>0&&points>maximum)){await send(env,chat,"⚠️ أدخل عدد نقاط صحيحاً ضمن الحدود المحددة. الحد الأدنى: <b>"+fmt(minimum)+"</b>"+(maximum>0?"\nالحد الأعلى: <b>"+fmt(maximum)+"</b>":"")+".",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return true;}
+    const acc=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(String(id)).first(),balance=Number(acc?.cached_balance||0);
+    if(points>balance){await send(env,chat,"⚠️ رصيدك الحالي لا يكفي. رصيدك المتاح: <b>"+fmt(balance)+" نقطة</b>.");return true;}
+    const payout=Math.floor(points*price.syp/price.points);
+    if(!Number.isSafeInteger(payout)||payout<=0){await send(env,chat,"⚠️ عدد النقاط لا ينتج عنه مبلغ تحويل صالح وفق السعر الحالي.");return true;}
+    await setState(env,id,"points_redeem_details",{...(st.data||{}),points_amount:points,rate_snapshot:price.points/price.syp,price_syp_snapshot:price.syp,price_points_snapshot:price.points,payout_amount:payout});
+    await send(env,chat,"💳 <b>بيانات الاستلام — "+esc(st.data?.payout_method_name||"شام كاش")+"</b>\n"+esc(st.data?.payout_method_instructions||"أرسل بيانات الحساب أو الهاتف.")+"\nأرسل بياناتك لهذه الوسيلة.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return true;
   }
   if (st.state === "points_redeem_details" && text) {
-    const details=String(text).trim(),d=st.data||{};
-    if(details.length<5||details.length>300){await send(env,chat,"⚠️ بيانات الاستلام يجب أن تكون بين 5 و300 حرف. أعد إرسالها بشكل صحيح.");return true;}
-    const rate=Number(await setting(env,"points_per_currency_unit","0")),minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
+    const details=String(text).trim(),d=st.data||{},price=await pointsPrice(env);
+    if(details.length<5||details.length>300){await send(env,chat,"⚠️ بيانات الاستلام يجب أن تكون بين 5 و300 حرف.");return true;}
+    const minimum=Number(await setting(env,"points_min_redemption","0")),maximum=Number(await setting(env,"points_max_redemption","0"));
     const balanceRow=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(String(id)).first();
     const balance=Number(balanceRow?.cached_balance||0),points=Number(d.points_amount);
-    if((await setting(env,"points_redemption_enabled","0"))!=="1"||!Number.isSafeInteger(rate)||rate<=0||rate!==Number(d.rate_snapshot)||!Number.isSafeInteger(minimum)||points<minimum||!Number.isSafeInteger(maximum)||maximum<0||(maximum>0&&points>maximum)||points>balance){
-      await clearState(env,id);await send(env,chat,"⚠️ تغيرت إعدادات الاستبدال أو لم يعد رصيدك كافياً. ابدأ طلباً جديداً من محفظة النقاط.");return true;
+    if((await setting(env,"points_redemption_enabled","0"))!=="1"||!price.valid||price.syp!==Number(d.price_syp_snapshot)||price.points!==Number(d.price_points_snapshot)||!Number.isSafeInteger(minimum)||points<minimum||!Number.isSafeInteger(maximum)||maximum<0||(maximum>0&&points>maximum)||points>balance){
+      await clearState(env,id);await send(env,chat,"⚠️ تغير السعر أو إعدادات الاستبدال أو لم يعد رصيدك كافياً. ابدأ طلباً جديداً.");return true;
     }
     await setState(env,id,"points_redeem_confirm",{...d,sham_cash_details:details,request_token:crypto.randomUUID()});
-    await send(env,chat,lang==="en"?"🧾 <b>Review points redemption</b>\n━━━━━━━━━━━━━━━━━━\n⭐ Points to redeem: <b>"+fmt(points)+"</b>\n💸 Estimated payout: <b>"+fmt(Math.floor(points/rate))+" SYP</b>\n📊 Rate: <b>"+fmt(rate)+" points per 1 SYP</b>\n💳 Payout method: <b>"+esc(d.payout_method_name||"Sham Cash")+"</b>\n📱 Receiving details: <code>"+esc(details)+"</code>\n\nPoints will be reserved when you submit. Confirm?":"🧾 <b>مراجعة طلب استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n⭐ النقاط المطلوب استبدالها: <b>"+fmt(points)+"</b>\n💸 المبلغ المتوقع: <b>"+fmt(Math.floor(points/rate))+" ل.س</b>\n📊 سعر التحويل: <b>"+fmt(rate)+" نقطة لكل 1 ل.س</b>\n💳 وسيلة الاستلام: <b>"+esc(d.payout_method_name||"شام كاش")+"</b>\n📱 بيانات الاستلام: <code>"+esc(details)+"</code>\n📌 التعليمات: "+esc(d.payout_method_instructions||"—")+"\n\nسيتم حجز النقاط فور إرسال الطلب. هل تؤكد؟",{inline_keyboard:[[{text:lang==="en"?"✅ Confirm request":"✅ تأكيد الطلب",callback_data:"points_redeem_confirm"},{text:lang==="en"?"❌ Cancel":"❌ إلغاء",callback_data:"points_redeem_cancel"}]]});
-    return true;
+    await send(env,chat,lang==="en"?"🧾 <b>Review points redemption</b>\n━━━━━━━━━━━━━━━━━━\n⭐ Points: <b>"+fmt(points)+"</b>\n💸 Payout: <b>"+fmt(d.payout_amount)+" SYP</b>\n📊 Price: <b>"+fmt(d.price_syp_snapshot)+" SYP for "+fmt(d.price_points_snapshot)+" points</b>\n💳 Method: <b>"+esc(d.payout_method_name||"Sham Cash")+"</b>\n📱 Details: <code>"+esc(details)+"</code>\n\nConfirm?":"🧾 <b>مراجعة طلب استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\n⭐ النقاط: <b>"+fmt(points)+"</b>\n💸 المبلغ المتوقع: <b>"+fmt(d.payout_amount)+" ل.س</b>\n📊 السعر: <b>"+fmt(d.price_syp_snapshot)+" ل.س مقابل "+fmt(d.price_points_snapshot)+" نقطة</b>\n💳 الوسيلة: <b>"+esc(d.payout_method_name||"شام كاش")+"</b>\n📱 بيانات الاستلام: <code>"+esc(details)+"</code>\n\nهل تؤكد؟",{inline_keyboard:[[{text:lang==="en"?"✅ Confirm request":"✅ تأكيد الطلب",callback_data:"points_redeem_confirm"},{text:lang==="en"?"❌ Cancel":"❌ إلغاء",callback_data:"points_redeem_cancel"}]]});return true;
   }
   if(st.state==="admin_points_redemption_review" && admin && text){
     const d=st.data||{};
@@ -6178,21 +6169,13 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
   }
 
   if (st.state === "points_topup_amount" && text) {
-    const amountText=normalizeDigits(text).replace(/[٬,]/g,"");
-    const amount=Number(amountText);
-    const minimum=Number(await setting(env,"points_min_topup_amount","0"));
-    const rate=Number(await setting(env,"points_topup_rate_points_per_1000","0"));
-    if (!Number.isSafeInteger(amount) || amount<=0 || amount>1000000000000 || !Number.isSafeInteger(minimum) || minimum<=0 || !Number.isSafeInteger(rate) || rate<=0) {
-      await clearState(env,id);
-      await send(env,chat,lang==="en"?"⚠️ Top-up is not configured correctly. Please contact support.":"⚠️ إعدادات شحن النقاط غير مكتملة حالياً. يرجى مراجعة الإدارة.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));
-      return true;
-    }
-    if(amount<minimum){await send(env,chat,lang==="en"?"The minimum top-up is "+fmt(minimum)+" SYP.":"الحد الأدنى للشحن هو <b>"+fmt(minimum)+" ل.س</b>. أرسل مبلغاً مساوياً له أو أكبر.",actionBar(lang,{back:"my_points",cancel:true,includeHome:true}));return true;}
-    const points=Math.floor(amount*rate/1000);
-    if(!Number.isSafeInteger(points)||points<=0){await send(env,chat,"⚠️ المبلغ ينتج عنه عدد نقاط غير صالح. أرسل مبلغاً أكبر أو تواصل مع الإدارة.");return true;}
-    await setState(env,id,"points_topup_confirm",{payment_amount:amount,points_amount:points,rate_points_per_1000:rate});
-    await send(env,chat,lang==="en"?"🧾 <b>Review points top-up</b>\n━━━━━━━━━━━━━━━━━━\n💳 Payment: <b>"+fmt(amount)+" SYP</b>\n⭐ Points to receive: <b>"+fmt(points)+"</b>\n📊 Rate: "+fmt(rate)+" points per 1,000 SYP\n\nContinue?":"🧾 <b>مراجعة طلب شحن النقاط</b>\n━━━━━━━━━━━━━━━━━━\n💳 مبلغ الشحن: <b>"+fmt(amount)+" ل.س</b>\n⭐ النقاط التي ستحصل عليها: <b>"+fmt(points)+" نقطة</b>\n📊 معدل التحويل: كل 1,000 ل.س = "+fmt(rate)+" نقطة\n\nهل تريد المتابعة؟",{inline_keyboard:[[{text:lang==="en"?"✅ Continue":"✅ متابعة",callback_data:"points_topup_confirm"},{text:lang==="en"?"❌ Cancel":"❌ إلغاء",callback_data:"points_topup_cancel"}]]});
-    return true;
+    const amount=Number(normalizeDigits(text).replace(/[٬,]/g,"")),minimum=Number(await setting(env,"points_min_topup_amount","0")),price=await pointsPrice(env);
+    if(!Number.isSafeInteger(amount)||amount<=0||amount>1000000000000||!Number.isSafeInteger(minimum)||minimum<=0||!price.valid){await clearState(env,id);await send(env,chat,"⚠️ إعدادات شحن النقاط غير مكتملة حالياً.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return true;}
+    if(amount<minimum){await send(env,chat,"الحد الأدنى للشحن هو <b>"+fmt(minimum)+" ل.س</b>. أرسل مبلغاً مساوياً له أو أكبر.");return true;}
+    const points=Math.floor(amount*price.points/price.syp);
+    if(!Number.isSafeInteger(points)||points<=0){await send(env,chat,"⚠️ المبلغ ينتج عنه عدد نقاط غير صالح.");return true;}
+    await setState(env,id,"points_topup_confirm",{payment_amount:amount,points_amount:points,rate_points_per_1000:price.points/price.syp,price_syp_snapshot:price.syp,price_points_snapshot:price.points});
+    await send(env,chat,lang==="en"?"🧾 <b>Review points top-up</b>\n💳 Payment: <b>"+fmt(amount)+" SYP</b>\n⭐ Points: <b>"+fmt(points)+"</b>\n📊 Price: "+fmt(price.syp)+" SYP for "+fmt(price.points)+" points\n\nContinue?":"🧾 <b>مراجعة طلب شحن النقاط</b>\n💳 مبلغ الشحن: <b>"+fmt(amount)+" ل.س</b>\n⭐ النقاط: <b>"+fmt(points)+" نقطة</b>\n📊 السعر: كل "+fmt(price.syp)+" ل.س = "+fmt(price.points)+" نقطة\n\nهل تريد المتابعة؟",{inline_keyboard:[[{text:lang==="en"?"✅ Continue":"✅ متابعة",callback_data:"points_topup_confirm"},{text:lang==="en"?"❌ Cancel":"❌ إلغاء",callback_data:"points_topup_cancel"}]]});return true;
   }
 
   if (st.state === "points_topup_tx" && text) {
