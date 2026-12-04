@@ -189,6 +189,7 @@ const SCHEMA = [
  telegram_id TEXT PRIMARY KEY,
  username TEXT,
  first_name TEXT,
+ last_name TEXT NOT NULL DEFAULT '',
  language TEXT NOT NULL DEFAULT 'ar',
  is_banned INTEGER NOT NULL DEFAULT 0,
  ban_reason TEXT NOT NULL DEFAULT '',
@@ -444,6 +445,25 @@ const SCHEMA = [
  request_key TEXT NOT NULL DEFAULT '',
  payout_reference TEXT NOT NULL DEFAULT ''
 )`,
+`CREATE TABLE IF NOT EXISTS points_redemption_audit (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ redemption_id INTEGER NOT NULL UNIQUE,
+ telegram_id TEXT NOT NULL,
+ public_name TEXT NOT NULL DEFAULT '',
+ amount REAL NOT NULL,
+ currency TEXT NOT NULL DEFAULT 'SYP',
+ paid_at TEXT NOT NULL,
+ proof_file_id TEXT NOT NULL DEFAULT '',
+ proof_deadline TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'waiting_proof' CHECK(status IN ('waiting_proof','pending_publish','publishing','published')),
+ attempts INTEGER NOT NULL DEFAULT 0,
+ next_attempt_at TEXT NOT NULL DEFAULT '',
+ channel_message_id INTEGER,
+ published_at TEXT,
+ last_error TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`,
+`CREATE INDEX IF NOT EXISTS idx_points_redemption_audit_queue ON points_redemption_audit(status,proof_deadline,next_attempt_at)`,
 `CREATE TABLE IF NOT EXISTS points_promo_codes (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  code TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -1183,6 +1203,7 @@ async function initOnce(env) {
   try {
     await database(env).batch(SCHEMA.map(q => database(env).prepare(q)));
 
+    await safeAlter(env, "ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0");
     await safeAlter(env, "ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE users ADD COLUMN banned_at TEXT");
@@ -1288,7 +1309,8 @@ async function initOnce(env) {
       ["ad_url", ""],
       ["ad_expires_at", ""],
       ["auto_channel_config", "{\"enabled\":false,\"dailyCount\":2,\"target\":\"\",\"slots\":[]}"],
-      ["auto_channel_sent", "{}"]
+      ["auto_channel_sent", "{}"],
+      ["points_redemption_channel", ""]
     ];
 
     await database(env).batch(
@@ -2606,6 +2628,30 @@ async function automaticChannelRatesFooter(env) {
   return safeHtmlSlice(out, 4050);
 }
 
+async function processPointsRedemptionAudit(env) {
+  const channel=String(await setting(env,"points_redemption_channel","")||"").trim();
+  if(!channel)return;
+  const stamp=now();
+  const due=await database(env).prepare("SELECT * FROM points_redemption_audit WHERE (status='waiting_proof' AND proof_deadline<=?) OR (status='pending_publish' AND (next_attempt_at='' OR next_attempt_at<=?)) OR (status='publishing' AND next_attempt_at<=?) ORDER BY id ASC LIMIT 10").bind(stamp,stamp,stamp).all();
+  for(const row of due.results||[]){
+    const lockUntil=new Date(Date.now()+5*60*1000).toISOString();
+    const claim=await database(env).prepare("UPDATE points_redemption_audit SET status='publishing',next_attempt_at=? WHERE id=? AND ((status='waiting_proof' AND proof_deadline<=?) OR (status='pending_publish' AND (next_attempt_at='' OR next_attempt_at<=?)) OR (status='publishing' AND next_attempt_at<=?))").bind(lockUntil,Number(row.id),stamp,stamp,stamp).run();
+    if(Number(claim?.meta?.changes||0)!==1)continue;
+    const name=esc(row.public_name||"عميل سوريا كاش"),amount=fmt(row.amount),currency=esc(row.currency||"SYP"),date=esc(fmtSyriaShortDate(row.paid_at,"ar"));
+    const caption="📢 <b>سجل استبدال مكتمل</b>\n━━━━━━━━━━━━━━━━━━\n👤 العميل: <b>"+name+"</b>\n🧾 رقم العملية: <code>#"+row.redemption_id+"</code>\n💰 مبلغ الاستبدال: <b>"+amount+" "+currency+"</b>\n📅 تاريخ التنفيذ: <b>"+date+"</b>\n"+(row.proof_file_id?"\n📸 صورة إشعار الاستلام: <i>مقدمة من العميل</i>":"\n📄 لم يقدّم العميل صورة إشعار الاستلام خلال مهلة الـ10 دقائق.");
+    try{
+      const sent=row.proof_file_id?await sendPhotoMsg(env,channel,String(row.proof_file_id),caption):await send(env,channel,caption);
+      await database(env).prepare("UPDATE points_redemption_audit SET status='published',channel_message_id=?,published_at=?,last_error='' WHERE id=? AND status='publishing'").bind(Number(sent?.message_id||0)||null,now(),Number(row.id)).run();
+      await log(env,"points_redemption_audit_published","redemption_id="+row.redemption_id+";with_photo="+(row.proof_file_id?"1":"0"));
+    }catch(e){
+      const attempts=Number(row.attempts||0)+1,delay=Math.min(60,Math.pow(2,Math.min(attempts,6)));
+      const next=new Date(Date.now()+delay*60*1000).toISOString();
+      await database(env).prepare("UPDATE points_redemption_audit SET status='pending_publish',attempts=?,next_attempt_at=?,last_error=? WHERE id=? AND status='publishing'").bind(attempts,next,String(e?.message||e).slice(0,500),Number(row.id)).run();
+      await log(env,"points_redemption_audit_publish_failed","redemption_id="+row.redemption_id+";attempt="+attempts+";error="+String(e?.message||e).slice(0,300)).catch(()=>{});
+    }
+  }
+}
+
 async function processAutomaticChannelMessages(env) {
   const configRaw = await setting(env, "auto_channel_config", "");
   const config = parseAutoChannelConfig(configRaw);
@@ -3745,6 +3791,7 @@ async function adminSectionKeyboard(env, section) {
       [{ text: maint ? "🟢 إيقاف الصيانة" : "🔴 تشغيل الصيانة", callback_data: "adm_maint_toggle" }, { text: "✏️ رسالة الصيانة", callback_data: "adm_maint_msg" }],
       [{ text: showMenu ? "🙈 إخفاء قائمة المستخدم" : "👁 إظهار قائمة المستخدم", callback_data: "adm_menu_toggle" }, { text: "🎛 تفعيل/تعطيل الأزرار", callback_data: "adm_features" }],
       [{ text: "👁️‍🗨️ إظهار وإخفاء أقسام المستخدم", callback_data: "adm_user_ui" }],
+      [{ text: "🧾 قناة سجلات استبدال النقاط", callback_data: "adm_redemption_channel" }],
     ],
     data: [
       [{ text: "🔴 تصفير شامل", callback_data: "adm_reset_db_confirm" }],
@@ -3796,11 +3843,12 @@ async function clearState(env, id) {
 async function upsertUser(env, u) {
   const ts = now();
   await database(env).prepare(`
-    INSERT INTO users(telegram_id,username,first_name,created_at,last_seen)
-    VALUES(?,?,?,?,?)
+    INSERT INTO users(telegram_id,username,first_name,last_name,created_at,last_seen)
+    VALUES(?,?,?,?,?,?)
     ON CONFLICT(telegram_id) DO UPDATE SET
       username=excluded.username,
       first_name=excluded.first_name,
+      last_name=excluded.last_name,
       last_seen=CASE
         WHEN users.last_seen IS NULL
           OR julianday(excluded.last_seen) >= julianday(users.last_seen) + (5.0 / 1440.0)
@@ -3809,9 +3857,10 @@ async function upsertUser(env, u) {
       END
     WHERE users.username IS NOT excluded.username
       OR users.first_name IS NOT excluded.first_name
+      OR users.last_name IS NOT excluded.last_name
       OR users.last_seen IS NULL
       OR julianday(excluded.last_seen) >= julianday(users.last_seen) + (5.0 / 1440.0)
-  `).bind(String(u.id), u.username || "", u.first_name || "", ts, ts).run();
+  `).bind(String(u.id), u.username || "", u.first_name || "", u.last_name || "", ts, ts).run();
 }
 
 async function userLang(env, id) {
@@ -5748,6 +5797,23 @@ async function processAdDecision(env, reqId, action) {
 async function handleMessageState(env, chat, id, m, text, lang, admin) {
   const st = await getState(env, id);
   if (!st) return false;
+  if(st.state==="points_redemption_proof"){
+    if(!Array.isArray(m.photo)||!m.photo.length){await send(env,chat,"📸 أرسل صورة إشعار الاستلام كصورة عبر تيليجرام. المهلة 10 دقائق من وقت تأكيد التحويل.");return true;}
+    const d=st.data||{},rid=Number(d.redemption_id),proof=String(m.photo[m.photo.length-1]?.file_id||"");
+    const audit=await database(env).prepare("SELECT status,proof_deadline FROM points_redemption_audit WHERE redemption_id=? AND telegram_id=?").bind(rid,String(id)).first();
+    if(!audit||audit.status!=="waiting_proof"||Date.parse(audit.proof_deadline)<=Date.now()){
+      await clearState(env,id);await send(env,chat,"⏳ انتهت مهلة إرسال الصورة. سيُنشر سجل العملية تلقائياً دون صورة.");return true;
+    }
+    const saved=await database(env).prepare("UPDATE points_redemption_audit SET proof_file_id=?,status='pending_publish',next_attempt_at='',last_error='' WHERE redemption_id=? AND telegram_id=? AND status='waiting_proof' AND proof_deadline>?").bind(proof,rid,String(id),now()).run();
+    if(Number(saved?.meta?.changes||0)!==1){await clearState(env,id);await send(env,chat,"⏳ انتهت مهلة إرسال الصورة. سيُنشر سجل العملية دون صورة.");return true;}
+    await clearState(env,id);await send(env,chat,"✅ تم استلام صورة إشعارك وربطها بطلب الاستبدال #"+rid+". ستُنشر مع سجل العملية في القناة الرسمية.");return true;
+  }
+  if(admin&&text&&st.state==="admin_redemption_channel_target"){
+    const value=String(text).trim(),target=value==="—"?"":value;
+    if(target&&!(/^@[A-Za-z0-9_]{5,32}$/.test(target)||/^-100\d{6,}$/.test(target))){await send(env,chat,"⚠️ معرف القناة غير صالح. أرسل @username أو رقم القناة -100...");return true;}
+    await putSetting(env,"points_redemption_channel",target);await clearState(env,id);await log(env,"points_redemption_channel_updated","admin="+id+";configured="+(target?"1":"0"));
+    await send(env,chat,"✅ تم حفظ إعداد قناة سجلات الاستبدال."+(target?"\nالقناة: <code>"+esc(target)+"</code>":"\nتم إلغاء ربط القناة."),{inline_keyboard:[[{text:"⬅️ إعدادات البوت",callback_data:"adm_section_settings"}]]});return true;
+  }
   if(admin&&text&&st.state==="admin_auto_channel_target"){
     const value=String(text).trim(),cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config","")),target=value==="—"?"":value;
     if(target&&!(/^@[A-Za-z0-9_]{5,32}$/.test(target)||/^-100\\d{6,}$/.test(target))){await send(env,chat,"⚠️ معرف القناة غير صالح. أرسل @username أو رقم -100...");return true;}
@@ -7399,6 +7465,16 @@ async function reviewPointsRedemption(env, adminId, requestId, decision, payoutR
     if(Number(paidResults?.[0]?.meta?.changes||0)!==1||Number(paidResults?.[1]?.meta?.changes||0)!==1) return {ok:false,error:"تم تأكيد الدفع مسبقاً أو تعذر إنشاء سجل الدفع."};
     await log(env,"points_redemption_paid","id="+id+";user="+row.telegram_id+";amount="+row.payout_amount+";currency="+row.payout_currency+";ref="+ref+";admin="+admin);
     try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> عبر وسيلة الاستلام إلى البيانات التي قدمتها."); } catch {}
+    try {
+      const profile=await database(env).prepare("SELECT first_name,last_name,username FROM users WHERE telegram_id=?").bind(String(row.telegram_id)).first();
+      const publicName=[String(profile?.first_name||"").trim(),String(profile?.last_name||"").trim()].filter(Boolean).join(" ")|| (profile?.username?"@"+profile.username:"عميل سوريا كاش");
+      const proofDeadline=new Date(Date.now()+10*60*1000).toISOString();
+      await database(env).prepare("INSERT OR IGNORE INTO points_redemption_audit(redemption_id,telegram_id,public_name,amount,currency,paid_at,proof_deadline,status,created_at) VALUES(?,?,?,?,?,?,?,'waiting_proof',?)").bind(id,String(row.telegram_id),publicName,Number(row.payout_amount),String(row.payout_currency||"SYP"),stamp,proofDeadline,stamp).run();
+      await setState(env,row.telegram_id,"points_redemption_proof",{redemption_id:id,proof_deadline:proofDeadline});
+      try { await send(env,row.telegram_id,"📸 <b>نرجو إرسال صورة إشعار استلام التحويل</b>\n\nلإضافة الصورة إلى سجل الاستبدال المنشور في القناة الرسمية، أرسل صورة الإشعار خلال <b>10 دقائق</b> بعد إخفاء رقم الهاتف وبيانات الحساب والأرصدة وأي معلومات خاصة لا تخص عملية التحويل.\n\nإذا لم ترسل الصورة خلال المهلة، سينشر البوت سجل العملية تلقائياً باسمك وبدون صورة.\n\n🔒 لن نعرض بيانات الاستلام أو رقم هاتفك أو مرجع التحويل."); } catch {}
+    } catch(e) {
+      await log(env,"points_redemption_proof_setup_failed","redemption_id="+id+";error="+String(e?.message||e).slice(0,300)).catch(()=>{});
+    }
     return {ok:true,status:"paid"};
   }
   const previousStatus=row.status;
@@ -9108,6 +9184,13 @@ async function handleCallback(env, c, publicOrigin) {
     return;
   }
 
+
+  if(data==="adm_redemption_channel"){
+    if(!admin)return;
+    const current=String(await setting(env,"points_redemption_channel","")||"").trim();
+    await setState(env,id,"admin_redemption_channel_target",{});
+    await edit(env,chat,messageId,"🧾 <b>إعداد قناة سجلات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\nأرسل معرف القناة بالشكل <code>@ChannelName</code> أو رقمها بالشكل <code>-100...</code>.\n\nيجب إضافة البوت إلى القناة <b>كمشرف</b> ومنحه صلاحية نشر الرسائل والصور.\n\nالقناة الحالية: "+(current?"<code>"+esc(current)+"</code>":"غير محددة")+"\nلإلغاء الربط أرسل الرمز: <code>—</code>",{inline_keyboard:[[{text:"⬅️ رجوع إلى إعدادات البوت",callback_data:"adm_section_settings"}],[{text:"❌ إلغاء",callback_data:"adm_panel"}]]});return;
+  }
 
   if(data==="adm_points_promo_create"){
     if(!admin)return;
@@ -12765,6 +12848,7 @@ export default {
         await syncSafe(env, false);
         await processBroadcastJobs(env, BROADCAST_MAX_MS);
         await processRaffleDeadlineAnnouncements(env);
+        await processPointsRedemptionAudit(env);
         await processAutomaticChannelMessages(env);
       } catch (e) {
         console.error("scheduled error", e);
