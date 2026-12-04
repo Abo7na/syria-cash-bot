@@ -2757,12 +2757,34 @@ async function getForceSubChannels(env) {
         const validId = /^@[A-Za-z0-9_]{5,32}$/.test(id) || /^-100[0-9]{5,16}$/.test(id);
         const validUrl = /^https:\/\/t\.me\/[A-Za-z0-9_+/-]+(?:\?[^\s]*)?$/i.test(url);
         return validId && validUrl ? { id, url, name: name || id, enabled: item?.enabled !== false } : null;
-      }).filter(Boolean);
-    } catch (e) { console.error("Invalid force_sub_channels:", e?.message || e); return []; }
+      });
+      if (parsed.length && parsed.some(x => !x)) return [{ id: "__invalid_force_sub_config__", url: CHANNEL_DEFAULT, name: "إعداد القنوات يحتاج مراجعة", enabled: true }];
+      return parsed.filter(Boolean);
+    } catch (e) { console.error("Invalid force_sub_channels:", e?.message || e); return [{ id: "__invalid_force_sub_config__", url: CHANNEL_DEFAULT, name: "إعداد القنوات يحتاج مراجعة", enabled: true }]; }
   }
   const id = String(await setting(env, "force_sub_channel", env.CHANNEL_ID || "@DCo_Sy") || "").trim();
   const url = safeHttpUrl(String(await setting(env, "force_sub_url", env.CHANNEL_URL || CHANNEL_DEFAULT) || CHANNEL_DEFAULT), CHANNEL_DEFAULT);
   return id ? [{ id, url, name: "القناة الرسمية", enabled: true }] : [];
+}
+
+async function validateForceSubChannelsForBot(env, channels) {
+  const active = (Array.isArray(channels) ? channels : []).filter(x => x.enabled);
+  if (!active.length) return { ok: true };
+  let me;
+  try { me = await tg(env, "getMe", {}); }
+  catch (e) { return { ok: false, error: "تعذر التحقق من حساب البوت: " + String(e?.message || e).slice(0,120) }; }
+  if (!me?.id) return { ok: false, error: "تعذر الحصول على معرف البوت من Telegram." };
+  for (const channel of active) {
+    try {
+      const member = await tg(env, "getChatMember", { chat_id: channel.id, user_id: Number(me.id) });
+      if (!["administrator", "creator"].includes(String(member?.status || ""))) {
+        return { ok: false, error: "يجب إضافة البوت مشرفاً في القناة " + channel.id + " قبل تفعيلها." };
+      }
+    } catch (e) {
+      return { ok: false, error: "تعذر الوصول إلى القناة " + channel.id + ". تحقق من المعرف ورابط الدعوة ومنح البوت صلاحية المشرف." };
+    }
+  }
+  return { ok: true };
 }
 
 async function checkForceSub(env, userId, admin) {
@@ -6691,6 +6713,8 @@ ${invoice}
       }
       channels.push({ id: chId, url, name, enabled });
     }
+    const botCheck = await validateForceSubChannelsForBot(env, channels);
+    if (!botCheck.ok) { await send(env, chat, "⚠️ " + esc(botCheck.error) + "\nلم يتم حفظ أي تغيير."); return true; }
     await putSetting(env, "force_sub_channels", JSON.stringify(channels));
     if (channels[0]) { await putSetting(env, "force_sub_channel", channels[0].id); await putSetting(env, "force_sub_url", channels[0].url); }
     await clearState(env, id);
@@ -12248,6 +12272,8 @@ async function handleAdmin(env, request) {
       if (!validId || !validUrl || channels.some(x => x.id === id)) return json({ ok: false, error: "تحقق من معرفات وروابط القنوات وعدم تكرارها." }, 400);
       channels.push({ id, url, name: name || id, enabled: item?.enabled !== false });
     }
+    const botCheck = await validateForceSubChannelsForBot(env, channels);
+    if (!botCheck.ok) return json({ ok: false, error: botCheck.error }, 400);
     await putSetting(env, "force_sub_channels", JSON.stringify(channels));
     if (channels[0]) { await putSetting(env, "force_sub_channel", channels[0].id); await putSetting(env, "force_sub_url", channels[0].url); }
     await log(env, "fsub_cfg_web", "count=" + channels.length);
