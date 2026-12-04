@@ -2546,6 +2546,32 @@ function syriaClockParts(date = new Date()) {
   };
 }
 
+async function automaticChannelRatesFooter(env) {
+  const mode = await setting(env, "price_mode", "auto");
+  const last = await setting(env, "last_sync");
+  if (mode === "auto" && (!last || Date.now() - Date.parse(last) >= SYNC_MINUTES * 60000)) {
+    const refreshed = await syncSafe(env, false);
+    if (!refreshed?.ok && !refreshed?.skipped) throw Error("تعذر تحديث أسعار الصرف قبل النشر التلقائي");
+  }
+
+  const usd = await getRate(env, "USD");
+  if (!usd || !(Number(usd.buy) > 0) || !(Number(usd.sell) > 0)) {
+    throw Error("لا توجد أسعار شراء ومبيع صالحة للدولار؛ تم إيقاف نشر الرسالة لتجنب نشر أسعار ناقصة");
+  }
+
+  const central = num(await setting(env, "central_usd_mid"));
+  const updatedAt = usd.updated_at || last || now();
+  let out = "\\n\\n━━━━━━━━━━━━━━━━━━\\n";
+  out += "💱 <b>أسعار الدولار مقابل الليرة السورية</b>\\n";
+  out += "🇺🇸 الدولار الأمريكي (USD)\\n";
+  out += "🟢 مبيع: <b>" + fmt(usd.sell) + "</b> ل.س\\n";
+  out += "🔴 شراء: <b>" + fmt(usd.buy) + "</b> ل.س\\n";
+  if (central > 0) out += "🏛 السعر الرسمي التقريبي: <b>" + fmt(central) + "</b> ل.س\\n";
+  out += "🇸🇾 جميع الأسعار بالليرة السورية (ل.س).\\n";
+  out += "🕒 آخر تحديث للأسعار: " + esc(fmtSyriaTime(updatedAt));
+  return out;
+}
+
 async function processAutomaticChannelMessages(env) {
   const configRaw = await setting(env, "auto_channel_config", "");
   const config = parseAutoChannelConfig(configRaw);
@@ -2594,14 +2620,16 @@ async function processAutomaticChannelMessages(env) {
       const message = slot.mode === "rotate" && variants.length
         ? variants[Math.floor(Math.random() * variants.length)]
         : String(slot.text || "");
+      const ratesFooter = await automaticChannelRatesFooter(env);
+      const finalMessage = safeHtmlSlice(String(message || "") + ratesFooter, 4050);
       const buttonText = String(slot.buttonText || "").trim();
       const buttonUrl = String(slot.buttonUrl || "").trim();
       const keyboard = buttonText && buttonUrl
         ? { inline_keyboard: [[{ text: buttonText, url: buttonUrl }]] }
         : null;
       const photo = String(slot.photo || "").trim();
-      if (photo) await sendPhotoMsg(env, target, photo, message, keyboard);
-      else await send(env, target, message, keyboard);
+      if (photo) await sendPhotoMsg(env, target, photo, finalMessage, keyboard);
+      else await send(env, target, finalMessage, keyboard);
 
       const completedState = JSON.parse(JSON.stringify(state));
       completedState[dayStateKey][slotId] = { status: "sent", at: now() };
