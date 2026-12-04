@@ -1,0 +1,25 @@
+name: Validate Syria Cash JavaScript
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "src/index.js"
+      - ".github/workflows/validate-points-price.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: node --check src/index.js
+      - name: Check patch whitespace
+        run: git diff --check origin/main...HEAD
