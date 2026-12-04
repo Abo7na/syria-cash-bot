@@ -2746,6 +2746,19 @@ async function bulletinLinks(env) {
   return out;
 }
 
+function isValidForceSubChannelLink(id, rawUrl) {
+  const channelId = String(id || "").trim();
+  const link = String(rawUrl || "").trim();
+  if (!/^@[A-Za-z0-9_]{5,32}$/.test(channelId) && !/^-100[0-9]{5,16}$/.test(channelId)) return false;
+  try {
+    const url = new URL(link);
+    if (url.protocol !== "https:" || url.hostname.toLowerCase() !== "t.me" || url.port || url.username || url.password || url.hash) return false;
+    const path = url.pathname.replace(/^\/+|\/+$/g, "");
+    if (channelId.startsWith("@")) return path.toLowerCase() === channelId.slice(1).toLowerCase() && !url.search;
+    return /^\+[A-Za-z0-9_-]{8,}$/.test(path) || /^joinchat\/[A-Za-z0-9_-]{8,}$/.test(path);
+  } catch { return false; }
+}
+
 async function getForceSubChannels(env) {
   const raw = String(await setting(env, "force_sub_channels", "") || "").trim();
   if (raw) {
@@ -2755,9 +2768,8 @@ async function getForceSubChannels(env) {
       const normalized = parsed.slice(0, 20).map(item => {
         const id = String(item?.id || "").trim(), url = String(item?.url || "").trim();
         const name = String(item?.name || id).trim().slice(0, 80);
-        const validId = /^@[A-Za-z0-9_]{5,32}$/.test(id) || /^-100[0-9]{5,16}$/.test(id);
-        const validUrl = /^https:\/\/t\.me\/[A-Za-z0-9_+/-]+(?:\?[^\s]*)?$/i.test(url);
-        return validId && validUrl ? { id, url, name: name || id, enabled: item?.enabled !== false } : null;
+        const validLink = isValidForceSubChannelLink(id, url);
+        return validLink ? { id, url, name: name || id, enabled: item?.enabled !== false } : null;
       });
       if (normalized.some(x => !x)) return [{ id: "__invalid_force_sub_config__", url: CHANNEL_DEFAULT, name: "إعداد القنوات يحتاج مراجعة", enabled: true }];
       return normalized;
@@ -6717,9 +6729,8 @@ ${invoice}
       const p = line.split("|").map(x => x.trim()), chId = p[0] || "";
       const url = p[1] || (chId.startsWith("@") ? `https://t.me/${chId.slice(1)}` : "");
       const name = (p[2] || chId).slice(0,80), enabled = p[3] !== "0";
-      const validId = /^@[A-Za-z0-9_]{5,32}$/.test(chId) || /^-100[0-9]{5,16}$/.test(chId);
-      const validUrl = /^https:\/\/t\.me\/[A-Za-z0-9_+/-]+(?:\?[^\s]*)?$/i.test(url);
-      if (!validId || !validUrl || channels.some(x => x.id === chId)) {
+      const validLink = isValidForceSubChannelLink(chId, url);
+      if (!validLink || channels.some(x => x.id === chId)) {
         await send(env, chat, "⚠️ صيغة أو معرف القناة غير صالح أو مكرر. الصيغة لكل سطر:\n<code>@ChannelName | https://t.me/ChannelName | اسم القناة | 1</code>\nللقناة الخاصة: معرف -100... ورابط دعوة https://t.me/+... . استخدم 0 لتعطيل القناة.");
         return true;
       }
@@ -12294,9 +12305,8 @@ async function handleAdmin(env, request) {
     for (const item of input) {
       const id = String(item?.id || "").trim(), url = String(item?.url || "").trim();
       const name = String(item?.name || id).trim().slice(0,80);
-      const validId = /^@[A-Za-z0-9_]{5,32}$/.test(id) || /^-100[0-9]{5,16}$/.test(id);
-      const validUrl = /^https:\/\/t\.me\/[A-Za-z0-9_+/-]+(?:\?[^\s]*)?$/i.test(url);
-      if (!validId || !validUrl || channels.some(x => x.id === id)) return json({ ok: false, error: "تحقق من معرفات وروابط القنوات وعدم تكرارها." }, 400);
+      const validLink = isValidForceSubChannelLink(id, url);
+      if (!validLink || channels.some(x => x.id === id)) return json({ ok: false, error: "تحقق من تطابق معرف القناة مع رابطها، ومن صحة رابط الدعوة للقنوات الخاصة، وعدم تكرار المعرفات." }, 400);
       channels.push({ id, url, name: name || id, enabled: item?.enabled !== false });
     }
     const botCheck = await validateForceSubChannelsForBot(env, channels);
