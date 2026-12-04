@@ -2510,16 +2510,18 @@ function autoChannelTimePickerView(stage, data = {}) {
   const mode=data.mode==="edit"?"edit":"add";
   if(stage==="hour"){
     const rows=[];
-    for(let h=0;h<24;h+=4)rows.push(Array.from({length:4},(_,j)=>{const hour=h+j;return {text:String(hour).padStart(2,"0")+":00",callback_data:"adm_auto_hour_"+mode+"_"+String(hour).padStart(2,"0")};}));
+    const selectedHour=data.hour==null?"":String(data.hour).padStart(2,"0");
+    for(let h=0;h<24;h+=4)rows.push(Array.from({length:4},(_,j)=>{const hour=h+j,hh=String(hour).padStart(2,"0");return {text:(hh===selectedHour?"✅ ":"")+hh+":00",callback_data:"adm_auto_hour_"+mode+"_"+hh};}));
     rows.push([{text:"❌ إلغاء",callback_data:"adm_auto_messages"}]);
     return {text:"🕒 <b>اختر ساعة النشر</b>\nالتوقيت المعتمد: سوريا (دمشق)",keyboard:{inline_keyboard:rows}};
   }
   const hour=String(data.hour||"00").padStart(2,"0");
+  const selectedMinute=String(data.minute||"");
   const minuteRows=[];
   for(let m=0;m<60;m+=10){
     minuteRows.push(Array.from({length:10},(_,j)=>{
       const minute=m+j,mm=String(minute).padStart(2,"0");
-      return {text:hour+":"+mm,callback_data:"adm_auto_minute_"+mode+"_"+hour+"_"+mm};
+      return {text:(mm===selectedMinute?"✅ ":"")+mm,callback_data:"adm_auto_minute_"+mode+"_"+hour+"_"+mm};
     }));
   }
   minuteRows.push([{text:"⬅️ تغيير الساعة",callback_data:"adm_auto_time_back_"+mode}]);
@@ -9622,10 +9624,10 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
     return;
   }
   const autoTimeBack=data.match(/^adm_auto_time_back_(add|edit)$/);
-  if(autoTimeBack){if(!admin)return;const mode=autoTimeBack[1],v=autoChannelTimePickerView("hour",{mode});await edit(env,chat,messageId,v.text,v.keyboard);return;}
-  const autoHourPick=data.match(/^adm_auto_hour_(add|edit)_(\\d{2})$/);
-  if(autoHourPick){if(!admin)return;const [,mode,hour]=autoHourPick,prior=await getState(env,id);await setState(env,id,"admin_auto_channel_time_pick",{...(prior?.data||{}),mode,hour});const v=autoChannelTimePickerView("minute",{mode,hour});await edit(env,chat,messageId,v.text,v.keyboard);return;}
-  const autoMinutePick=data.match(/^adm_auto_minute_(add|edit)_(\\d{2})_(\\d{2})$/);
+  if(autoTimeBack){if(!admin)return;const mode=autoTimeBack[1],prior=await getState(env,id),v=autoChannelTimePickerView("hour",{...(prior?.data||{}),mode});await edit(env,chat,messageId,v.text,v.keyboard);return;}
+  const autoHourPick=data.match(/^adm_auto_hour_(add|edit)_(\d{2})$/);
+  if(autoHourPick){if(!admin)return;const [,mode,hour]=autoHourPick,prior=await getState(env,id);await setState(env,id,"admin_auto_channel_time_pick",{...(prior?.data||{}),mode,hour});const v=autoChannelTimePickerView("minute",{mode,hour,minute:prior?.data?.minute||""});await edit(env,chat,messageId,v.text,v.keyboard);return;}
+  const autoMinutePick=data.match(/^adm_auto_minute_(add|edit)_(\d{2})_(\d{2})$/);
   if(autoMinutePick){if(!admin)return;const [,mode,hour,minute]=autoMinutePick,time=hour+":"+minute,cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));
     if(mode==="add"){if(cfg.slots.length>=10){await edit(env,chat,messageId,"⚠️ الحد الأقصى 10 مواعيد.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}cfg.slots.push({id:"tg_"+Date.now().toString(36),enabled:true,time,mode:"auto",text:"",photo:"",buttonText:"",buttonUrl:"",variants:[]});}
     else{const st=await getState(env,id),sid=String(st?.data?.slot_id||""),slot=cfg.slots.find(x=>String(x.id)===sid);if(!slot){await edit(env,chat,messageId,"⚠️ الموعد غير موجود.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}slot.time=time;slot.mode="auto";slot.text="";slot.variants=[];}
@@ -9637,7 +9639,7 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
   if(slotAction){if(!admin)return;const [,action,sid]=slotAction;const cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));const slot=cfg.slots.find(x=>String(x.id)===sid);if(!slot){await edit(env,chat,messageId,"⚠️ الموعد غير موجود.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}
     if(action==="toggle"){slot.enabled=!slot.enabled;const saved=await saveAutoChannelTelegramConfig(env,cfg,id);if(!saved.ok){slot.enabled=!slot.enabled;await edit(env,chat,messageId,"⚠️ "+esc(saved.error),{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}const v=await autoChannelTelegramView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
     if(action==="delete"){cfg.slots=cfg.slots.filter(x=>String(x.id)!==sid);const saved=await saveAutoChannelTelegramConfig(env,cfg,id);if(!saved.ok){await edit(env,chat,messageId,"⚠️ "+esc(saved.error),{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}const v=await autoChannelTelegramView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
-    await setState(env,id,"admin_auto_channel_time_pick",{mode:"edit",slot_id:sid});const v=autoChannelTimePickerView("hour",{mode:"edit"});await edit(env,chat,messageId,"🕒 تعديل الموعد الحالي <b>"+esc(slot.time)+"</b>\n"+v.text,v.keyboard);return;
+    const [currentHour,currentMinute]=String(slot.time||"00:00").split(":");await setState(env,id,"admin_auto_channel_time_pick",{mode:"edit",slot_id:sid,hour:currentHour,minute:currentMinute});const v=autoChannelTimePickerView("hour",{mode:"edit",hour:currentHour});await edit(env,chat,messageId,"🕒 تعديل الموعد الحالي <b>"+esc(slot.time)+"</b>\n"+v.text,v.keyboard);return;
   }
 
   if (data === "adm_panel") {
