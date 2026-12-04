@@ -7390,10 +7390,10 @@ async function createPointsRedemption(env, userId, pointsAmount, shamDetails, ra
   const price=await pointsPrice(env),rate=Number(rateSnapshot),configuredRate=price.points/price.syp, minimum=Number(await setting(env,"points_min_redemption","0"));
   const maximum=Number(await setting(env,"points_max_redemption","0"));
   if ((await setting(env,"points_redemption_enabled","0"))!=="1") return {ok:false,error:"خدمة الاستبدال متوقفة حالياً."};
-  if (!/^\d{1,20}$/.test(uid) || !Number.isSafeInteger(points) || points<=0 || points>1000000000000 ||
+  if (!price.valid || !/^\d{1,20}$/.test(uid) || !Number.isSafeInteger(points) || points<=0 || points>1000000000000 ||
       !Number.isFinite(rate) || rate<=0 || Math.abs(rate-configuredRate)>1e-12 || !Number.isSafeInteger(minimum) || minimum<=0 ||
       !Number.isSafeInteger(maximum) || maximum<0 || points<minimum || (maximum>0 && points>maximum) ||
-      details.length<5 || details.length>300 || !method || method.display_name!==methodName || detailsSnapshot.length<5 || detailsSnapshot.length>300 || !Number.isSafeInteger(feeAmountMinor) || feeAmountMinor<0) return {ok:false,error:"بيانات طلب الاستبدال غير صالحة أو تغيرت الإعدادات."};
+      Number(payoutMethod.priceSypSnapshot)!==price.syp || Number(payoutMethod.pricePointsSnapshot)!==price.points || details.length<5 || details.length>300 || !method || method.display_name!==methodName || detailsSnapshot.length<5 || detailsSnapshot.length>300 || !Number.isSafeInteger(feeAmountMinor) || feeAmountMinor<0) return {ok:false,error:"بيانات طلب الاستبدال غير صالحة أو تغيرت الإعدادات."};
   const payout=Math.floor(points*price.syp/price.points);
   if (!Number.isSafeInteger(payout) || payout<=0) return {ok:false,error:"عدد النقاط لا ينتج عنه مبلغ تحويل صالح وفق السعر الحالي."};
   const requestKey=String(requestToken||"");
@@ -7795,7 +7795,7 @@ async function handleCallback(env, c, publicOrigin) {
   if(data==="points_redeem_confirm"){
     const st=await getState(env,id),d=st?.data||{};
     if(!st||st.state!=="points_redeem_confirm"){await clearState(env,id);await edit(env,chat,messageId,"⚠️ انتهت صلاحية طلب الاستبدال. ابدأ من جديد.",actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
-    const res=await createPointsRedemption(env,id,Number(d.points_amount),d.sham_cash_details,Number(d.rate_snapshot),d.request_token,{methodKey:d.payout_method_key,methodName:d.payout_method_name,detailsSnapshot:d.sham_cash_details,feeAmountMinor:0});
+    const res=await createPointsRedemption(env,id,Number(d.points_amount),d.sham_cash_details,Number(d.rate_snapshot),d.request_token,{methodKey:d.payout_method_key,methodName:d.payout_method_name,detailsSnapshot:d.sham_cash_details,feeAmountMinor:0,priceSypSnapshot:d.price_syp_snapshot,pricePointsSnapshot:d.price_points_snapshot});
     await clearState(env,id);
     if(!res.ok){await edit(env,chat,messageId,"⚠️ "+esc(res.error),actionBar(lang,{back:"my_points",cancel:false,includeHome:true}));return;}
     const adminText="💸 <b>طلب استبدال نقاط جديد #"+res.id+"</b>\nالمستخدم: <code>"+esc(id)+"</code>\nالنقاط المحجوزة: <b>"+fmt(res.points)+"</b>\nالمبلغ: <b>"+fmt(res.payout)+" ل.س</b>\nبيانات الاستلام: <code>"+esc(d.sham_cash_details)+"</code>\nالحالة: بانتظار المراجعة.";
