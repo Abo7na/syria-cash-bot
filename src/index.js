@@ -6270,6 +6270,25 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
     return true;
   }
 
+  if (st.state === "admin_points_lookup_target" && admin && text) {
+    const targetId=normalizeDigits(String(text).trim());
+    if (!/^\d{1,20}$/.test(targetId)) {
+      await send(env,chat,"⚠️ معرف المستخدم غير صالح. أرسل أرقام Telegram ID فقط.",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
+      return true;
+    }
+    const view=await adminPointsUserLookupView(env,targetId);
+    if (!view) {
+      await send(env,chat,"⚠️ لم نعثر على مستخدم بهذا المعرف. تحقق من Telegram ID وحاول مجدداً.",{inline_keyboard:[
+        [{text:"🔁 إعادة المحاولة",callback_data:"adm_points_lookup"}],
+        [{text:"❌ إلغاء",callback_data:"adm_points_cancel"}]
+      ]});
+      return true;
+    }
+    await clearState(env,id);
+    await send(env,chat,view.text,view.keyboard);
+    return true;
+  }
+
   if (st.state === "admin_points_adjust_target" && admin && text) {
     const targetId=normalizeDigits(String(text).trim());
     if (!/^\d{1,20}$/.test(targetId)) {
@@ -7287,17 +7306,39 @@ async function adminPointsView(env) {
  ]);
  const lines=(recent.results||[]).map(r=>"• <code>"+esc(r.telegram_id)+"</code> | "+(Number(r.amount_signed)>0?"+":"")+fmt(Number(r.amount_signed))+" | المدير: <code>"+esc(r.admin_id)+"</code> | السبب: "+esc(r.admin_reason)+" | "+esc(r.created_at));
  return {text:"⭐ <b>إدارة النقاط</b>\n━━━━━━━━━━━━━━━━━━\n👥 الحسابات: <b>"+fmt(Number(summary?.accounts||0))+"</b>\n💰 مجموع الأرصدة: <b>"+fmt(Number(summary?.total||0))+"</b> نقطة\n💱 السعر الموحد: <b>"+(price.valid?fmt(price.syp)+" ل.س مقابل "+fmt(price.points)+" نقطة":"غير مضبوط")+"</b>\n🎁 المكافآت اليدوية: <b>"+fmt(Number(summary?.reward_count||0))+"</b> عملية | <b>"+fmt(Number(summary?.reward_points||0))+"</b> نقطة\n\n🛡 <b>آخر التعديلات الإدارية</b>\n"+(lines.join("\n")||"لا توجد تعديلات إدارية مسجلة."),keyboard:{inline_keyboard:[
+ [{text:"🔍 البحث عن رصيد مستخدم",callback_data:"adm_points_lookup"}],
  [{text:"💱 تعديل سعر النقاط الموحد",callback_data:"adm_points_price_config"}],
  [{text:"➕ إضافة / خصم نقاط",callback_data:"adm_points_adjust"}],
  [{text:"🎟 إدارة الأكواد الترويجية",callback_data:"adm_points_promo"}],
  [{text:"👥 إعدادات الإحالات والمكافآت",callback_data:"adm_referral_config"}],
- [{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_price_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],
+ [{text:"💳 إعدادات شحن النقاط",callback_data:"adm_points_topup_config"},{text:(await setting(env,"points_topup_enabled","0"))==="1"?"🔴 إيقاف شحن النقاط":"🟢 تفعيل شحن النقاط",callback_data:"adm_points_topup_toggle"}],
  [{text:"📥 طلبات شحن النقاط",callback_data:"adm_points_topups"}],
- [{text:"💸 إعدادات الاستبدال",callback_data:"adm_points_price_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],
+ [{text:"💸 إعدادات الاستبدال",callback_data:"adm_points_redemption_config"},{text:(await setting(env,"points_redemption_enabled","0"))==="1"?"🔴 إيقاف الاستبدال":"🟢 تفعيل الاستبدال",callback_data:"adm_points_redemption_toggle"}],
  [{text:"💳 إدارة وسائل الاستلام",callback_data:"adm_payout_methods"},{text:"📤 طلبات الاستبدال",callback_data:"adm_points_redemptions"}],
  [{text:"⬅️ رجوع إلى لوحة الإدارة",callback_data:"adm_panel"}]
 ]}};
 }
+async function adminPointsUserLookupView(env, targetId) {
+  const row = await database(env).prepare(
+    "SELECT u.telegram_id,u.username,u.first_name,u.last_name,COALESCE(pa.cached_balance,0) AS balance,"+
+    "COALESCE(SUM(CASE WHEN pl.amount_signed>0 THEN pl.amount_signed ELSE 0 END),0) AS earned,"+
+    "COALESCE(SUM(CASE WHEN pl.amount_signed<0 THEN -pl.amount_signed ELSE 0 END),0) AS spent "+
+    "FROM users u LEFT JOIN points_accounts pa ON pa.telegram_id=u.telegram_id "+
+    "LEFT JOIN points_ledger pl ON pl.telegram_id=u.telegram_id "+
+    "WHERE u.telegram_id=? GROUP BY u.telegram_id,u.username,u.first_name,u.last_name,pa.cached_balance"
+  ).bind(String(targetId)).first();
+  if (!row) return null;
+  const name = [row.first_name,row.last_name].filter(Boolean).join(" ") || "—";
+  const username = row.username ? "(@" + esc(row.username) + ")" : "—";
+  return {
+    text: "🔎 <b>رصيد المستخدم وتفاصيل نقاطه</b>\n━━━━━━━━━━━━━━━━━━\n👤 الاسم: <b>"+esc(name)+"</b>\n🔗 اسم المستخدم: "+username+"\n🆔 Telegram ID: <code>"+esc(row.telegram_id)+"</code>\n\n💰 الرصيد الحالي: <b>"+fmt(Number(row.balance||0))+"</b> نقطة\n📈 إجمالي النقاط المكتسبة: <b>"+fmt(Number(row.earned||0))+"</b> نقطة\n📉 إجمالي النقاط المصروفة: <b>"+fmt(Number(row.spent||0))+"</b> نقطة\n\n<i>هذه الشاشة للعرض فقط؛ لا يتم تعديل أي رصيد.</i>",
+    keyboard: { inline_keyboard: [
+      [{text:"🔍 البحث عن مستخدم آخر",callback_data:"adm_points_lookup"}],
+      [{text:"⬅️ العودة إلى إدارة النقاط",callback_data:"adm_points_home"}]
+    ] }
+  };
+}
+
 async function adminPointsConfigWizardView(env, d) {
   const topup=d.kind==="topup",title=topup?"إعدادات شحن النقاط":"إعدادات استبدال النقاط";
   const steps=topup?["rate","minimum"]:["rate","minimum","maximum"];
@@ -9337,6 +9378,12 @@ async function handleCallback(env, c, publicOrigin) {
     await clearState(env,id);
     const view = await adminPointsView(env);
     await edit(env, chat, messageId, view.text, view.keyboard);
+    return;
+  }
+  if (data === "adm_points_lookup") {
+    if (!admin) return;
+    await setState(env,id,"admin_points_lookup_target",{});
+    await edit(env,chat,messageId,"🔍 <b>البحث عن رصيد مستخدم</b>\nأرسل معرف المستخدم (Telegram ID) فقط لعرض رصيده الحالي وإجمالي نقاطه المكتسبة والمصروفة.\n\nهذه العملية للعرض فقط ولا تغيّر أي رصيد.",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
     return;
   }
   if (data === "adm_points_adjust") {
