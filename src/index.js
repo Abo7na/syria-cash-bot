@@ -6280,7 +6280,7 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
 
   if (st.state === "admin_points_lookup_target" && admin && text) {
     const targetId=normalizeDigits(String(text).trim());
-    if (!/^\\d{1,20}$/.test(targetId)) {
+    if (!/^\d{1,20}$/.test(targetId)) {
       await send(env,chat,"⚠️ معرف المستخدم غير صالح. أرسل أرقام Telegram ID فقط.",{inline_keyboard:[[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
       return true;
     }
