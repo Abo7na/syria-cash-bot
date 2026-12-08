@@ -1215,6 +1215,10 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN channel_message_id INTEGER");
     await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN published_at TEXT");
     await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN publish_error TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN expires_at TEXT");
+    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN expired_at TEXT");
+    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN deleted_at TEXT");
+    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN channel_id TEXT");
 
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_amount REAL");
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_currency TEXT NOT NULL DEFAULT ''");
