@@ -1211,7 +1211,7 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE support_messages ADD COLUMN replied_at TEXT");
     await safeAlter(env, "ALTER TABLE price_alerts ADD COLUMN paused INTEGER NOT NULL DEFAULT 0");
     await safeAlter(env, "ALTER TABLE raffles ADD COLUMN prevent_repeat_winners INTEGER NOT NULL DEFAULT 1 CHECK(prevent_repeat_winners IN (0,1))");
-    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN required_referrals INTEGER NOT NULL DEFAULT 0");
+    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN required_referrals INTEGER NOT NULL DEFAULT 1");
     await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN channel_message_id INTEGER");
     await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN published_at TEXT");
     await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN publish_error TEXT NOT NULL DEFAULT ''");
