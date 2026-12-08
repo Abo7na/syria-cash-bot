@@ -7323,9 +7323,17 @@ async function redeemPointsPromoCode(env,userId,rawCode) {
   const uid=String(userId), code=String(rawCode||"").trim();
   if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)) return {ok:false,error:"صيغة الكود غير صحيحة. تحقق من الحروف والأرقام."};
   if((await setting(env,"points_promo_enabled","0"))!=="1") return {ok:false,error:"خدمة الأكواد الترويجية متوقفة حالياً."};
-  const row=await database(env).prepare("SELECT id,reward_points,max_uses,used_count,is_active,required_referrals FROM points_promo_codes WHERE code=? COLLATE BINARY").bind(code).first();
+  const row=await database(env).prepare("SELECT id,reward_points,max_uses,used_count,is_active,required_referrals,expires_at,deleted_at FROM points_promo_codes WHERE code=? COLLATE BINARY").bind(code).first();
   if(!row) return {ok:false,error:"الكود غير صحيح أو غير موجود."};
   const codeId=Number(row.id);
+  if(row.deleted_at) return {ok:false,error:"تم حذف هذا الكود من الإدارة ولم يعد متاحاً للتفعيل."};
+  if(Number(row.is_active)!==1) return {ok:false,error:"هذا الكود متوقف حالياً."};
+  if(row.expires_at && Date.parse(row.expires_at)<=Date.now()) {
+    await database(env).prepare("UPDATE points_promo_codes SET is_active=0,expired_at=COALESCE(expired_at,?) WHERE id=? AND expires_at<=?").bind(now(),codeId,now()).run();
+    const expiredRow=await database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,required_referrals,channel_id,channel_message_id FROM points_promo_codes WHERE id=?").bind(codeId).first();
+    if(expiredRow) await updatePointsPromoAnnouncementStatus(env,expiredRow,"expired");
+    return {ok:false,error:"⛔ انتهت مدة هذا العرض الترويجي. لم يعد الكود متاحاً للتفعيل."};
+  }
   const requiredReferrals=Math.max(0,Number(row.required_referrals)||0);
   if(requiredReferrals>0){
     const referralCount=await database(env).prepare("SELECT COUNT(*) AS total FROM referrals WHERE inviter_telegram_id=? AND status='rewarded'").bind(uid).first();
@@ -7334,7 +7342,7 @@ async function redeemPointsPromoCode(env,userId,rawCode) {
   }
   const result=await database(env).batch([
     database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid),
-    database(env).prepare("INSERT OR IGNORE INTO points_promo_redemptions(code_id,telegram_id,reward_points) SELECT id,?,reward_points FROM points_promo_codes WHERE id=? AND code=? COLLATE BINARY AND is_active=1 AND used_count<max_uses AND NOT EXISTS(SELECT 1 FROM points_promo_redemptions WHERE code_id=? AND telegram_id=?)").bind(uid,codeId,code,codeId,uid),
+    database(env).prepare("INSERT OR IGNORE INTO points_promo_redemptions(code_id,telegram_id,reward_points) SELECT id,?,reward_points FROM points_promo_codes WHERE id=? AND code=? COLLATE BINARY AND is_active=1 AND used_count<max_uses AND (expires_at IS NULL OR expires_at>?) AND deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM points_promo_redemptions WHERE code_id=? AND telegram_id=?)").bind(uid,codeId,code,now(),codeId,uid),
     database(env).prepare("UPDATE points_promo_codes SET used_count=used_count+1 WHERE id=? AND is_active=1 AND used_count<max_uses AND changes()=1").bind(codeId),
     database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+(SELECT reward_points FROM points_promo_redemptions WHERE code_id=? AND telegram_id=?) ,updated_at=? WHERE telegram_id=? AND changes()=1").bind(codeId,uid,now(),uid),
     database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,idempotency_key,created_at) SELECT telegram_id,reward_points,'credit','promo_code',CAST(code_id AS TEXT),'مكافأة كود ترويجي: '||?,'promo_code:'||code_id||':'||telegram_id,? FROM points_promo_redemptions WHERE code_id=? AND telegram_id=? AND changes()=1 AND ledger_entry_id IS NULL").bind(code,now(),codeId,uid),
