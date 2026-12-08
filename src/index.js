@@ -6259,7 +6259,7 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
       d.max_uses=maxUses;d.step="required_referrals";
     } else if(d.step==="required_referrals"){
       const raw=normalizeDigits(String(text).trim()).replace(/[٬,]/g,""),requiredReferrals=Number(raw);
-      if(!/^\d+$/.test(raw)||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000||!Number.isSafeInteger(durationHours)||durationHours<1||durationHours>8760){const view=pointsPromoWizardView("required_referrals",d);await send(env,chat,"⚠️ أدخل عدداً صحيحاً من 1 إلى 1,000,000 إحالة ناجحة.\n\n"+view.text,view.keyboard);return true;}
+      if(!/^\d+$/.test(raw)||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000){const view=pointsPromoWizardView("required_referrals",d);await send(env,chat,"⚠️ أدخل عدداً صحيحاً من 1 إلى 1,000,000 إحالة ناجحة.\n\n"+view.text,view.keyboard);return true;}
       d.required_referrals=requiredReferrals;d.step="duration_hours";
     } else if(d.step==="duration_hours"){
       const raw=normalizeDigits(String(text).trim()),durationHours=Number(raw);
@@ -7250,7 +7250,7 @@ async function payoutMethodsAdminView(env) {
 }
 async function pointsPromoAdminView(env) {
   const [summary, codes, recent] = await Promise.all([
-    database(env).prepare("SELECT COUNT(*) AS total, COALESCE(SUM(used_count),0) AS used FROM points_promo_codes").first(),
+    database(env).prepare("SELECT COUNT(*) AS total, COALESCE(SUM(used_count),0) AS used FROM points_promo_codes WHERE deleted_at IS NULL").first(),
     database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,is_active,required_referrals,channel_message_id,channel_id,published_at,publish_error,expires_at,expired_at,deleted_at,created_at FROM points_promo_codes WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 12").all(),
     database(env).prepare("SELECT r.telegram_id,r.reward_points,r.created_at,c.code FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id ORDER BY r.id DESC LIMIT 10").all()
   ]);
