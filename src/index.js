@@ -7279,7 +7279,7 @@ async function publishPointsPromoAnnouncement(env, promoId, code, reward, maxUse
   if (!target?.ch) throw Error("قناة نشر الإعلان غير محددة في إعدادات البوت.");
   const bot = await botLink(env);
   if (!bot) throw Error("تعذر الحصول على رابط البوت من Telegram.");
-  const announcement = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\\n\\n💰 فعّل الكود واحصل على <b>" + fmt(reward) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\\n\\n🎟 <b>الكود الترويجي:</b> <code>" + esc(code) + "</code>\\n\\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(requiredReferrals) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\\n\\n⏳ الكود متاح لأول <b>" + fmt(maxUses) + " مستخدماً</b> فقط.\\n\\n👇 اضغط الزر وسيحاول البوت تفعيل الكود مباشرةً في حسابك.";
+  const announcement = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\n\n💰 فعّل الكود واحصل على <b>" + fmt(reward) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\n\n🎟 <b>الكود الترويجي:</b> <code>" + esc(code) + "</code>\n\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(requiredReferrals) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\n\n⏳ الكود متاح لأول <b>" + fmt(maxUses) + " مستخدماً</b> فقط.\n\n👇 اضغط الزر وسيحاول البوت تفعيل الكود مباشرةً في حسابك.";
   const promoUrl = bot + "?start=promo_" + encodeURIComponent(code);
   const sent = await send(env, target.ch, announcement, { inline_keyboard: [[{ text: "🎁 فعّل الكود الآن", url: promoUrl }]] });
   await database(env).prepare("UPDATE points_promo_codes SET channel_message_id=?,published_at=?,publish_error='' WHERE id=?").bind(Number(sent?.message_id || 0) || null, now(), Number(promoId)).run();
@@ -7674,7 +7674,7 @@ async function handleTelegram(env, update) {
         return;
       }
       if (promoResult.ok) {
-        await send(env, chat, lang === "en" ? "🎉 <b>Promo code activated successfully!</b>\\n⭐ <b>" + fmt(promoResult.points) + " points</b> have been added to your wallet." : "🎉 <b>تم تفعيل الكود بنجاح!</b>\\n⭐ تمت إضافة <b>" + fmt(promoResult.points) + " نقطة</b> إلى محفظتك.", actionBar(lang, { back: "my_points", cancel: false, includeHome: true }));
+        await send(env, chat, lang === "en" ? "🎉 <b>Promo code activated successfully!</b>\n⭐ <b>" + fmt(promoResult.points) + " points</b> have been added to your wallet." : "🎉 <b>تم تفعيل الكود بنجاح!</b>\n⭐ تمت إضافة <b>" + fmt(promoResult.points) + " نقطة</b> إلى محفظتك.", actionBar(lang, { back: "my_points", cancel: false, includeHome: true }));
       } else {
         await send(env, chat, "⚠️ " + esc(promoResult.error), { inline_keyboard: [[{ text: lang === "en" ? "🎟 Enter promo code" : "🎟 إدخال الكود يدوياً", callback_data: "points_promo_start" }], [{ text: lang === "en" ? "My points" : "محفظة النقاط", callback_data: "my_points" }]] });
       }
