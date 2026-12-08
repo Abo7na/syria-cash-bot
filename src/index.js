@@ -6261,10 +6261,10 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
       const raw=normalizeDigits(String(text).trim()).replace(/[٬,]/g,""),requiredReferrals=Number(raw);
       if(!/^\d+$/.test(raw)||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000){const view=pointsPromoWizardView("required_referrals",d);await send(env,chat,"⚠️ أدخل عدداً صحيحاً من 1 إلى 1,000,000 إحالة ناجحة.\n\n"+view.text,view.keyboard);return true;}
       d.required_referrals=requiredReferrals;d.step="duration_minutes";
-    } else if(d.step==="duration_hours"){
+    } else if(d.step==="duration_minutes"){
       const raw=normalizeDigits(String(text).trim()),durationMinutes=Number(raw);
-      if(!/^\d+$/.test(raw)||!Number.isSafeInteger(durationMinutes)||durationMinutes<1||durationMinutes>525600){const view=pointsPromoWizardView("duration_hours",d);await send(env,chat,"⚠️ أدخل مدة صحيحة من 1 إلى 8760 ساعة.\n\n"+view.text,view.keyboard);return true;}
-      d.duration_hours=durationMinutes;d.step="review";
+      if(!/^\d+$/.test(raw)||!Number.isSafeInteger(durationMinutes)||durationMinutes<1||durationMinutes>525600){const view=pointsPromoWizardView("duration_minutes",d);await send(env,chat,"⚠️ أدخل مدة صحيحة من 1 إلى 525600 دقيقة.\n\n"+view.text,view.keyboard);return true;}
+      d.duration_minutes=durationMinutes;d.step="review";
     } else {await clearState(env,id);await send(env,chat,"⚠️ انتهت خطوة المعالج. ابدأ إنشاء الكود من جديد.",(await pointsPromoAdminView(env)).keyboard);return true;}
     await setState(env,id,"admin_points_promo_wizard",d);
     const view=pointsPromoWizardView(d.step,d);
@@ -9340,7 +9340,7 @@ async function handleCallback(env, c, publicOrigin) {
       await edit(env,chat,messageId,"⚠️ انتهت جلسة إنشاء الكود أو لم تكتمل الخطوات. ابدأ من جديد.",(await pointsPromoAdminView(env)).keyboard);
       return;
     }
-    const d=st.data||{},code=String(d.code||""),reward=Number(d.reward_points),maxUses=Number(d.max_uses),requiredReferrals=Number(d.required_referrals),durationMinutes=Number(d.duration_hours);
+    const d=st.data||{},code=String(d.code||""),reward=Number(d.reward_points),maxUses=Number(d.max_uses),requiredReferrals=Number(d.required_referrals),durationMinutes=Number(d.duration_minutes);
     if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<1||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>1000000000||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000||!Number.isSafeInteger(durationMinutes)||durationMinutes<1||durationMinutes>525600){
       const retry={...d,step:(!Number.isSafeInteger(durationMinutes)||durationMinutes<1||durationMinutes>525600)?"duration_minutes":"code"};await setState(env,id,"admin_points_promo_wizard",retry);
       const view=pointsPromoWizardView(retry.step,retry);
