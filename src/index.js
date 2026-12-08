@@ -1219,6 +1219,7 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN expired_at TEXT");
     await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN deleted_at TEXT");
     await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN channel_id TEXT");
+    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN announcement_status_updated_at TEXT");
 
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_amount REAL");
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_currency TEXT NOT NULL DEFAULT ''");
@@ -4997,8 +4998,7 @@ async function checkAlerts(env) {
   }
 
   for (const a of list) {
-    const uInfo = userMeta.get(String(a.telegram_id));
-    if (uInfo?.banned) continue;
+    const uInfo = userMeta.get(String(a.telegram_id));    if (uInfo?.banned) continue;
     const en = uInfo?.lang === "en";
 
     const current = rateMap.get(a.currency_code);
@@ -7299,7 +7299,7 @@ async function publishPointsPromoAnnouncement(env, promoId, code, reward, maxUse
   const announcement = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\n\n💰 فعّل الكود واحصل على <b>" + fmt(reward) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\n\n🎟 <b>الكود الترويجي:</b> <code>" + esc(code) + "</code>\n\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(requiredReferrals) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\n\n⏳ <b>مدة العرض:</b> " + fmt(durationMinutes) + " دقيقة (حتى " + esc(fmtSyriaTime(expiresAt)) + ").\n\n🔢 الكود متاح لأول <b>" + fmt(maxUses) + " مستخدماً</b> فقط.\n\n👇 اضغط الزر وسيحاول البوت تفعيل الكود مباشرةً في حسابك.";
   const promoUrl = bot + "?start=promo_" + encodeURIComponent(code);
   const sent = await send(env, target.ch, announcement, { inline_keyboard: [[{ text: "🎁 فعّل الكود الآن", url: promoUrl }]] });
-  await database(env).prepare("UPDATE points_promo_codes SET channel_message_id=?,channel_id=?,published_at=?,expires_at=?,publish_error='' WHERE id=?").bind(Number(sent?.message_id || 0) || null, String(target.ch), now(), expiresAt, Number(promoId)).run();
+  await database(env).prepare("UPDATE points_promo_codes SET channel_message_id=?,channel_id=?,published_at=?,expires_at=?,is_active=1,publish_error='' WHERE id=?").bind(Number(sent?.message_id || 0) || null, String(target.ch), now(), expiresAt, Number(promoId)).run();
   return sent;
 }
 
@@ -7310,6 +7310,7 @@ async function updatePointsPromoAnnouncementStatus(env, row, status) {
   const ending = status === "deleted" ? "\n\n🗑 <b>تم إلغاء هذا الكود الترويجي من الإدارة.</b>" : "\n\n⛔ <b>انتهت مدة هذا العرض الترويجي.</b>";
   try {
     await tg(env, "editMessageText", { chat_id: row.channel_id, message_id: Number(row.channel_message_id), text: base + ending, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } });
+    await database(env).prepare("UPDATE points_promo_codes SET announcement_status_updated_at=? WHERE id=?").bind(now(), Number(row.id)).run();
     return true;
   } catch (error) {
     console.error("Promo announcement status update failed", { promo_id: Number(row.id), error: String(error?.message || error).slice(0, 220) });
@@ -7319,10 +7320,9 @@ async function updatePointsPromoAnnouncementStatus(env, row, status) {
 
 async function processPointsPromoExpirations(env) {
   const stamp = now();
-  const due = await database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,required_referrals,channel_id,channel_message_id,expires_at FROM points_promo_codes WHERE deleted_at IS NULL AND expired_at IS NULL AND expires_at IS NOT NULL AND expires_at<=? ORDER BY id ASC LIMIT 20").bind(stamp).all();
+  const due = await database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,required_referrals,channel_id,channel_message_id,expires_at FROM points_promo_codes WHERE deleted_at IS NULL AND announcement_status_updated_at IS NULL AND expires_at IS NOT NULL AND expires_at<=? ORDER BY id ASC LIMIT 20").bind(stamp).all();
   for (const row of due.results || []) {
-    const changed = await database(env).prepare("UPDATE points_promo_codes SET is_active=0,expired_at=? WHERE id=? AND expired_at IS NULL AND deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at<=?").bind(stamp, Number(row.id), stamp).run();
-    if (Number(changed?.meta?.changes || 0) !== 1) continue;
+    await database(env).prepare("UPDATE points_promo_codes SET is_active=0,expired_at=COALESCE(expired_at,?) WHERE id=? AND deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at<=?").bind(stamp, Number(row.id), stamp).run();
     const updated = await updatePointsPromoAnnouncementStatus(env, row, "expired");
     await log(env, "points_promo_expired", "promo_id=" + row.id + ";code=" + row.code + ";announcement_updated=" + (updated ? "1" : "0")).catch(() => {});
   }
@@ -9348,7 +9348,7 @@ async function handleCallback(env, c, publicOrigin) {
     }
     try {
       const expiresAt=new Date(Date.now()+durationMinutes*60*1000).toISOString();
-      await database(env).prepare("INSERT INTO points_promo_codes(code,reward_points,max_uses,required_referrals,expires_at,created_by) VALUES(?,?,?,?,?,?)").bind(code,reward,maxUses,requiredReferrals,expiresAt,String(id)).run();
+      await database(env).prepare("INSERT INTO points_promo_codes(code,reward_points,max_uses,required_referrals,is_active,created_by) VALUES(?,?,?,?,0,?)").bind(code,reward,maxUses,requiredReferrals,String(id)).run();
     } catch(e) {
       const duplicate=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE BINARY LIMIT 1").bind(code).first().catch(()=>null);
       if(duplicate){const retry={...d,step:"code"};await setState(env,id,"admin_points_promo_wizard",retry);const view=pointsPromoWizardView("code",retry);await edit(env,chat,messageId,"⚠️ يوجد كود بهذا الاسم مسبقاً. اختر كوداً مختلفاً.\n\n"+view.text,view.keyboard);}
@@ -9997,8 +9997,7 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
   const slotPick=data.match(/^adm_auto_slot_(?!toggle_|edit_|delete_)([A-Za-z0-9_-]{1,40})$/);
   if(slotPick){if(!admin)return;const cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));const slot=cfg.slots.find(x=>String(x.id)===slotPick[1]);if(!slot){await edit(env,chat,messageId,"⚠️ الموعد غير موجود.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}await edit(env,chat,messageId,"📝 <b>"+esc(slot.time)+"</b>\n"+esc(slot.text||"بدون نص"),{inline_keyboard:[[{text:slot.enabled?"⏸ إيقاف الموعد":"▶️ تفعيل الموعد",callback_data:"adm_auto_slot_toggle_"+slot.id}],[{text:"✏️ تعديل الوقت والرسالة",callback_data:"adm_auto_slot_edit_"+slot.id}],[{text:"🗑 حذف الموعد",callback_data:"adm_auto_slot_delete_"+slot.id}],[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}
   const slotAction=data.match(/^adm_auto_slot_(toggle|edit|delete)_([A-Za-z0-9_-]{1,40})$/);
-  if(slotAction){if(!admin)return;const [,action,sid]=slotAction;const cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));const slot=cfg.slots.find(x=>String(x.id)===sid);if(!slot){await edit(env,chat,messageId,"⚠️ الموعد غير موجود.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}
-    if(action==="toggle"){slot.enabled=!slot.enabled;const saved=await saveAutoChannelTelegramConfig(env,cfg,id);if(!saved.ok){slot.enabled=!slot.enabled;await edit(env,chat,messageId,"⚠️ "+esc(saved.error),{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}const v=await autoChannelTelegramView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
+  if(slotAction){if(!admin)return;const [,action,sid]=slotAction;const cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config",""));const slot=cfg.slots.find(x=>String(x.id)===sid);if(!slot){await edit(env,chat,messageId,"⚠️ الموعد غير موجود.",{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}    if(action==="toggle"){slot.enabled=!slot.enabled;const saved=await saveAutoChannelTelegramConfig(env,cfg,id);if(!saved.ok){slot.enabled=!slot.enabled;await edit(env,chat,messageId,"⚠️ "+esc(saved.error),{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}const v=await autoChannelTelegramView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
     if(action==="delete"){cfg.slots=cfg.slots.filter(x=>String(x.id)!==sid);const saved=await saveAutoChannelTelegramConfig(env,cfg,id);if(!saved.ok){await edit(env,chat,messageId,"⚠️ "+esc(saved.error),{inline_keyboard:[[{text:"⬅️ رجوع",callback_data:"adm_auto_messages"}]]});return;}const v=await autoChannelTelegramView(env);await edit(env,chat,messageId,v.text,v.keyboard);return;}
     const [currentHour,currentMinute]=String(slot.time||"00:00").split(":");await setState(env,id,"admin_auto_channel_time_pick",{mode:"edit",slot_id:sid,hour:currentHour,minute:currentMinute});const v=autoChannelTimePickerView("hour",{mode:"edit",hour:currentHour,slot_id:sid});await edit(env,chat,messageId,"🕒 تعديل الموعد الحالي <b>"+esc(slot.time)+"</b>\n"+v.text,v.keyboard);return;
   }
