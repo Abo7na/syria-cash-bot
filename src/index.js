@@ -9369,11 +9369,45 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,"✅ تم إنشاء الكود الترويجي <b>"+esc(code)+"</b> بنجاح.\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(maxUses)+" استخدام</b>\nالإحالات المطلوبة من كل مستخدم: <b>"+fmt(requiredReferrals)+"</b>"+publishMessage+"\n\n"+view.text,view.keyboard);
     return;
   }
-  const promoToggle=data.match(/^adm_ppc_toggle_(\d+)$/);
-  if(promoToggle){
-    if(!admin)return;const codeId=Number(promoToggle[1]);await database(env).prepare("UPDATE points_promo_codes SET is_active=CASE WHEN is_active=1 THEN 0 ELSE 1 END WHERE id=?").bind(codeId).run();const row=await database(env).prepare("SELECT code,is_active FROM points_promo_codes WHERE id=?").bind(codeId).first();if(row){await log(env,"points_promo_code_toggle","code_id="+codeId+";code="+row.code+";active="+row.is_active+";admin="+id);}const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,view.text,view.keyboard);return;
+  const promoDelete=data.match(/^adm_ppc_delete_(\\d+)$/);
+  if(promoDelete){
+    if(!admin)return;
+    const codeId=Number(promoDelete[1]);
+    const row=await database(env).prepare("SELECT id,code,used_count,max_uses FROM points_promo_codes WHERE id=? AND deleted_at IS NULL").bind(codeId).first();
+    if(!row){const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,"⚠️ الكود غير موجود أو تم حذفه مسبقاً.\\n\\n"+view.text,view.keyboard);return;}
+    await edit(env,chat,messageId,"⚠️ <b>تأكيد حذف الكود الترويجي</b>\\n\\nالكود: <code>"+esc(row.code)+"</code>\\nالاستخدامات السابقة: <b>"+fmt(row.used_count)+"/"+fmt(row.max_uses)+"</b>\\n\\nسيتم إيقاف الكود وإزالة زر التفعيل من إعلانه. لن تُحذف عمليات التفعيل السابقة أو النقاط التي مُنحت للمستخدمين.",{inline_keyboard:[
+      [{text:"🗑 نعم، احذف الكود",callback_data:"adm_ppc_delete_confirm_"+codeId}],
+      [{text:"↩️ إلغاء",callback_data:"adm_points_promo"}]
+    ]});
+    return;
   }
-  if(data==="adm_referral_config"){
+  const promoDeleteConfirm=data.match(/^adm_ppc_delete_confirm_(\\d+)$/);
+  if(promoDeleteConfirm){
+    if(!admin)return;
+    const codeId=Number(promoDeleteConfirm[1]);
+    const row=await database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,required_referrals,channel_id,channel_message_id FROM points_promo_codes WHERE id=? AND deleted_at IS NULL").bind(codeId).first();
+    if(!row){const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,"⚠️ الكود محذوف مسبقاً.\\n\\n"+view.text,view.keyboard);return;}
+    const removed=await database(env).prepare("UPDATE points_promo_codes SET is_active=0,deleted_at=? WHERE id=? AND deleted_at IS NULL").bind(now(),codeId).run();
+    if(Number(removed?.meta?.changes||0)===1){
+      const announcementUpdated=await updatePointsPromoAnnouncementStatus(env,row,"deleted");
+      await log(env,"points_promo_code_deleted","promo_id="+codeId+";code="+row.code+";announcement_updated="+(announcementUpdated?"1":"0")+";admin="+id).catch(()=>{});
+    }
+    const view=await pointsPromoAdminView(env);
+    await edit(env,chat,messageId,"🗑 تم حذف الكود <code>"+esc(row.code)+"</code> وإيقافه.\\nعمليات التفعيل السابقة وأرصدة المستخدمين لم تتغير.\\n\\n"+view.text,view.keyboard);
+    return;
+  }
+  const promoToggle=data.match(/^adm_ppc_toggle_(\\d+)$/);
+  if(promoToggle){
+    if(!admin)return;
+    const codeId=Number(promoToggle[1]),stamp=now();
+    await database(env).prepare("UPDATE points_promo_codes SET is_active=CASE WHEN is_active=1 THEN 0 ELSE 1 END WHERE id=? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at>?)").bind(codeId,stamp).run();
+    const row=await database(env).prepare("SELECT code,is_active FROM points_promo_codes WHERE id=? AND deleted_at IS NULL").bind(codeId).first();
+    if(row){await log(env,"points_promo_code_toggle","code_id="+codeId+";code="+row.code+";active="+row.is_active+";admin="+id);}
+    const view=await pointsPromoAdminView(env);
+    await edit(env,chat,messageId,view.text,view.keyboard);
+    return;
+  }
+    if(data==="adm_referral_config"){
     if(!admin)return;
     await clearState(env,id);
     const enabled=(await setting(env,"feat_referrals","0"))==="1";
@@ -12979,6 +13013,7 @@ export default {
         await processBroadcastJobs(env, BROADCAST_MAX_MS);
         await processRaffleDeadlineAnnouncements(env);
         await processPointsRedemptionAudit(env);
+        await processPointsPromoExpirations(env);
         await processAutomaticChannelMessages(env);
       } catch (e) {
         console.error("scheduled error", e);
