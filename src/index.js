@@ -7254,14 +7254,18 @@ async function pointsPromoAdminView(env) {
     database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,is_active,required_referrals,channel_message_id,channel_id,published_at,publish_error,expires_at,expired_at,deleted_at,created_at FROM points_promo_codes WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 12").all(),
     database(env).prepare("SELECT r.telegram_id,r.reward_points,r.created_at,c.code FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id ORDER BY r.id DESC LIMIT 10").all()
   ]);
-  const codeLines=(codes.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — "+fmt(x.reward_points)+" نقطة | "+fmt(x.used_count)+"/"+fmt(x.max_uses)+" | إحالات: "+fmt(x.required_referrals||0)+" | "+(Number(x.is_active)===1?"🟢 فعال":"🔴 متوقف")+" | "+(x.expires_at?"⏱ ينتهي: "+esc(fmtSyriaTime(x.expires_at)):"⏳ بلا انتهاء")+" | "+(x.published_at?"📢 منشور":x.publish_error?"⚠️ تعذر النشر":"⏳ غير منشور")+"\n"+esc(x.created_at||""));
+  const codeLines=(codes.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — "+fmt(x.reward_points)+" نقطة | "+fmt(x.used_count)+"/"+fmt(x.max_uses)+" | إحالات: "+fmt(x.required_referrals||0)+" | "+(x.expired_at?"⛔ منتهي":Number(x.is_active)===1?"🟢 فعال":"🔴 متوقف")+" | "+(x.expires_at?"⏱ ينتهي: "+esc(fmtSyriaTime(x.expires_at)):"⏳ بلا انتهاء")+" | "+(x.published_at?"📢 منشور":x.publish_error?"⚠️ تعذر النشر":"⏳ غير منشور")+"\n"+esc(x.created_at||""));
   const usageLines=(recent.results||[]).map(x=>"• <code>"+esc(x.telegram_id)+"</code> استخدم <b>"+esc(x.code)+"</b> (+ "+fmt(x.reward_points)+") | "+esc(x.created_at||""));
   const enabled=(await setting(env,"points_promo_enabled","0"))==="1";
   return {text:"🎟 <b>إدارة الأكواد الترويجية</b>\n━━━━━━━━━━━━━━━━━━\nعدد الأكواد: <b>"+fmt(Number(summary?.total||0))+"</b>\nإجمالي الاستخدامات: <b>"+fmt(Number(summary?.used||0))+"</b>\nالحالة العامة: "+(enabled?"🟢 مفعّلة":"🔴 متوقفة")+"\n\n<b>الأكواد:</b>\n"+(codeLines.join("\n")||"لا توجد أكواد بعد.")+"\n\n<b>آخر عمليات الاستخدام:</b>\n"+(usageLines.join("\n")||"لا توجد عمليات استخدام بعد."),keyboard:{inline_keyboard:[
     [{text:"➕ إنشاء كود جديد",callback_data:"adm_points_promo_create"},{text:enabled?"🔴 إيقاف الأكواد":"🟢 تفعيل الأكواد",callback_data:"adm_points_promo_toggle"}],
-    ...(codes.results||[]).flatMap(x=>[
-      [{text:(Number(x.is_active)===1?"🔴 إيقاف ":"🟢 تفعيل ")+x.code,callback_data:"adm_ppc_toggle_"+x.id},{text:"🗑 حذف",callback_data:"adm_ppc_delete_"+x.id}]
-    ]),
+    ...(codes.results||[]).flatMap(x=>{
+      const expired=!!x.expired_at || (!!x.expires_at && Date.parse(x.expires_at)<=Date.now());
+      const row=[];
+      if(!expired) row.push({text:(Number(x.is_active)===1?"🔴 إيقاف ":"🟢 تفعيل ")+x.code,callback_data:"adm_ppc_toggle_"+x.id});
+      row.push({text:"🗑 حذف",callback_data:"adm_ppc_delete_"+x.id});
+      return [row];
+    }),
     [{text:"⬅️ رجوع إلى إدارة النقاط",callback_data:"adm_points_home"}]
   ]}};
 }
@@ -9337,7 +9341,7 @@ async function handleCallback(env, c, publicOrigin) {
       return;
     }
     const d=st.data||{},code=String(d.code||""),reward=Number(d.reward_points),maxUses=Number(d.max_uses),requiredReferrals=Number(d.required_referrals),durationHours=Number(d.duration_hours);
-    if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<1||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>1000000000||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000){
+    if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<1||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>1000000000||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000||!Number.isSafeInteger(durationHours)||durationHours<1||durationHours>8760){
       const retry={...d,step:"code"};await setState(env,id,"admin_points_promo_wizard",retry);
       const view=pointsPromoWizardView("code",retry);
       await edit(env,chat,messageId,"⚠️ بيانات المسودة غير مكتملة. أعد إدخال الكود.\n\n"+view.text,view.keyboard);return;
@@ -9386,7 +9390,7 @@ async function handleCallback(env, c, publicOrigin) {
   if(promoDeleteConfirm){
     if(!admin)return;
     const codeId=Number(promoDeleteConfirm[1]);
-    const row=await database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,required_referrals,channel_id,channel_message_id FROM points_promo_codes WHERE id=? AND deleted_at IS NULL").bind(codeId).first();
+    const row=await database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,required_referrals,channel_id,channel_message_id,expires_at FROM points_promo_codes WHERE id=? AND deleted_at IS NULL").bind(codeId).first();
     if(!row){const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,"⚠️ الكود محذوف مسبقاً.\n\n"+view.text,view.keyboard);return;}
     const removed=await database(env).prepare("UPDATE points_promo_codes SET is_active=0,deleted_at=? WHERE id=? AND deleted_at IS NULL").bind(now(),codeId).run();
     if(Number(removed?.meta?.changes||0)===1){
