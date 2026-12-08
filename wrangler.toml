@@ -10,3 +10,7 @@ database_id = "11364b9f-18d9-459c-b47d-7d570cdaf585"
 
 [triggers]
 crons = ["* * * * *"]
+
+[[previews.d1_databases]]
+binding = "DB"
+database_id = "11364b9f-18d9-459c-b47d-7d570cdaf585"
