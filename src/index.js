@@ -6260,11 +6260,11 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
     } else if(d.step==="required_referrals"){
       const raw=normalizeDigits(String(text).trim()).replace(/[٬,]/g,""),requiredReferrals=Number(raw);
       if(!/^\d+$/.test(raw)||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000){const view=pointsPromoWizardView("required_referrals",d);await send(env,chat,"⚠️ أدخل عدداً صحيحاً من 1 إلى 1,000,000 إحالة ناجحة.\n\n"+view.text,view.keyboard);return true;}
-      d.required_referrals=requiredReferrals;d.step="duration_hours";
+      d.required_referrals=requiredReferrals;d.step="duration_minutes";
     } else if(d.step==="duration_hours"){
-      const raw=normalizeDigits(String(text).trim()),durationHours=Number(raw);
-      if(!/^\d+$/.test(raw)||!Number.isSafeInteger(durationHours)||durationHours<1||durationHours>8760){const view=pointsPromoWizardView("duration_hours",d);await send(env,chat,"⚠️ أدخل مدة صحيحة من 1 إلى 8760 ساعة.\n\n"+view.text,view.keyboard);return true;}
-      d.duration_hours=durationHours;d.step="review";
+      const raw=normalizeDigits(String(text).trim()),durationMinutes=Number(raw);
+      if(!/^\d+$/.test(raw)||!Number.isSafeInteger(durationMinutes)||durationMinutes<1||durationMinutes>525600){const view=pointsPromoWizardView("duration_hours",d);await send(env,chat,"⚠️ أدخل مدة صحيحة من 1 إلى 8760 ساعة.\n\n"+view.text,view.keyboard);return true;}
+      d.duration_hours=durationMinutes;d.step="review";
     } else {await clearState(env,id);await send(env,chat,"⚠️ انتهت خطوة المعالج. ابدأ إنشاء الكود من جديد.",(await pointsPromoAdminView(env)).keyboard);return true;}
     await setState(env,id,"admin_points_promo_wizard",d);
     const view=pointsPromoWizardView(d.step,d);
@@ -7278,8 +7278,8 @@ function pointsPromoWizardView(step, draft = {}) {
   if (step === "reward") return { text: "⭐ <b>إنشاء كود ترويجي — الخطوة 2 من 5</b>\nالكود: <code>" + code + "</code>\nأرسل عدد نقاط المكافأة فقط (1 إلى 1,000,000,000).", keyboard: { inline_keyboard: [[back, cancel]] } };
   if (step === "max_uses") return { text: "🔢 <b>إنشاء كود ترويجي — الخطوة 3 من 5</b>\nالكود: <code>" + code + "</code>\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\nأرسل الحد الأقصى للاستخدامات (1 إلى 1,000,000,000).", keyboard: { inline_keyboard: [[back, cancel]] } };
   if (step === "required_referrals") return { text: "👥 <b>شرط الإحالات — الخطوة 4 من 5</b>\nالكود: <code>" + code + "</code>\nأرسل الحد الأدنى للإحالات الناجحة المطلوب من كل مستخدم لتفعيل الكود (1 إلى 1,000,000).\nلن يتمكن أي مستخدم من تفعيل الكود دون تحقيق هذا العدد.", keyboard: { inline_keyboard: [[back, cancel]] } };
-  if (step === "duration_hours") return { text: "⏱️ <b>مدة صلاحية الكود — الخطوة 5 من 5</b>\nالكود: <code>" + code + "</code>\nأرسل مدة صلاحية العرض بالساعات (من 1 إلى 8760 ساعة).\nمثال: 24 = يوم واحد، 168 = أسبوع.", keyboard: { inline_keyboard: [[back, cancel]] } };
-  return { text: "🧾 <b>مراجعة الكود قبل الإنشاء</b>\n━━━━━━━━━━━━━━━━━━\nالكود: <code>" + code + "</code>\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\nالحد الأقصى: <b>" + fmt(draft.max_uses) + " استخدام</b>\nالإحالات الناجحة المطلوبة من كل مستخدم: <b>" + fmt(draft.required_referrals) + "</b>\nمدة الصلاحية: <b>" + fmt(draft.duration_hours) + " ساعة</b>\nقاعدة الاستخدام: مرة واحدة لكل مستخدم.\nسيُنشر الإعلان تلقائياً في القناة فور التأكيد، ثم يُحدّث تلقائياً عند انتهاء المدة.\n\nلن يُنشأ الكود قبل ضغط زر التأكيد.", keyboard: { inline_keyboard: [
+  if (step === "duration_minutes") return { text: "⏱️ <b>مدة صلاحية الكود — الخطوة 5 من 5</b>\nالكود: <code>" + code + "</code>\nأرسل مدة صلاحية العرض بالدقائق (من 1 إلى 525600 دقيقة).\nمثال: 30 = نصف ساعة، 60 = ساعة، 120 = ساعتان.", keyboard: { inline_keyboard: [[back, cancel]] } };
+  return { text: "🧾 <b>مراجعة الكود قبل الإنشاء</b>\n━━━━━━━━━━━━━━━━━━\nالكود: <code>" + code + "</code>\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\nالحد الأقصى: <b>" + fmt(draft.max_uses) + " استخدام</b>\nالإحالات الناجحة المطلوبة من كل مستخدم: <b>" + fmt(draft.required_referrals) + "</b>\nمدة الصلاحية: <b>" + fmt(draft.duration_minutes) + " دقيقة</b>\nقاعدة الاستخدام: مرة واحدة لكل مستخدم.\nسيُنشر الإعلان تلقائياً في القناة فور التأكيد، ثم يُحدّث تلقائياً عند انتهاء المدة.\n\nلن يُنشأ الكود قبل ضغط زر التأكيد.", keyboard: { inline_keyboard: [
     [{ text: "✏️ تعديل الكود", callback_data: "adm_ppw_edit_code" }],
     [{ text: "✏️ تعديل المكافأة", callback_data: "adm_ppw_edit_reward" }],
     [{ text: "✏️ تعديل حد الاستخدام", callback_data: "adm_ppw_edit_limit" }],
@@ -7290,13 +7290,13 @@ function pointsPromoWizardView(step, draft = {}) {
   ] } };
 }
 
-async function publishPointsPromoAnnouncement(env, promoId, code, reward, maxUses, requiredReferrals, durationHours) {
+async function publishPointsPromoAnnouncement(env, promoId, code, reward, maxUses, requiredReferrals, durationMinutes) {
   const target = await getChannelTarget(env);
   if (!target?.ch) throw Error("قناة نشر الإعلان غير محددة في إعدادات البوت.");
   const bot = await botLink(env);
   if (!bot) throw Error("تعذر الحصول على رابط البوت من Telegram.");
-  const expiresAt = new Date(Date.now() + Number(durationHours) * 60 * 60 * 1000).toISOString();
-  const announcement = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\n\n💰 فعّل الكود واحصل على <b>" + fmt(reward) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\n\n🎟 <b>الكود الترويجي:</b> <code>" + esc(code) + "</code>\n\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(requiredReferrals) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\n\n⏳ <b>مدة العرض:</b> " + fmt(durationHours) + " ساعة (حتى " + esc(fmtSyriaTime(expiresAt)) + ").\n\n🔢 الكود متاح لأول <b>" + fmt(maxUses) + " مستخدماً</b> فقط.\n\n👇 اضغط الزر وسيحاول البوت تفعيل الكود مباشرةً في حسابك.";
+  const expiresAt = new Date(Date.now() + Number(durationMinutes) * 60 * 1000).toISOString();
+  const announcement = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\n\n💰 فعّل الكود واحصل على <b>" + fmt(reward) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\n\n🎟 <b>الكود الترويجي:</b> <code>" + esc(code) + "</code>\n\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(requiredReferrals) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\n\n⏳ <b>مدة العرض:</b> " + fmt(durationMinutes) + " دقيقة (حتى " + esc(fmtSyriaTime(expiresAt)) + ").\n\n🔢 الكود متاح لأول <b>" + fmt(maxUses) + " مستخدماً</b> فقط.\n\n👇 اضغط الزر وسيحاول البوت تفعيل الكود مباشرةً في حسابك.";
   const promoUrl = bot + "?start=promo_" + encodeURIComponent(code);
   const sent = await send(env, target.ch, announcement, { inline_keyboard: [[{ text: "🎁 فعّل الكود الآن", url: promoUrl }]] });
   await database(env).prepare("UPDATE points_promo_codes SET channel_message_id=?,channel_id=?,published_at=?,expires_at=?,publish_error='' WHERE id=?").bind(Number(sent?.message_id || 0) || null, String(target.ch), now(), expiresAt, Number(promoId)).run();
@@ -9302,7 +9302,7 @@ async function handleCallback(env, c, publicOrigin) {
 
   if(data==="adm_points_promo_create"){
     if(!admin)return;
-    const draft={step:"code",code:"",reward_points:null,max_uses:null,required_referrals:null,duration_hours:null};
+    const draft={step:"code",code:"",reward_points:null,max_uses:null,required_referrals:null,duration_minutes:null};
     await setState(env,id,"admin_points_promo_wizard",draft);
     const view=pointsPromoWizardView("code",draft);
     await edit(env,chat,messageId,view.text,view.keyboard);
@@ -9324,9 +9324,9 @@ async function handleCallback(env, c, publicOrigin) {
     const d=st.data||{};
     let step=d.step;
     if(data==="adm_ppw_back"){
-      step=({reward:"code",max_uses:"reward",required_referrals:"max_uses",duration_hours:"required_referrals",review:"duration_hours"})[step];
+      step=({reward:"code",max_uses:"reward",required_referrals:"max_uses",duration_minutes:"required_referrals",review:"duration_minutes"})[step];
       if(!step)return;
-    } else step=({adm_ppw_edit_code:"code",adm_ppw_edit_reward:"reward",adm_ppw_edit_limit:"max_uses",adm_ppw_edit_referrals:"required_referrals",adm_ppw_edit_duration:"duration_hours"})[data];
+    } else step=({adm_ppw_edit_code:"code",adm_ppw_edit_reward:"reward",adm_ppw_edit_limit:"max_uses",adm_ppw_edit_referrals:"required_referrals",adm_ppw_edit_duration:"duration_minutes"})[data];
     const next={...d,step};
     await setState(env,id,"admin_points_promo_wizard",next);
     const view=pointsPromoWizardView(step,next);
@@ -9340,14 +9340,14 @@ async function handleCallback(env, c, publicOrigin) {
       await edit(env,chat,messageId,"⚠️ انتهت جلسة إنشاء الكود أو لم تكتمل الخطوات. ابدأ من جديد.",(await pointsPromoAdminView(env)).keyboard);
       return;
     }
-    const d=st.data||{},code=String(d.code||""),reward=Number(d.reward_points),maxUses=Number(d.max_uses),requiredReferrals=Number(d.required_referrals),durationHours=Number(d.duration_hours);
-    if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<1||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>1000000000||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000||!Number.isSafeInteger(durationHours)||durationHours<1||durationHours>8760){
-      const retry={...d,step:(!Number.isSafeInteger(durationHours)||durationHours<1||durationHours>8760)?"duration_hours":"code"};await setState(env,id,"admin_points_promo_wizard",retry);
+    const d=st.data||{},code=String(d.code||""),reward=Number(d.reward_points),maxUses=Number(d.max_uses),requiredReferrals=Number(d.required_referrals),durationMinutes=Number(d.duration_hours);
+    if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<1||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>1000000000||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000||!Number.isSafeInteger(durationMinutes)||durationMinutes<1||durationMinutes>525600){
+      const retry={...d,step:(!Number.isSafeInteger(durationMinutes)||durationMinutes<1||durationMinutes>525600)?"duration_minutes":"code"};await setState(env,id,"admin_points_promo_wizard",retry);
       const view=pointsPromoWizardView(retry.step,retry);
       await edit(env,chat,messageId,"⚠️ بيانات المسودة غير مكتملة. راجع الخطوة المطلوبة.\n\n"+view.text,view.keyboard);return;
     }
     try {
-      const expiresAt=new Date(Date.now()+durationHours*60*60*1000).toISOString();
+      const expiresAt=new Date(Date.now()+durationMinutes*60*1000).toISOString();
       await database(env).prepare("INSERT INTO points_promo_codes(code,reward_points,max_uses,required_referrals,expires_at,created_by) VALUES(?,?,?,?,?,?)").bind(code,reward,maxUses,requiredReferrals,expiresAt,String(id)).run();
     } catch(e) {
       const duplicate=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE BINARY LIMIT 1").bind(code).first().catch(()=>null);
@@ -9357,10 +9357,10 @@ async function handleCallback(env, c, publicOrigin) {
     }
     const promoRow=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE BINARY").bind(code).first();
     const promoId=Number(promoRow?.id||0);
-    await log(env,"points_promo_created","code="+code+";reward="+reward+";max_uses="+maxUses+";required_referrals="+requiredReferrals+";duration_hours="+durationHours+";admin="+id);
+    await log(env,"points_promo_created","code="+code+";reward="+reward+";max_uses="+maxUses+";required_referrals="+requiredReferrals+";duration_minutes="+durationMinutes+";admin="+id);
     let publishMessage="";
     try {
-      const published=await publishPointsPromoAnnouncement(env,promoId,code,reward,maxUses,requiredReferrals,durationHours);
+      const published=await publishPointsPromoAnnouncement(env,promoId,code,reward,maxUses,requiredReferrals,durationMinutes);
       publishMessage="\n📢 تم نشر الإعلان في القناة بنجاح.";
       await log(env,"points_promo_published","code="+code+";promo_id="+promoId+";message_id="+String(published?.message_id||""));
     } catch(publishError) {
