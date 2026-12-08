@@ -7279,8 +7279,9 @@ async function publishPointsPromoAnnouncement(env, promoId, code, reward, maxUse
   if (!target?.ch) throw Error("قناة نشر الإعلان غير محددة في إعدادات البوت.");
   const bot = await botLink(env);
   if (!bot) throw Error("تعذر الحصول على رابط البوت من Telegram.");
-  const announcement = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\n\n💰 فعّل الكود واحصل على <b>" + fmt(reward) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\n\n🎟 <b>الكود الترويجي:</b> <code>" + esc(code) + "</code>\n\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(requiredReferrals) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\n\n⏳ الكود متاح لأول <b>" + fmt(maxUses) + " مستخدماً</b> فقط.\n\n👇 اضغط الزر أدناه، ثم اختر «استبدال كود ترويجي» وأدخل الرمز.";
-  const sent = await send(env, target.ch, announcement, { inline_keyboard: [[{ text: "🎟 افتح البوت لتفعيل الكود", url: bot }]] });
+  const announcement = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\\n\\n💰 فعّل الكود واحصل على <b>" + fmt(reward) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\\n\\n🎟 <b>الكود الترويجي:</b> <code>" + esc(code) + "</code>\\n\\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(requiredReferrals) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\\n\\n⏳ الكود متاح لأول <b>" + fmt(maxUses) + " مستخدماً</b> فقط.\\n\\n👇 اضغط الزر وسيحاول البوت تفعيل الكود مباشرةً في حسابك.";
+  const promoUrl = bot + "?start=promo_" + encodeURIComponent(code);
+  const sent = await send(env, target.ch, announcement, { inline_keyboard: [[{ text: "🎁 فعّل الكود الآن", url: promoUrl }]] });
   await database(env).prepare("UPDATE points_promo_codes SET channel_message_id=?,published_at=?,publish_error='' WHERE id=?").bind(Number(sent?.message_id || 0) || null, now(), Number(promoId)).run();
   return sent;
 }
@@ -7643,6 +7644,7 @@ async function handleTelegram(env, update) {
     ? txt.match(/^\/start(?:@\w+)?(?:\s+ref_(\d{1,20}))?$/)
     : null;
   const startCalc = isStartCommand && /^\/start(?:@\w+)?\s+calc$/.test(txt);
+  const startPromoMatch = isStartCommand ? txt.match(/^\/start(?:@\w+)?\s+promo_([A-Za-z0-9_-]{4,24})$/) : null;
   const startExistingUser = isStartCommand
     ? await database(env).prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(String(id)).first()
     : null;
@@ -7662,6 +7664,22 @@ async function handleTelegram(env, update) {
 
   if (isStartCommand) {
     await clearState(env, id);
+    if (startPromoMatch?.[1]) {
+      let promoResult;
+      try {
+        promoResult = await redeemPointsPromoCode(env, id, startPromoMatch[1]);
+      } catch (error) {
+        console.error("Direct promo activation failed", { user_id: String(id), error: String(error?.message || error).slice(0, 240) });
+        await send(env, chat, lang === "en" ? "⚠️ We couldn't activate this promo code due to a temporary error. Please try again from the promo-code section." : "⚠️ تعذر تفعيل الكود بسبب خطأ مؤقت. حاول مجدداً من قسم استبدال الكود الترويجي.", { inline_keyboard: [[{ text: lang === "en" ? "🎟 Enter promo code" : "🎟 إدخال كود ترويجي", callback_data: "points_promo_start" }]] });
+        return;
+      }
+      if (promoResult.ok) {
+        await send(env, chat, lang === "en" ? "🎉 <b>Promo code activated successfully!</b>\\n⭐ <b>" + fmt(promoResult.points) + " points</b> have been added to your wallet." : "🎉 <b>تم تفعيل الكود بنجاح!</b>\\n⭐ تمت إضافة <b>" + fmt(promoResult.points) + " نقطة</b> إلى محفظتك.", actionBar(lang, { back: "my_points", cancel: false, includeHome: true }));
+      } else {
+        await send(env, chat, "⚠️ " + esc(promoResult.error), { inline_keyboard: [[{ text: lang === "en" ? "🎟 Enter promo code" : "🎟 إدخال الكود يدوياً", callback_data: "points_promo_start" }], [{ text: lang === "en" ? "My points" : "محفظة النقاط", callback_data: "my_points" }]] });
+      }
+      return;
+    }
     if (startCalc) {
       await setState(env, id, "currency_amount");
       await send(
