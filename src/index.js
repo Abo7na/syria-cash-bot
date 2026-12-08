@@ -7301,8 +7301,9 @@ async function publishPointsPromoAnnouncement(env, promoId, code, reward, maxUse
 
 async function updatePointsPromoAnnouncementStatus(env, row, status) {
   if (!row?.channel_id || !Number(row.channel_message_id)) return false;
-  const base = "🔥🎁 <b>عرض ترويجي من سوريا كاش</b>\n\n🎟 <b>الكود:</b> <code>" + esc(row.code || "") + "</code>\n⭐ المكافأة: <b>" + fmt(row.reward_points) + " نقطة</b>\n👥 الإحالات المطلوبة: <b>" + fmt(row.required_referrals || 0) + "</b>\n🔢 الاستخدامات: <b>" + fmt(row.used_count || 0) + "/" + fmt(row.max_uses || 0) + "</b>";
-  const ending = status === "deleted" ? "\n\n🗑 <b>تم إلغاء هذا الكود الترويجي من الإدارة.</b>" : "\n\n⛔ <b>انتهت مدة هذا العرض الترويجي.</b>";
+  const expiry = row.expires_at ? fmtSyriaTime(row.expires_at) : "—";
+  const base = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\\n\\n💰 فعّل الكود واحصل على <b>" + fmt(row.reward_points) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\\n\\n🎟 <b>الكود الترويجي:</b> <code>" + esc(row.code || "") + "</code>\\n\\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(row.required_referrals || 0) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\\n\\n⏳ <b>موعد انتهاء العرض:</b> " + esc(expiry) + "\\n\\n🔢 الكود متاح لأول <b>" + fmt(row.max_uses || 0) + " مستخدماً</b> فقط.";
+  const ending = status === "deleted" ? "\\n\\n🗑 <b>تم إلغاء هذا الكود الترويجي من الإدارة.</b>" : "\\n\\n⛔ <b>انتهت مدة هذا العرض الترويجي.</b>";
   try {
     await tg(env, "editMessageText", { chat_id: row.channel_id, message_id: Number(row.channel_message_id), text: base + ending, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } });
     return true;
@@ -7314,9 +7315,9 @@ async function updatePointsPromoAnnouncementStatus(env, row, status) {
 
 async function processPointsPromoExpirations(env) {
   const stamp = now();
-  const due = await database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,required_referrals,channel_id,channel_message_id FROM points_promo_codes WHERE is_active=1 AND deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at<=? ORDER BY id ASC LIMIT 20").bind(stamp).all();
+  const due = await database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,required_referrals,channel_id,channel_message_id,expires_at FROM points_promo_codes WHERE deleted_at IS NULL AND expired_at IS NULL AND expires_at IS NOT NULL AND expires_at<=? ORDER BY id ASC LIMIT 20").bind(stamp).all();
   for (const row of due.results || []) {
-    const changed = await database(env).prepare("UPDATE points_promo_codes SET is_active=0,expired_at=? WHERE id=? AND is_active=1 AND deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at<=?").bind(stamp, Number(row.id), stamp).run();
+    const changed = await database(env).prepare("UPDATE points_promo_codes SET is_active=0,expired_at=? WHERE id=? AND expired_at IS NULL AND deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at<=?").bind(stamp, Number(row.id), stamp).run();
     if (Number(changed?.meta?.changes || 0) !== 1) continue;
     const updated = await updatePointsPromoAnnouncementStatus(env, row, "expired");
     await log(env, "points_promo_expired", "promo_id=" + row.id + ";code=" + row.code + ";announcement_updated=" + (updated ? "1" : "0")).catch(() => {});
