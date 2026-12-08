@@ -6263,7 +6263,7 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
       d.required_referrals=requiredReferrals;d.step="duration_hours";
     } else if(d.step==="duration_hours"){
       const raw=normalizeDigits(String(text).trim()),durationHours=Number(raw);
-      if(!/^\\d+$/.test(raw)||!Number.isSafeInteger(durationHours)||durationHours<1||durationHours>8760){const view=pointsPromoWizardView("duration_hours",d);await send(env,chat,"⚠️ أدخل مدة صحيحة من 1 إلى 8760 ساعة.\\n\\n"+view.text,view.keyboard);return true;}
+      if(!/^\d+$/.test(raw)||!Number.isSafeInteger(durationHours)||durationHours<1||durationHours>8760){const view=pointsPromoWizardView("duration_hours",d);await send(env,chat,"⚠️ أدخل مدة صحيحة من 1 إلى 8760 ساعة.\n\n"+view.text,view.keyboard);return true;}
       d.duration_hours=durationHours;d.step="review";
     } else {await clearState(env,id);await send(env,chat,"⚠️ انتهت خطوة المعالج. ابدأ إنشاء الكود من جديد.",(await pointsPromoAdminView(env)).keyboard);return true;}
     await setState(env,id,"admin_points_promo_wizard",d);
@@ -7254,10 +7254,10 @@ async function pointsPromoAdminView(env) {
     database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,is_active,required_referrals,channel_message_id,channel_id,published_at,publish_error,expires_at,expired_at,deleted_at,created_at FROM points_promo_codes WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 12").all(),
     database(env).prepare("SELECT r.telegram_id,r.reward_points,r.created_at,c.code FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id ORDER BY r.id DESC LIMIT 10").all()
   ]);
-  const codeLines=(codes.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — "+fmt(x.reward_points)+" نقطة | "+fmt(x.used_count)+"/"+fmt(x.max_uses)+" | إحالات: "+fmt(x.required_referrals||0)+" | "+(Number(x.is_active)===1?"🟢 فعال":"🔴 متوقف")+" | "+(x.expires_at?"⏱ ينتهي: "+esc(fmtSyriaTime(x.expires_at)):"⏳ بلا انتهاء")+" | "+(x.published_at?"📢 منشور":x.publish_error?"⚠️ تعذر النشر":"⏳ غير منشور")+"\\n"+esc(x.created_at||""));
+  const codeLines=(codes.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — "+fmt(x.reward_points)+" نقطة | "+fmt(x.used_count)+"/"+fmt(x.max_uses)+" | إحالات: "+fmt(x.required_referrals||0)+" | "+(Number(x.is_active)===1?"🟢 فعال":"🔴 متوقف")+" | "+(x.expires_at?"⏱ ينتهي: "+esc(fmtSyriaTime(x.expires_at)):"⏳ بلا انتهاء")+" | "+(x.published_at?"📢 منشور":x.publish_error?"⚠️ تعذر النشر":"⏳ غير منشور")+"\n"+esc(x.created_at||""));
   const usageLines=(recent.results||[]).map(x=>"• <code>"+esc(x.telegram_id)+"</code> استخدم <b>"+esc(x.code)+"</b> (+ "+fmt(x.reward_points)+") | "+esc(x.created_at||""));
   const enabled=(await setting(env,"points_promo_enabled","0"))==="1";
-  return {text:"🎟 <b>إدارة الأكواد الترويجية</b>\\n━━━━━━━━━━━━━━━━━━\\nعدد الأكواد: <b>"+fmt(Number(summary?.total||0))+"</b>\\nإجمالي الاستخدامات: <b>"+fmt(Number(summary?.used||0))+"</b>\\nالحالة العامة: "+(enabled?"🟢 مفعّلة":"🔴 متوقفة")+"\\n\\n<b>الأكواد:</b>\\n"+(codeLines.join("\\n")||"لا توجد أكواد بعد.")+"\\n\\n<b>آخر عمليات الاستخدام:</b>\\n"+(usageLines.join("\\n")||"لا توجد عمليات استخدام بعد."),keyboard:{inline_keyboard:[
+  return {text:"🎟 <b>إدارة الأكواد الترويجية</b>\n━━━━━━━━━━━━━━━━━━\nعدد الأكواد: <b>"+fmt(Number(summary?.total||0))+"</b>\nإجمالي الاستخدامات: <b>"+fmt(Number(summary?.used||0))+"</b>\nالحالة العامة: "+(enabled?"🟢 مفعّلة":"🔴 متوقفة")+"\n\n<b>الأكواد:</b>\n"+(codeLines.join("\n")||"لا توجد أكواد بعد.")+"\n\n<b>آخر عمليات الاستخدام:</b>\n"+(usageLines.join("\n")||"لا توجد عمليات استخدام بعد."),keyboard:{inline_keyboard:[
     [{text:"➕ إنشاء كود جديد",callback_data:"adm_points_promo_create"},{text:enabled?"🔴 إيقاف الأكواد":"🟢 تفعيل الأكواد",callback_data:"adm_points_promo_toggle"}],
     ...(codes.results||[]).flatMap(x=>[
       [{text:(Number(x.is_active)===1?"🔴 إيقاف ":"🟢 تفعيل ")+x.code,callback_data:"adm_ppc_toggle_"+x.id},{text:"🗑 حذف",callback_data:"adm_ppc_delete_"+x.id}]
@@ -7270,12 +7270,12 @@ function pointsPromoWizardView(step, draft = {}) {
   const cancel = { text: "✖️ إلغاء", callback_data: "adm_ppw_cancel" };
   const back = { text: "⬅️ رجوع", callback_data: "adm_ppw_back" };
   const code = esc(String(draft.code || "—"));
-  if (step === "code") return { text: "🎟 <b>إنشاء كود ترويجي — الخطوة 1 من 5</b>\\nأرسل نص الكود فقط (4 إلى 24 حرفاً/رقماً).\\nالمسموح: A-Z و0-9 والشرطة والشرطة السفلية.", keyboard: { inline_keyboard: [[cancel]] } };
-  if (step === "reward") return { text: "⭐ <b>إنشاء كود ترويجي — الخطوة 2 من 5</b>\\nالكود: <code>" + code + "</code>\\nأرسل عدد نقاط المكافأة فقط (1 إلى 1,000,000,000).", keyboard: { inline_keyboard: [[back, cancel]] } };
-  if (step === "max_uses") return { text: "🔢 <b>إنشاء كود ترويجي — الخطوة 3 من 5</b>\\nالكود: <code>" + code + "</code>\\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\\nأرسل الحد الأقصى للاستخدامات (1 إلى 1,000,000,000).", keyboard: { inline_keyboard: [[back, cancel]] } };
-  if (step === "required_referrals") return { text: "👥 <b>شرط الإحالات — الخطوة 4 من 5</b>\\nالكود: <code>" + code + "</code>\\nأرسل الحد الأدنى للإحالات الناجحة المطلوب من كل مستخدم لتفعيل الكود (1 إلى 1,000,000).\\nلن يتمكن أي مستخدم من تفعيل الكود دون تحقيق هذا العدد.", keyboard: { inline_keyboard: [[back, cancel]] } };
-  if (step === "duration_hours") return { text: "⏱️ <b>مدة صلاحية الكود — الخطوة 5 من 5</b>\\nالكود: <code>" + code + "</code>\\nأرسل مدة صلاحية العرض بالساعات (من 1 إلى 8760 ساعة).\\nمثال: 24 = يوم واحد، 168 = أسبوع.", keyboard: { inline_keyboard: [[back, cancel]] } };
-  return { text: "🧾 <b>مراجعة الكود قبل الإنشاء</b>\\n━━━━━━━━━━━━━━━━━━\\nالكود: <code>" + code + "</code>\\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\\nالحد الأقصى: <b>" + fmt(draft.max_uses) + " استخدام</b>\\nالإحالات الناجحة المطلوبة من كل مستخدم: <b>" + fmt(draft.required_referrals) + "</b>\\nمدة الصلاحية: <b>" + fmt(draft.duration_hours) + " ساعة</b>\\nقاعدة الاستخدام: مرة واحدة لكل مستخدم.\\nسيُنشر الإعلان تلقائياً في القناة فور التأكيد، ثم يُحدّث تلقائياً عند انتهاء المدة.\\n\\nلن يُنشأ الكود قبل ضغط زر التأكيد.", keyboard: { inline_keyboard: [
+  if (step === "code") return { text: "🎟 <b>إنشاء كود ترويجي — الخطوة 1 من 5</b>\nأرسل نص الكود فقط (4 إلى 24 حرفاً/رقماً).\nالمسموح: A-Z و0-9 والشرطة والشرطة السفلية.", keyboard: { inline_keyboard: [[cancel]] } };
+  if (step === "reward") return { text: "⭐ <b>إنشاء كود ترويجي — الخطوة 2 من 5</b>\nالكود: <code>" + code + "</code>\nأرسل عدد نقاط المكافأة فقط (1 إلى 1,000,000,000).", keyboard: { inline_keyboard: [[back, cancel]] } };
+  if (step === "max_uses") return { text: "🔢 <b>إنشاء كود ترويجي — الخطوة 3 من 5</b>\nالكود: <code>" + code + "</code>\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\nأرسل الحد الأقصى للاستخدامات (1 إلى 1,000,000,000).", keyboard: { inline_keyboard: [[back, cancel]] } };
+  if (step === "required_referrals") return { text: "👥 <b>شرط الإحالات — الخطوة 4 من 5</b>\nالكود: <code>" + code + "</code>\nأرسل الحد الأدنى للإحالات الناجحة المطلوب من كل مستخدم لتفعيل الكود (1 إلى 1,000,000).\nلن يتمكن أي مستخدم من تفعيل الكود دون تحقيق هذا العدد.", keyboard: { inline_keyboard: [[back, cancel]] } };
+  if (step === "duration_hours") return { text: "⏱️ <b>مدة صلاحية الكود — الخطوة 5 من 5</b>\nالكود: <code>" + code + "</code>\nأرسل مدة صلاحية العرض بالساعات (من 1 إلى 8760 ساعة).\nمثال: 24 = يوم واحد، 168 = أسبوع.", keyboard: { inline_keyboard: [[back, cancel]] } };
+  return { text: "🧾 <b>مراجعة الكود قبل الإنشاء</b>\n━━━━━━━━━━━━━━━━━━\nالكود: <code>" + code + "</code>\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\nالحد الأقصى: <b>" + fmt(draft.max_uses) + " استخدام</b>\nالإحالات الناجحة المطلوبة من كل مستخدم: <b>" + fmt(draft.required_referrals) + "</b>\nمدة الصلاحية: <b>" + fmt(draft.duration_hours) + " ساعة</b>\nقاعدة الاستخدام: مرة واحدة لكل مستخدم.\nسيُنشر الإعلان تلقائياً في القناة فور التأكيد، ثم يُحدّث تلقائياً عند انتهاء المدة.\n\nلن يُنشأ الكود قبل ضغط زر التأكيد.", keyboard: { inline_keyboard: [
     [{ text: "✏️ تعديل الكود", callback_data: "adm_ppw_edit_code" }],
     [{ text: "✏️ تعديل المكافأة", callback_data: "adm_ppw_edit_reward" }],
     [{ text: "✏️ تعديل حد الاستخدام", callback_data: "adm_ppw_edit_limit" }],
@@ -7292,7 +7292,7 @@ async function publishPointsPromoAnnouncement(env, promoId, code, reward, maxUse
   const bot = await botLink(env);
   if (!bot) throw Error("تعذر الحصول على رابط البوت من Telegram.");
   const expiresAt = new Date(Date.now() + Number(durationHours) * 60 * 60 * 1000).toISOString();
-  const announcement = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\\n\\n💰 فعّل الكود واحصل على <b>" + fmt(reward) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\\n\\n🎟 <b>الكود الترويجي:</b> <code>" + esc(code) + "</code>\\n\\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(requiredReferrals) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\\n\\n⏳ <b>مدة العرض:</b> " + fmt(durationHours) + " ساعة (حتى " + esc(fmtSyriaTime(expiresAt)) + ").\\n\\n🔢 الكود متاح لأول <b>" + fmt(maxUses) + " مستخدماً</b> فقط.\\n\\n👇 اضغط الزر وسيحاول البوت تفعيل الكود مباشرةً في حسابك.";
+  const announcement = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\n\n💰 فعّل الكود واحصل على <b>" + fmt(reward) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\n\n🎟 <b>الكود الترويجي:</b> <code>" + esc(code) + "</code>\n\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(requiredReferrals) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\n\n⏳ <b>مدة العرض:</b> " + fmt(durationHours) + " ساعة (حتى " + esc(fmtSyriaTime(expiresAt)) + ").\n\n🔢 الكود متاح لأول <b>" + fmt(maxUses) + " مستخدماً</b> فقط.\n\n👇 اضغط الزر وسيحاول البوت تفعيل الكود مباشرةً في حسابك.";
   const promoUrl = bot + "?start=promo_" + encodeURIComponent(code);
   const sent = await send(env, target.ch, announcement, { inline_keyboard: [[{ text: "🎁 فعّل الكود الآن", url: promoUrl }]] });
   await database(env).prepare("UPDATE points_promo_codes SET channel_message_id=?,channel_id=?,published_at=?,expires_at=?,publish_error='' WHERE id=?").bind(Number(sent?.message_id || 0) || null, String(target.ch), now(), expiresAt, Number(promoId)).run();
@@ -7301,8 +7301,8 @@ async function publishPointsPromoAnnouncement(env, promoId, code, reward, maxUse
 
 async function updatePointsPromoAnnouncementStatus(env, row, status) {
   if (!row?.channel_id || !Number(row.channel_message_id)) return false;
-  const base = "🔥🎁 <b>عرض ترويجي من سوريا كاش</b>\\n\\n🎟 <b>الكود:</b> <code>" + esc(row.code || "") + "</code>\\n⭐ المكافأة: <b>" + fmt(row.reward_points) + " نقطة</b>\\n👥 الإحالات المطلوبة: <b>" + fmt(row.required_referrals || 0) + "</b>\\n🔢 الاستخدامات: <b>" + fmt(row.used_count || 0) + "/" + fmt(row.max_uses || 0) + "</b>";
-  const ending = status === "deleted" ? "\\n\\n🗑 <b>تم إلغاء هذا الكود الترويجي من الإدارة.</b>" : "\\n\\n⛔ <b>انتهت مدة هذا العرض الترويجي.</b>";
+  const base = "🔥🎁 <b>عرض ترويجي من سوريا كاش</b>\n\n🎟 <b>الكود:</b> <code>" + esc(row.code || "") + "</code>\n⭐ المكافأة: <b>" + fmt(row.reward_points) + " نقطة</b>\n👥 الإحالات المطلوبة: <b>" + fmt(row.required_referrals || 0) + "</b>\n🔢 الاستخدامات: <b>" + fmt(row.used_count || 0) + "/" + fmt(row.max_uses || 0) + "</b>";
+  const ending = status === "deleted" ? "\n\n🗑 <b>تم إلغاء هذا الكود الترويجي من الإدارة.</b>" : "\n\n⛔ <b>انتهت مدة هذا العرض الترويجي.</b>";
   try {
     await tg(env, "editMessageText", { chat_id: row.channel_id, message_id: Number(row.channel_message_id), text: base + ending, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } });
     return true;
@@ -9369,34 +9369,34 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,"✅ تم إنشاء الكود الترويجي <b>"+esc(code)+"</b> بنجاح.\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(maxUses)+" استخدام</b>\nالإحالات المطلوبة من كل مستخدم: <b>"+fmt(requiredReferrals)+"</b>"+publishMessage+"\n\n"+view.text,view.keyboard);
     return;
   }
-  const promoDelete=data.match(/^adm_ppc_delete_(\\d+)$/);
+  const promoDelete=data.match(/^adm_ppc_delete_(\d+)$/);
   if(promoDelete){
     if(!admin)return;
     const codeId=Number(promoDelete[1]);
     const row=await database(env).prepare("SELECT id,code,used_count,max_uses FROM points_promo_codes WHERE id=? AND deleted_at IS NULL").bind(codeId).first();
-    if(!row){const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,"⚠️ الكود غير موجود أو تم حذفه مسبقاً.\\n\\n"+view.text,view.keyboard);return;}
-    await edit(env,chat,messageId,"⚠️ <b>تأكيد حذف الكود الترويجي</b>\\n\\nالكود: <code>"+esc(row.code)+"</code>\\nالاستخدامات السابقة: <b>"+fmt(row.used_count)+"/"+fmt(row.max_uses)+"</b>\\n\\nسيتم إيقاف الكود وإزالة زر التفعيل من إعلانه. لن تُحذف عمليات التفعيل السابقة أو النقاط التي مُنحت للمستخدمين.",{inline_keyboard:[
+    if(!row){const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,"⚠️ الكود غير موجود أو تم حذفه مسبقاً.\n\n"+view.text,view.keyboard);return;}
+    await edit(env,chat,messageId,"⚠️ <b>تأكيد حذف الكود الترويجي</b>\n\nالكود: <code>"+esc(row.code)+"</code>\nالاستخدامات السابقة: <b>"+fmt(row.used_count)+"/"+fmt(row.max_uses)+"</b>\n\nسيتم إيقاف الكود وإزالة زر التفعيل من إعلانه. لن تُحذف عمليات التفعيل السابقة أو النقاط التي مُنحت للمستخدمين.",{inline_keyboard:[
       [{text:"🗑 نعم، احذف الكود",callback_data:"adm_ppc_delete_confirm_"+codeId}],
       [{text:"↩️ إلغاء",callback_data:"adm_points_promo"}]
     ]});
     return;
   }
-  const promoDeleteConfirm=data.match(/^adm_ppc_delete_confirm_(\\d+)$/);
+  const promoDeleteConfirm=data.match(/^adm_ppc_delete_confirm_(\d+)$/);
   if(promoDeleteConfirm){
     if(!admin)return;
     const codeId=Number(promoDeleteConfirm[1]);
     const row=await database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,required_referrals,channel_id,channel_message_id FROM points_promo_codes WHERE id=? AND deleted_at IS NULL").bind(codeId).first();
-    if(!row){const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,"⚠️ الكود محذوف مسبقاً.\\n\\n"+view.text,view.keyboard);return;}
+    if(!row){const view=await pointsPromoAdminView(env);await edit(env,chat,messageId,"⚠️ الكود محذوف مسبقاً.\n\n"+view.text,view.keyboard);return;}
     const removed=await database(env).prepare("UPDATE points_promo_codes SET is_active=0,deleted_at=? WHERE id=? AND deleted_at IS NULL").bind(now(),codeId).run();
     if(Number(removed?.meta?.changes||0)===1){
       const announcementUpdated=await updatePointsPromoAnnouncementStatus(env,row,"deleted");
       await log(env,"points_promo_code_deleted","promo_id="+codeId+";code="+row.code+";announcement_updated="+(announcementUpdated?"1":"0")+";admin="+id).catch(()=>{});
     }
     const view=await pointsPromoAdminView(env);
-    await edit(env,chat,messageId,"🗑 تم حذف الكود <code>"+esc(row.code)+"</code> وإيقافه.\\nعمليات التفعيل السابقة وأرصدة المستخدمين لم تتغير.\\n\\n"+view.text,view.keyboard);
+    await edit(env,chat,messageId,"🗑 تم حذف الكود <code>"+esc(row.code)+"</code> وإيقافه.\nعمليات التفعيل السابقة وأرصدة المستخدمين لم تتغير.\n\n"+view.text,view.keyboard);
     return;
   }
-  const promoToggle=data.match(/^adm_ppc_toggle_(\\d+)$/);
+  const promoToggle=data.match(/^adm_ppc_toggle_(\d+)$/);
   if(promoToggle){
     if(!admin)return;
     const codeId=Number(promoToggle[1]),stamp=now();
