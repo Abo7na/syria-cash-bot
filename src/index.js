@@ -7247,15 +7247,17 @@ async function payoutMethodsAdminView(env) {
 async function pointsPromoAdminView(env) {
   const [summary, codes, recent] = await Promise.all([
     database(env).prepare("SELECT COUNT(*) AS total, COALESCE(SUM(used_count),0) AS used FROM points_promo_codes").first(),
-    database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,is_active,required_referrals,channel_message_id,published_at,publish_error,created_at FROM points_promo_codes ORDER BY id DESC LIMIT 12").all(),
+    database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,is_active,required_referrals,channel_message_id,channel_id,published_at,publish_error,expires_at,expired_at,deleted_at,created_at FROM points_promo_codes WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 12").all(),
     database(env).prepare("SELECT r.telegram_id,r.reward_points,r.created_at,c.code FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id ORDER BY r.id DESC LIMIT 10").all()
   ]);
-  const codeLines=(codes.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — "+fmt(x.reward_points)+" نقطة | "+fmt(x.used_count)+"/"+fmt(x.max_uses)+" | إحالات: "+fmt(x.required_referrals||0)+" | "+(Number(x.is_active)===1?"🟢 فعال":"🔴 متوقف")+" | "+(x.published_at?"📢 منشور":x.publish_error?"⚠️ تعذر النشر":"⏳ غير منشور")+"\n"+esc(x.created_at||""));
+  const codeLines=(codes.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — "+fmt(x.reward_points)+" نقطة | "+fmt(x.used_count)+"/"+fmt(x.max_uses)+" | إحالات: "+fmt(x.required_referrals||0)+" | "+(Number(x.is_active)===1?"🟢 فعال":"🔴 متوقف")+" | "+(x.expires_at?"⏱ ينتهي: "+esc(fmtSyriaTime(x.expires_at)):"⏳ بلا انتهاء")+" | "+(x.published_at?"📢 منشور":x.publish_error?"⚠️ تعذر النشر":"⏳ غير منشور")+"\\n"+esc(x.created_at||""));
   const usageLines=(recent.results||[]).map(x=>"• <code>"+esc(x.telegram_id)+"</code> استخدم <b>"+esc(x.code)+"</b> (+ "+fmt(x.reward_points)+") | "+esc(x.created_at||""));
   const enabled=(await setting(env,"points_promo_enabled","0"))==="1";
-  return {text:"🎟 <b>إدارة الأكواد الترويجية</b>\n━━━━━━━━━━━━━━━━━━\nعدد الأكواد: <b>"+fmt(Number(summary?.total||0))+"</b>\nإجمالي الاستخدامات: <b>"+fmt(Number(summary?.used||0))+"</b>\nالحالة العامة: "+(enabled?"🟢 مفعّلة":"🔴 متوقفة")+"\n\n<b>الأكواد:</b>\n"+(codeLines.join("\n")||"لا توجد أكواد بعد.")+"\n\n<b>آخر عمليات الاستخدام:</b>\n"+(usageLines.join("\n")||"لا توجد عمليات استخدام بعد."),keyboard:{inline_keyboard:[
+  return {text:"🎟 <b>إدارة الأكواد الترويجية</b>\\n━━━━━━━━━━━━━━━━━━\\nعدد الأكواد: <b>"+fmt(Number(summary?.total||0))+"</b>\\nإجمالي الاستخدامات: <b>"+fmt(Number(summary?.used||0))+"</b>\\nالحالة العامة: "+(enabled?"🟢 مفعّلة":"🔴 متوقفة")+"\\n\\n<b>الأكواد:</b>\\n"+(codeLines.join("\\n")||"لا توجد أكواد بعد.")+"\\n\\n<b>آخر عمليات الاستخدام:</b>\\n"+(usageLines.join("\\n")||"لا توجد عمليات استخدام بعد."),keyboard:{inline_keyboard:[
     [{text:"➕ إنشاء كود جديد",callback_data:"adm_points_promo_create"},{text:enabled?"🔴 إيقاف الأكواد":"🟢 تفعيل الأكواد",callback_data:"adm_points_promo_toggle"}],
-    ...(codes.results||[]).map(x=>[{text:(Number(x.is_active)===1?"🔴 إيقاف ":"🟢 تفعيل ")+x.code,callback_data:"adm_ppc_toggle_"+x.id}]),
+    ...(codes.results||[]).flatMap(x=>[
+      [{text:(Number(x.is_active)===1?"🔴 إيقاف ":"🟢 تفعيل ")+x.code,callback_data:"adm_ppc_toggle_"+x.id},{text:"🗑 حذف",callback_data:"adm_ppc_delete_"+x.id}]
+    ]),
     [{text:"⬅️ رجوع إلى إدارة النقاط",callback_data:"adm_points_home"}]
   ]}};
 }
