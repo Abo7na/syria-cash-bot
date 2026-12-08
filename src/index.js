@@ -1211,6 +1211,10 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE support_messages ADD COLUMN replied_at TEXT");
     await safeAlter(env, "ALTER TABLE price_alerts ADD COLUMN paused INTEGER NOT NULL DEFAULT 0");
     await safeAlter(env, "ALTER TABLE raffles ADD COLUMN prevent_repeat_winners INTEGER NOT NULL DEFAULT 1 CHECK(prevent_repeat_winners IN (0,1))");
+    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN required_referrals INTEGER NOT NULL DEFAULT 0");
+    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN channel_message_id INTEGER");
+    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN published_at TEXT");
+    await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN publish_error TEXT NOT NULL DEFAULT ''");
 
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_amount REAL");
     await safeAlter(env, "ALTER TABLE ad_requests ADD COLUMN price_currency TEXT NOT NULL DEFAULT ''");
@@ -6248,7 +6252,11 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
     } else if(d.step==="max_uses"){
       const raw=normalizeDigits(String(text).trim()),maxUses=Number(raw);
       if(!/^\d+$/.test(raw)||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>1000000000){const view=pointsPromoWizardView("max_uses",d);await send(env,chat,"⚠️ أدخل حداً صحيحاً من 1 إلى 1,000,000,000 فقط.\n\n"+view.text,view.keyboard);return true;}
-      d.max_uses=maxUses;d.step="review";
+      d.max_uses=maxUses;d.step="required_referrals";
+    } else if(d.step==="required_referrals"){
+      const raw=normalizeDigits(String(text).trim()).replace(/[٬,]/g,""),requiredReferrals=Number(raw);
+      if(!/^\d+$/.test(raw)||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000){const view=pointsPromoWizardView("required_referrals",d);await send(env,chat,"⚠️ أدخل عدداً صحيحاً من 1 إلى 1,000,000 إحالة ناجحة.\n\n"+view.text,view.keyboard);return true;}
+      d.required_referrals=requiredReferrals;d.step="review";
     } else {await clearState(env,id);await send(env,chat,"⚠️ انتهت خطوة المعالج. ابدأ إنشاء الكود من جديد.",(await pointsPromoAdminView(env)).keyboard);return true;}
     await setState(env,id,"admin_points_promo_wizard",d);
     const view=pointsPromoWizardView(d.step,d);
@@ -7235,10 +7243,10 @@ async function payoutMethodsAdminView(env) {
 async function pointsPromoAdminView(env) {
   const [summary, codes, recent] = await Promise.all([
     database(env).prepare("SELECT COUNT(*) AS total, COALESCE(SUM(used_count),0) AS used FROM points_promo_codes").first(),
-    database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,is_active,created_at FROM points_promo_codes ORDER BY id DESC LIMIT 12").all(),
+    database(env).prepare("SELECT id,code,reward_points,max_uses,used_count,is_active,required_referrals,channel_message_id,published_at,publish_error,created_at FROM points_promo_codes ORDER BY id DESC LIMIT 12").all(),
     database(env).prepare("SELECT r.telegram_id,r.reward_points,r.created_at,c.code FROM points_promo_redemptions r JOIN points_promo_codes c ON c.id=r.code_id ORDER BY r.id DESC LIMIT 10").all()
   ]);
-  const codeLines=(codes.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — "+fmt(x.reward_points)+" نقطة | "+fmt(x.used_count)+"/"+fmt(x.max_uses)+" | "+(Number(x.is_active)===1?"🟢 فعال":"🔴 متوقف")+"\n"+esc(x.created_at||""));
+  const codeLines=(codes.results||[]).map(x=>"• <b>"+esc(x.code)+"</b> — "+fmt(x.reward_points)+" نقطة | "+fmt(x.used_count)+"/"+fmt(x.max_uses)+" | إحالات: "+fmt(x.required_referrals||0)+" | "+(Number(x.is_active)===1?"🟢 فعال":"🔴 متوقف")+" | "+(x.published_at?"📢 منشور":x.publish_error?"⚠️ تعذر النشر":"⏳ غير منشور")+"\n"+esc(x.created_at||""));
   const usageLines=(recent.results||[]).map(x=>"• <code>"+esc(x.telegram_id)+"</code> استخدم <b>"+esc(x.code)+"</b> (+ "+fmt(x.reward_points)+") | "+esc(x.created_at||""));
   const enabled=(await setting(env,"points_promo_enabled","0"))==="1";
   return {text:"🎟 <b>إدارة الأكواد الترويجية</b>\n━━━━━━━━━━━━━━━━━━\nعدد الأكواد: <b>"+fmt(Number(summary?.total||0))+"</b>\nإجمالي الاستخدامات: <b>"+fmt(Number(summary?.used||0))+"</b>\nالحالة العامة: "+(enabled?"🟢 مفعّلة":"🔴 متوقفة")+"\n\n<b>الأكواد:</b>\n"+(codeLines.join("\n")||"لا توجد أكواد بعد.")+"\n\n<b>آخر عمليات الاستخدام:</b>\n"+(usageLines.join("\n")||"لا توجد عمليات استخدام بعد."),keyboard:{inline_keyboard:[
@@ -7252,25 +7260,44 @@ function pointsPromoWizardView(step, draft = {}) {
   const cancel = { text: "✖️ إلغاء", callback_data: "adm_ppw_cancel" };
   const back = { text: "⬅️ رجوع", callback_data: "adm_ppw_back" };
   const code = esc(String(draft.code || "—"));
-  if (step === "code") return { text: "🎟 <b>إنشاء كود ترويجي — الخطوة 1 من 3</b>\nأرسل نص الكود فقط (4 إلى 24 حرفاً/رقماً).\nالمسموح: A-Z و0-9 والشرطة والشرطة السفلية.", keyboard: { inline_keyboard: [[cancel]] } };
-  if (step === "reward") return { text: "⭐ <b>إنشاء كود ترويجي — الخطوة 2 من 3</b>\nالكود: <code>" + code + "</code>\nأرسل عدد نقاط المكافأة فقط (1 إلى 1,000,000,000).", keyboard: { inline_keyboard: [[back, cancel]] } };
-  if (step === "max_uses") return { text: "🔢 <b>إنشاء كود ترويجي — الخطوة 3 من 3</b>\nالكود: <code>" + code + "</code>\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\nأرسل الحد الأقصى للاستخدامات (1 إلى 1,000,000,000).", keyboard: { inline_keyboard: [[back, cancel]] } };
-  return { text: "🧾 <b>مراجعة الكود قبل الإنشاء</b>\n━━━━━━━━━━━━━━━━━━\nالكود: <code>" + code + "</code>\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\nالحد الأقصى: <b>" + fmt(draft.max_uses) + " استخدام</b>\nقاعدة الاستخدام: مرة واحدة لكل مستخدم.\n\nلن يُنشأ الكود قبل ضغط زر التأكيد.", keyboard: { inline_keyboard: [
+  if (step === "code") return { text: "🎟 <b>إنشاء كود ترويجي — الخطوة 1 من 4</b>\nأرسل نص الكود فقط (4 إلى 24 حرفاً/رقماً).\nالمسموح: A-Z و0-9 والشرطة والشرطة السفلية.", keyboard: { inline_keyboard: [[cancel]] } };
+  if (step === "reward") return { text: "⭐ <b>إنشاء كود ترويجي — الخطوة 2 من 4</b>\nالكود: <code>" + code + "</code>\nأرسل عدد نقاط المكافأة فقط (1 إلى 1,000,000,000).", keyboard: { inline_keyboard: [[back, cancel]] } };
+  if (step === "max_uses") return { text: "🔢 <b>إنشاء كود ترويجي — الخطوة 3 من 4</b>\nالكود: <code>" + code + "</code>\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\nأرسل الحد الأقصى للاستخدامات (1 إلى 1,000,000,000).", keyboard: { inline_keyboard: [[back, cancel]] } };
+  if (step === "required_referrals") return { text: "👥 <b>شرط الإحالات — الخطوة 4 من 4</b>\nالكود: <code>" + code + "</code>\nأرسل الحد الأدنى للإحالات الناجحة المطلوب من كل مستخدم لتفعيل الكود (1 إلى 1,000,000).\nلن يتمكن أي مستخدم من تفعيل الكود دون تحقيق هذا العدد.", keyboard: { inline_keyboard: [[back, cancel]] } };
+  return { text: "🧾 <b>مراجعة الكود قبل الإنشاء</b>\n━━━━━━━━━━━━━━━━━━\nالكود: <code>" + code + "</code>\nالمكافأة: <b>" + fmt(draft.reward_points) + " نقطة</b>\nالحد الأقصى: <b>" + fmt(draft.max_uses) + " استخدام</b>\nالإحالات الناجحة المطلوبة من كل مستخدم: <b>" + fmt(draft.required_referrals) + "</b>\nقاعدة الاستخدام: مرة واحدة لكل مستخدم.\nسيُنشر الإعلان تلقائياً في القناة فور التأكيد.\n\nلن يُنشأ الكود قبل ضغط زر التأكيد.", keyboard: { inline_keyboard: [
     [{ text: "✏️ تعديل الكود", callback_data: "adm_ppw_edit_code" }],
     [{ text: "✏️ تعديل المكافأة", callback_data: "adm_ppw_edit_reward" }],
     [{ text: "✏️ تعديل حد الاستخدام", callback_data: "adm_ppw_edit_limit" }],
-    [{ text: "✅ تأكيد إنشاء الكود", callback_data: "adm_ppw_confirm", style: "success" }],
+    [{ text: "✏️ تعديل شرط الإحالات", callback_data: "adm_ppw_edit_referrals" }],
+    [{ text: "✅ تأكيد إنشاء ونشر الإعلان", callback_data: "adm_ppw_confirm", style: "success" }],
     [cancel]
   ] } };
+}
+
+async function publishPointsPromoAnnouncement(env, promoId, code, reward, maxUses, requiredReferrals) {
+  const target = await getChannelTarget(env);
+  if (!target?.ch) throw Error("قناة نشر الإعلان غير محددة في إعدادات البوت.");
+  const bot = await botLink(env);
+  if (!bot) throw Error("تعذر الحصول على رابط البوت من Telegram.");
+  const announcement = "🔥🎁 <b>عرض ترويجي جديد من سوريا كاش!</b>\n\n💰 فعّل الكود واحصل على <b>" + fmt(reward) + " نقطة مجانية</b> تُضاف مباشرة إلى محفظتك!\n\n🎟 <b>الكود الترويجي:</b> <code>" + esc(code) + "</code>\n\n👥 <b>شرط التفعيل:</b> يجب أن تمتلك <b>" + fmt(requiredReferrals) + " إحالة ناجحة</b> على الأقل في حسابك. الشرط إلزامي لجميع المستخدمين.\n\n⏳ الكود متاح لأول <b>" + fmt(maxUses) + " مستخدماً</b> فقط.\n\n👇 اضغط الزر أدناه، ثم اختر «استبدال كود ترويجي» وأدخل الرمز.";
+  const sent = await send(env, target.ch, announcement, { inline_keyboard: [[{ text: "🎟 افتح البوت لتفعيل الكود", url: bot }]] });
+  await database(env).prepare("UPDATE points_promo_codes SET channel_message_id=?,published_at=?,publish_error='' WHERE id=?").bind(Number(sent?.message_id || 0) || null, now(), Number(promoId)).run();
+  return sent;
 }
 
 async function redeemPointsPromoCode(env,userId,rawCode) {
   const uid=String(userId), code=String(rawCode||"").trim();
   if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)) return {ok:false,error:"صيغة الكود غير صحيحة. تحقق من الحروف والأرقام."};
   if((await setting(env,"points_promo_enabled","0"))!=="1") return {ok:false,error:"خدمة الأكواد الترويجية متوقفة حالياً."};
-  const row=await database(env).prepare("SELECT id,reward_points,max_uses,used_count,is_active FROM points_promo_codes WHERE code=? COLLATE BINARY").bind(code).first();
+  const row=await database(env).prepare("SELECT id,reward_points,max_uses,used_count,is_active,required_referrals FROM points_promo_codes WHERE code=? COLLATE BINARY").bind(code).first();
   if(!row) return {ok:false,error:"الكود غير صحيح أو غير موجود."};
   const codeId=Number(row.id);
+  const requiredReferrals=Math.max(0,Number(row.required_referrals)||0);
+  if(requiredReferrals>0){
+    const referralCount=await database(env).prepare("SELECT COUNT(*) AS total FROM referrals WHERE inviter_telegram_id=? AND status='rewarded'").bind(uid).first();
+    const actual=Math.max(0,Number(referralCount?.total)||0);
+    if(actual<requiredReferrals) return {ok:false,error:"⛔ لا يمكنك تفعيل هذا الكود بعد.\n\n👥 الإحالات الناجحة المطلوبة: "+fmt(requiredReferrals)+"\n✅ إحالاتك الناجحة: "+fmt(actual)+"\n📌 الإحالات المتبقية: "+fmt(requiredReferrals-actual)+"\n\nادعُ أصدقاءك عبر رابط الدعوة الموجود في قسم «دعوة الأصدقاء»، ثم حاول مجدداً."};
+  }
   const result=await database(env).batch([
     database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid),
     database(env).prepare("INSERT OR IGNORE INTO points_promo_redemptions(code_id,telegram_id,reward_points) SELECT id,?,reward_points FROM points_promo_codes WHERE id=? AND code=? COLLATE BINARY AND is_active=1 AND used_count<max_uses AND NOT EXISTS(SELECT 1 FROM points_promo_redemptions WHERE code_id=? AND telegram_id=?)").bind(uid,codeId,code,codeId,uid),
@@ -9207,7 +9234,7 @@ async function handleCallback(env, c, publicOrigin) {
 
   if(data==="adm_points_promo_create"){
     if(!admin)return;
-    const draft={step:"code",code:"",reward_points:null,max_uses:null};
+    const draft={step:"code",code:"",reward_points:null,max_uses:null,required_referrals:null};
     await setState(env,id,"admin_points_promo_wizard",draft);
     const view=pointsPromoWizardView("code",draft);
     await edit(env,chat,messageId,view.text,view.keyboard);
@@ -9222,16 +9249,16 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,"تم إلغاء إنشاء الكود؛ لم تُحفظ أي تغييرات.\n\n"+view.text,view.keyboard);
     return;
   }
-  if(data==="adm_ppw_back"||data==="adm_ppw_edit_code"||data==="adm_ppw_edit_reward"||data==="adm_ppw_edit_limit"){
+  if(data==="adm_ppw_back"||data==="adm_ppw_edit_code"||data==="adm_ppw_edit_reward"||data==="adm_ppw_edit_limit"||data==="adm_ppw_edit_referrals"){
     if(!admin)return;
     const st=await getState(env,id);
     if(!st||st.state!=="admin_points_promo_wizard")return;
     const d=st.data||{};
     let step=d.step;
     if(data==="adm_ppw_back"){
-      step=({reward:"code",max_uses:"reward",review:"max_uses"})[step];
+      step=({reward:"code",max_uses:"reward",required_referrals:"max_uses",review:"required_referrals"})[step];
       if(!step)return;
-    } else step=({adm_ppw_edit_code:"code",adm_ppw_edit_reward:"reward",adm_ppw_edit_limit:"max_uses"})[data];
+    } else step=({adm_ppw_edit_code:"code",adm_ppw_edit_reward:"reward",adm_ppw_edit_limit:"max_uses",adm_ppw_edit_referrals:"required_referrals"})[data];
     const next={...d,step};
     await setState(env,id,"admin_points_promo_wizard",next);
     const view=pointsPromoWizardView(step,next);
@@ -9245,24 +9272,37 @@ async function handleCallback(env, c, publicOrigin) {
       await edit(env,chat,messageId,"⚠️ انتهت جلسة إنشاء الكود أو لم تكتمل الخطوات. ابدأ من جديد.",(await pointsPromoAdminView(env)).keyboard);
       return;
     }
-    const d=st.data||{},code=String(d.code||""),reward=Number(d.reward_points),maxUses=Number(d.max_uses);
-    if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<1||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>1000000000){
+    const d=st.data||{},code=String(d.code||""),reward=Number(d.reward_points),maxUses=Number(d.max_uses),requiredReferrals=Number(d.required_referrals);
+    if(!/^[A-Za-z0-9_-]{4,24}$/.test(code)||!Number.isSafeInteger(reward)||reward<1||reward>1000000000||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>1000000000||!Number.isSafeInteger(requiredReferrals)||requiredReferrals<1||requiredReferrals>1000000){
       const retry={...d,step:"code"};await setState(env,id,"admin_points_promo_wizard",retry);
       const view=pointsPromoWizardView("code",retry);
       await edit(env,chat,messageId,"⚠️ بيانات المسودة غير مكتملة. أعد إدخال الكود.\n\n"+view.text,view.keyboard);return;
     }
     try {
-      await database(env).prepare("INSERT INTO points_promo_codes(code,reward_points,max_uses,created_by) VALUES(?,?,?,?)").bind(code,reward,maxUses,String(id)).run();
+      await database(env).prepare("INSERT INTO points_promo_codes(code,reward_points,max_uses,required_referrals,created_by) VALUES(?,?,?,?,?)").bind(code,reward,maxUses,requiredReferrals,String(id)).run();
     } catch(e) {
       const duplicate=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE BINARY LIMIT 1").bind(code).first().catch(()=>null);
       if(duplicate){const retry={...d,step:"code"};await setState(env,id,"admin_points_promo_wizard",retry);const view=pointsPromoWizardView("code",retry);await edit(env,chat,messageId,"⚠️ يوجد كود بهذا الاسم مسبقاً. اختر كوداً مختلفاً.\n\n"+view.text,view.keyboard);}
       else {const view=pointsPromoWizardView("review",d);await edit(env,chat,messageId,"⚠️ تعذر إنشاء الكود حالياً. بقيت بياناتك محفوظة؛ حاول التأكيد مجدداً.\n\n"+view.text,view.keyboard);}
       return;
     }
-    await log(env,"points_promo_created","code="+code+";reward="+reward+";max_uses="+maxUses+";admin="+id);
+    const promoRow=await database(env).prepare("SELECT id FROM points_promo_codes WHERE code=? COLLATE BINARY").bind(code).first();
+    const promoId=Number(promoRow?.id||0);
+    await log(env,"points_promo_created","code="+code+";reward="+reward+";max_uses="+maxUses+";required_referrals="+requiredReferrals+";admin="+id);
+    let publishMessage="";
+    try {
+      const published=await publishPointsPromoAnnouncement(env,promoId,code,reward,maxUses,requiredReferrals);
+      publishMessage="\n📢 تم نشر الإعلان في القناة بنجاح.";
+      await log(env,"points_promo_published","code="+code+";promo_id="+promoId+";message_id="+String(published?.message_id||""));
+    } catch(publishError) {
+      const errorText=String(publishError?.message||publishError).slice(0,500);
+      await database(env).prepare("UPDATE points_promo_codes SET publish_error=? WHERE id=?").bind(errorText,promoId).run().catch(()=>{});
+      publishMessage="\n⚠️ تم إنشاء الكود، لكن تعذر نشر الإعلان تلقائياً: "+esc(errorText)+"\nتحقق من صلاحية البوت كمشرف في القناة ومنحه صلاحية نشر الرسائل.";
+      await log(env,"points_promo_publish_failed","code="+code+";promo_id="+promoId+";error="+errorText).catch(()=>{});
+    }
     await clearState(env,id);
     const view=await pointsPromoAdminView(env);
-    await edit(env,chat,messageId,"✅ تم إنشاء الكود الترويجي <b>"+esc(code)+"</b> بنجاح.\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(maxUses)+" استخدام</b>\n\n"+view.text,view.keyboard);
+    await edit(env,chat,messageId,"✅ تم إنشاء الكود الترويجي <b>"+esc(code)+"</b> بنجاح.\nالمكافأة: <b>"+fmt(reward)+" نقطة</b>\nالحد الأقصى: <b>"+fmt(maxUses)+" استخدام</b>\nالإحالات المطلوبة من كل مستخدم: <b>"+fmt(requiredReferrals)+"</b>"+publishMessage+"\n\n"+view.text,view.keyboard);
     return;
   }
   const promoToggle=data.match(/^adm_ppc_toggle_(\d+)$/);
