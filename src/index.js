@@ -328,6 +328,8 @@ const SCHEMA = [
  telegram_id TEXT NOT NULL,
  message TEXT NOT NULL,
  status TEXT NOT NULL DEFAULT 'new',
+ reply_started_at TEXT NOT NULL DEFAULT '',
+ reply_error TEXT NOT NULL DEFAULT '',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )`,
 `CREATE TABLE IF NOT EXISTS faq (
@@ -1259,6 +1261,8 @@ async function initOnce(env) {
     await safeAlter(env, "ALTER TABLE users ADD COLUMN banned_at TEXT");
     await safeAlter(env, "ALTER TABLE support_messages ADD COLUMN admin_reply TEXT NOT NULL DEFAULT \"\"");
     await safeAlter(env, "ALTER TABLE support_messages ADD COLUMN replied_at TEXT");
+    await safeAlter(env, "ALTER TABLE support_messages ADD COLUMN reply_started_at TEXT NOT NULL DEFAULT ''");
+    await safeAlter(env, "ALTER TABLE support_messages ADD COLUMN reply_error TEXT NOT NULL DEFAULT ''");
     await safeAlter(env, "ALTER TABLE price_alerts ADD COLUMN paused INTEGER NOT NULL DEFAULT 0");
     await safeAlter(env, "ALTER TABLE raffles ADD COLUMN prevent_repeat_winners INTEGER NOT NULL DEFAULT 1 CHECK(prevent_repeat_winners IN (0,1))");
     await safeAlter(env, "ALTER TABLE points_promo_codes ADD COLUMN required_referrals INTEGER NOT NULL DEFAULT 1");
@@ -5560,10 +5564,39 @@ async function doBroadcast(env, text) {
   };
 }
 
+async function deliverSupportReply(env, supportId, telegramId, reply) {
+  const id = Number(supportId), user = String(telegramId), text = String(reply || "").slice(0, MAX_SUPPORT_REPLY_CHARS);
+  if (!Number.isSafeInteger(id) || id <= 0 || !/^\\d+$/.test(user) || !text) return { ok: false, status: "invalid" };
+  const startedAt = now();
+  const claim = await database(env).prepare("UPDATE support_messages SET status='reply_sending',admin_reply=?,reply_started_at=?,reply_error='' WHERE id=? AND telegram_id=? AND status IN ('new','reply_uncertain')").bind(text, startedAt, id, user).run();
+  if (Number(claim?.meta?.changes || 0) !== 1) return { ok: false, status: "conflict", error: "طلب الدعم قيد المعالجة أو تمت الإجابة عنه." };
+  try {
+    await send(env, user, `📩 <b>رد الإدارة على طلب الدعم #${id}</b>\\n\\n${esc(text)}`);
+    const completed = await database(env).prepare("UPDATE support_messages SET status='replied',replied_at=?,reply_started_at='',reply_error='' WHERE id=? AND status='reply_sending' AND reply_started_at=?").bind(now(), id, startedAt).run();
+    if (Number(completed?.meta?.changes || 0) !== 1) return { ok: false, status: "uncertain", error: "أُرسل الرد لكن تعذر تثبيت حالة التسليم؛ تحقق من المحادثة قبل إعادة المحاولة." };
+    await log(env, "support_reply_sent", "id=" + id + ";user=" + user).catch(() => {});
+    return { ok: true, status: "sent" };
+  } catch (e) {
+    const code = Number(e?.code || 0);
+    const uncertain = !code || code >= 500;
+    const nextStatus = uncertain ? "reply_uncertain" : "new";
+    const error = String(e?.message || e).slice(0, 500);
+    await database(env).prepare("UPDATE support_messages SET status=?,reply_started_at='',reply_error=? WHERE id=? AND status='reply_sending' AND reply_started_at=?").bind(nextStatus, error, id, startedAt).run();
+    await log(env, "support_reply_delivery_failed", "id=" + id + ";user=" + user + ";status=" + nextStatus + ";error=" + error.slice(0, 250)).catch(() => {});
+    return { ok: false, status: nextStatus, error };
+  }
+}
+
+async function recoverStaleSupportReplyClaims(env) {
+  const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const result = await database(env).prepare("UPDATE support_messages SET status='reply_uncertain',reply_started_at='',reply_error='انقطع التنفيذ أثناء إرسال الرد؛ تحقق من وصوله قبل إعادة المحاولة.' WHERE status='reply_sending' AND reply_started_at<=?").bind(cutoff).run();
+  return Number(result?.meta?.changes || 0);
+}
+
 async function adminSupport(env) {
   const r = await database(env).prepare(`
     SELECT * FROM support_messages
-    WHERE status='new'
+    WHERE status IN ('new','reply_sending','reply_uncertain')
     ORDER BY id DESC LIMIT 10
   `).all();
 
@@ -5571,9 +5604,10 @@ async function adminSupport(env) {
     return "📨 <b>لا توجد رسائل دعم جديدة حالياً.</b>";
   }
 
-  let out = "📨 <b>رسائل الدعم الجديدة</b>\n\n";
+  let out = "📨 <b>رسائل الدعم وعمليات التسليم</b>\n\n";
   for (const x of r.results || []) {
-    out += `#${x.id} | <code>${esc(x.telegram_id)}</code>\n${esc(x.message)}\n🕒 ${esc(fmtSyriaTime(x.created_at))}\n\n`;
+    const delivery = x.status === "reply_sending" ? "⏳ جارٍ إرسال الرد" : x.status === "reply_uncertain" ? "⚠️ تعذر تأكيد وصول الرد؛ تحقق من المحادثة قبل إعادة المحاولة" : "🆕 بانتظار الرد";
+    out += `#${x.id} | <code>${esc(x.telegram_id)}</code> | ${delivery}\n${esc(x.message)}${x.reply_error ? "\n" + esc(x.reply_error) : ""}\n🕒 ${esc(fmtSyriaTime(x.created_at))}\n\n`;
   }
   return safeHtmlSlice(out, 3900);
 }
@@ -7028,15 +7062,17 @@ ${invoice}
       return true;
     }
     if (supportId > 0) {
-      const ticket = await database(env).prepare("SELECT id FROM support_messages WHERE id=? AND telegram_id=?").bind(supportId,target).first();
-      if (!ticket) {
-        await clearState(env,id);
-        await send(env,chat,"⚠️ طلب الدعم غير موجود.",await adminKeyboard(env));
+      const result = await deliverSupportReply(env,supportId,target,text);
+      if (!result.ok) {
+        if (result.status === "reply_uncertain") await clearState(env,id);
+        await send(env,chat,result.status === "reply_uncertain" || result.status === "uncertain"
+          ? "⚠️ تعذر تأكيد وصول الرد. تحقق من محادثة المستخدم قبل إعادة المحاولة."
+          : "⚠️ لم يُرسل الرد؛ بقي طلب الدعم متاحاً لإعادة المحاولة.\n" + esc(result.error || ""));
         return true;
       }
-      await database(env).prepare("UPDATE support_messages SET admin_reply=?,status='replied',replied_at=? WHERE id=? AND telegram_id=?").bind(text.slice(0,MAX_SUPPORT_REPLY_CHARS),now(),supportId,target).run();
+    } else {
+      await send(env,target,`📩 <b>رد الإدارة</b>\n\n${esc(text)}`);
     }
-    await send(env,target,`📩 <b>${supportId > 0 ? "رد الإدارة على طلب الدعم #" + supportId : "رد الإدارة"}</b>\n\n${esc(text)}`);
     await clearState(env,id);
     await send(env,chat,"✅ تم إرسال الرد.",await adminKeyboard(env));
     return true;
@@ -12409,14 +12445,14 @@ async function handleAdmin(env, request) {
     const bannedUsers = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=1").first();
     const active24h = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=0 AND last_seen>=?").bind(since1d).first();
     const alerts = await database(env).prepare("SELECT COUNT(*) n FROM price_alerts WHERE active=1").first();
-    const supportCount = await database(env).prepare("SELECT COUNT(*) n FROM support_messages WHERE status='new'").first();
+    const supportCount = await database(env).prepare("SELECT COUNT(*) n FROM support_messages WHERE status IN ('new','reply_sending','reply_uncertain')").first();
     const pendingAds = await database(env).prepare("SELECT COUNT(*) n FROM ad_requests WHERE status='pending'").first();
     const pendingSham = await database(env).prepare("SELECT COUNT(*) n FROM sham_exchanges WHERE status='pending'").first();
     const activeBroadcastJobs = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_jobs WHERE status IN ('queued','running')").first();
     const uncertainDeliveries = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_deliveries WHERE status='uncertain'").first();
     const adStats = await getAdRevenueAndStats(env);
 
-    const support = await database(env).prepare("SELECT * FROM support_messages WHERE status='new' ORDER BY id DESC LIMIT 20").all();
+    const support = await database(env).prepare("SELECT * FROM support_messages WHERE status IN ('new','reply_sending','reply_uncertain') ORDER BY id DESC LIMIT 20").all();
     const logs = await database(env).prepare("SELECT * FROM admin_logs ORDER BY id DESC LIMIT 30").all();
     const adPlans = await database(env).prepare("SELECT * FROM ad_plans WHERE active=1 ORDER BY duration_hours ASC, id ASC").all();
     const adRequests = await database(env).prepare("SELECT * FROM ad_requests WHERE status='pending' ORDER BY id DESC LIMIT 20").all();
@@ -12853,10 +12889,9 @@ async function handleAdmin(env, request) {
     const telegramId = String(b.telegram_id || "");
     const supportId = Number(b.id);
     if (!/^\d+$/.test(telegramId) || !Number.isInteger(supportId) || supportId <= 0 || reply === null || !reply) return json({ ok: false, error: "معرف المستخدم ورقم الطلب والرد مطلوبة." }, 400);
-    const updated = await database(env).prepare("UPDATE support_messages SET admin_reply=?,status='replied',replied_at=? WHERE id=? AND telegram_id=? AND status='new'").bind(reply,now(),supportId,telegramId).run();
-    if (!updated.meta?.changes) return json({ok:false,error:"طلب الدعم غير موجود أو تمت الإجابة عنه."},404);
-    await send(env, telegramId, `📩 <b>رد الإدارة على طلب الدعم #${supportId}</b>\n\n${esc(reply)}`);
-    return json({ ok: true });
+    const delivery = await deliverSupportReply(env,supportId,telegramId,reply);
+    if (!delivery.ok) return json({ok:false,error:delivery.error || "تعذر تسليم الرد.",delivery_status:delivery.status},delivery.status==="conflict"?409:502);
+    return json({ ok: true, delivery_status: "sent" });
   }
 
   return json({ ok: false, error: "Not found" }, 404);
@@ -13012,6 +13047,7 @@ export default {
       }
 
       await runScheduledTask("recoverStaleAdApprovals", () => recoverStaleAdApprovals(env));
+      await runScheduledTask("recoverStaleSupportReplyClaims", () => recoverStaleSupportReplyClaims(env));
       await runScheduledTask("syncSafe", () => syncSafe(env, false));
       await runScheduledTask("processBroadcastJobs", () => processBroadcastJobs(env, BROADCAST_MAX_MS));
       await runScheduledTask("processRaffleDeadlineAnnouncements", () => processRaffleDeadlineAnnouncements(env));
