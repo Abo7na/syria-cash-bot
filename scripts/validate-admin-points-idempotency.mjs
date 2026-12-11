@@ -10,7 +10,7 @@ const end=source.indexOf("\n\n",start);
 assert.notEqual(start,-1);
 const fn=source.slice(start,end);
 assert.match(fn,/operationId/);
-assert.match(fn,/"admin_points:"\+String\(adminId\)\+":"+op/);
+assert.match(fn,/const key="admin_points:"\+String\(adminId\)\+":"\+op;/);
 assert.doesNotMatch(fn,/crypto\.randomUUID\(\)/);
 assert.ok(fn.indexOf("INSERT OR IGNORE INTO points_ledger")<fn.indexOf("UPDATE points_accounts"));
 assert.match(fn,/cached_balance=cached_balance\+\?,updated_at=\? WHERE telegram_id=\? AND changes\(\)=1/);
