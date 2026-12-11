@@ -7558,10 +7558,10 @@ async function reviewPointsRedemption(env, adminId, requestId, decision, payoutR
     }catch(e){return {ok:false,error:"تعذر تسجيل الدفع وسجل الإثبات بصورة آمنة؛ لم يتم اعتماد العملية."};}
     if(Number(paidResults?.[0]?.meta?.changes||0)!==1||Number(paidResults?.[1]?.meta?.changes||0)!==1||Number(paidResults?.[2]?.meta?.changes||0)!==1) return {ok:false,error:"تم التعامل مع الطلب مسبقاً أو تعذر إنشاء سجلات الدفع والإثبات؛ راجع السجل قبل إعادة المحاولة."};
     await log(env,"points_redemption_paid","id="+id+";user="+row.telegram_id+";amount="+row.payout_amount+";currency="+row.payout_currency+";ref="+ref+";admin="+admin);
-    try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> عبر وسيلة الاستلام إلى البيانات التي قدمتها."); } catch {}
+    try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> عبر وسيلة الاستلام إلى البيانات التي قدمتها."); } catch {}
     try {
       await setState(env,row.telegram_id,"points_redemption_proof",{redemption_id:id,proof_deadline:proofDeadline});
-      try { await send(env,row.telegram_id,"📸 <b>نرجو إرسال صورة إشعار استلام التحويل</b>\\n\\nلإضافة الصورة إلى سجل الاستبدال المنشور في القناة الرسمية، أرسل صورة الإشعار خلال <b>10 دقائق</b> بعد إخفاء رقم الهاتف وبيانات الحساب والأرصدة وأي معلومات خاصة لا تخص عملية التحويل.\\n\\nإذا لم ترسل الصورة خلال المهلة، سينشر البوت سجل العملية تلقائياً باسمك وبدون صورة.\\n\\n🔒 لن نعرض بيانات الاستلام أو رقم هاتفك أو مرجع التحويل."); } catch {}
+      try { await send(env,row.telegram_id,"📸 <b>نرجو إرسال صورة إشعار استلام التحويل</b>\n\nلإضافة الصورة إلى سجل الاستبدال المنشور في القناة الرسمية، أرسل صورة الإشعار خلال <b>10 دقائق</b> بعد إخفاء رقم الهاتف وبيانات الحساب والأرصدة وأي معلومات خاصة لا تخص عملية التحويل.\n\nإذا لم ترسل الصورة خلال المهلة، سينشر البوت سجل العملية تلقائياً باسمك وبدون صورة.\n\n🔒 لن نعرض بيانات الاستلام أو رقم هاتفك أو مرجع التحويل."); } catch {}
     } catch(e) {
       await log(env,"points_redemption_proof_setup_failed","redemption_id="+id+";error="+String(e?.message||e).slice(0,300)).catch(()=>{});
     }
