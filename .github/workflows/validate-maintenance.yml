@@ -43,5 +43,7 @@ jobs:
         run: node scripts/validate-receipt-upload-security.mjs
       - name: Check scheduled task isolation
         run: node scripts/validate-scheduled-task-isolation.mjs
+      - name: Check support reply delivery
+        run: node scripts/validate-support-reply-delivery.mjs
       - name: Check patch whitespace
         run: git diff --check origin/main...HEAD
