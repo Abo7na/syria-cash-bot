@@ -57,5 +57,7 @@ jobs:
         run: node scripts/validate-d1-migration-branch-guard.mjs
       - name: Check admin points adjustment idempotency
         run: node scripts/validate-admin-points-idempotency.mjs
+      - name: Check prize claim, delivery, and notification guards
+        run: node scripts/validate-prize-transition-guards.mjs
       - name: Check patch whitespace
         run: git diff --check origin/main...HEAD
