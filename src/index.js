@@ -3460,7 +3460,7 @@ async function executeRaffleRandomDraw(env,adminId,raffleId) {
 async function sendRaffleWinnerNotifications(env,raffleId,limit=10) {
   const rid=Number(raffleId),cap=Math.max(1,Math.min(10,Number(limit)||10)),stamp=now();
   const stale=new Date(Date.now()-5*60*1000).toISOString();
-  const rows=await database(env).prepare("SELECT w.id,w.telegram_id,w.ticket_id,w.prize_rank,t.ticket_number,p.title AS prize_title FROM raffle_winners w LEFT JOIN raffle_tickets t ON t.id=w.ticket_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id WHERE w.raffle_id=? AND w.notification_status IN ('pending','failed') AND (w.notification_sent_at IS NULL OR w.notification_sent_at<?) ORDER BY w.prize_rank,w.id LIMIT ?").bind(rid,stale,cap).all();
+  const rows=await database(env).prepare("SELECT w.id,w.telegram_id,w.ticket_id,w.prize_rank,t.ticket_number,p.title AS prize_title FROM raffle_winners w LEFT JOIN raffle_tickets t ON t.id=w.ticket_id LEFT JOIN raffle_prizes p ON p.id=w.prize_id WHERE w.raffle_id=? AND w.notification_status IN ('pending','failed') AND w.notification_error NOT LIKE 'uncertain:%' AND (w.notification_sent_at IS NULL OR w.notification_sent_at<?) ORDER BY w.prize_rank,w.id LIMIT ?").bind(rid,stale,cap).all();
   let sent=0,failed=0,claimed=0;
   for(const w of rows.results||[]){
     const claim=await database(env).prepare("UPDATE raffle_winners SET notification_sent_at=? WHERE id=? AND notification_status IN ('pending','failed') AND (notification_sent_at IS NULL OR notification_sent_at<?)").bind(stamp,Number(w.id),stale).run();
@@ -3472,10 +3472,13 @@ async function sendRaffleWinnerNotifications(env,raffleId,limit=10) {
         ?"🏆 <b>Congratulations! You won a raffle prize!</b>\nPrize: <b>"+esc(w.prize_title||("Prize "+w.prize_rank))+"</b>\nYour winning ticket: <code>"+esc(w.ticket_number||"—")+"</code>\nThank you for participating in Syria Cash."
         :"🏆 <b>مبارك! لقد فزت بإحدى جوائز المسابقة!</b>\nالجائزة: <b>"+esc(w.prize_title||("الجائزة "+w.prize_rank))+"</b>\nرقم تذكرتك الفائزة: <code>"+esc(w.ticket_number||"—")+"</code>\nشكراً لمشاركتك في سوريا كاش.";
       await send(env,w.telegram_id,message);
-      await database(env).prepare("UPDATE raffle_winners SET notification_status='sent',notification_sent_at=?,notification_error='' WHERE id=? AND notification_sent_at=?").bind(now(),Number(w.id),stamp).run();
+      const marked=await database(env).prepare("UPDATE raffle_winners SET notification_status='sent',notification_sent_at=?,notification_error='' WHERE id=? AND notification_sent_at=?").bind(now(),Number(w.id),stamp).run();
+      if(Number(marked.meta?.changes||0)!==1) throw new Error("notification_delivery_state_not_confirmed");
       sent++;
     }catch(e){
-      await database(env).prepare("UPDATE raffle_winners SET notification_status='failed',notification_sent_at=NULL,notification_error=? WHERE id=? AND notification_sent_at=?").bind(String(e?.message||e).slice(0,500),Number(w.id),stamp).run().catch(()=>{});
+      // Telegram may have accepted the message even if the request timed out.
+      // Keep an uncertainty marker so the scheduler never blindly resends it.
+      await database(env).prepare("UPDATE raffle_winners SET notification_status='failed',notification_sent_at=?,notification_error=? WHERE id=? AND notification_sent_at=?").bind(stamp,"uncertain:"+String(e?.message||e).slice(0,480),Number(w.id),stamp).run().catch(()=>{});
       failed++;
     }
   }
@@ -6042,12 +6045,16 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
     if(!details||details.length>1500){await send(env,chat,"⚠️ أرسل بيانات المطالبة بحد أقصى 1,500 حرف.");return true;}
     const owned=await database(env).prepare("SELECT id,title_snapshot,status FROM winner_prize_entitlements WHERE id=? AND telegram_id=?").bind(entitlementId,String(id)).first();
     if(!owned||owned.status!=="pending_claim"){await clearState(env,id);await send(env,chat,"⚠️ لم تعد هذه الجائزة متاحة للمطالبة.");return true;}
+    let claimResults;
     try{
-      await database(env).batch([
+      claimResults=await database(env).batch([
         database(env).prepare("INSERT INTO prize_claims(entitlement_id,telegram_id,claim_data_json,status,submitted_at) SELECT ?,?,?, 'submitted',? WHERE EXISTS(SELECT 1 FROM winner_prize_entitlements WHERE id=? AND telegram_id=? AND status='pending_claim')").bind(entitlementId,String(id),JSON.stringify({details}),now(),entitlementId,String(id)),
         database(env).prepare("UPDATE winner_prize_entitlements SET status='claim_submitted',updated_at=? WHERE id=? AND telegram_id=? AND status='pending_claim' AND EXISTS(SELECT 1 FROM prize_claims WHERE entitlement_id=? AND telegram_id=?)").bind(now(),entitlementId,String(id),entitlementId,String(id))
       ]);
     }catch(e){await send(env,chat,"⚠️ تعذر تسجيل المطالبة. تحقق من جوائزك قبل إعادة المحاولة.");return true;}
+    if(Number(claimResults?.[0]?.meta?.changes||0)!==1||Number(claimResults?.[1]?.meta?.changes||0)!==1){
+      await clearState(env,id);await send(env,chat,"⚠️ لم تُسجل المطالبة بسبب تغيير متزامن. افتح «جوائزي» للتحقق من الحالة قبل إعادة المحاولة.");return true;
+    }
     await clearState(env,id);await log(env,"prize_claim_submitted","entitlement="+entitlementId+";user="+id);
     await send(env,chat,"✅ تم إرسال مطالبتك بالجائزة <b>"+esc(owned.title_snapshot)+"</b>. ستراجع الإدارة بياناتك وتتابع التسليم.",{inline_keyboard:[[{text:"🎁 جوائزي",callback_data:"my_prizes"}],[{text:"🏠 الرئيسية",callback_data:"home"}]]});return true;
   }
@@ -6064,10 +6071,14 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
     if(!reference||reference.length>500){await send(env,chat,"⚠️ أدخل مرجع التسليم أو ملاحظته بحد أقصى 500 حرف.");return true;}
     const ent=await database(env).prepare("SELECT telegram_id,title_snapshot,status FROM winner_prize_entitlements WHERE id=?").bind(entitlementId).first();
     if(!ent||ent.status!=="processing"){await clearState(env,id);await send(env,chat,"⚠️ لم تعد الجائزة في مرحلة التجهيز.");return true;}
-    await database(env).batch([
-      database(env).prepare("UPDATE prize_deliveries SET delivery_method='manual',delivery_reference=?,delivered_by=?,delivered_at=?,status='delivered',notes=? WHERE entitlement_id=? AND status IN ('pending','ready')").bind(reference,String(id),now(),reference,entitlementId),
-      database(env).prepare("UPDATE winner_prize_entitlements SET status='delivered',updated_at=? WHERE id=? AND status='processing' AND EXISTS(SELECT 1 FROM prize_deliveries WHERE entitlement_id=? AND status='delivered')").bind(now(),entitlementId,entitlementId)
+    const deliveryStamp=now();
+    const deliveryResults=await database(env).batch([
+      database(env).prepare("UPDATE prize_deliveries SET delivery_method='manual',delivery_reference=?,delivered_by=?,delivered_at=?,status='delivered',notes=? WHERE entitlement_id=? AND status IN ('pending','ready')").bind(reference,String(id),deliveryStamp,reference,entitlementId),
+      database(env).prepare("UPDATE winner_prize_entitlements SET status='delivered',updated_at=? WHERE id=? AND status='processing' AND EXISTS(SELECT 1 FROM prize_deliveries WHERE entitlement_id=? AND status='delivered')").bind(deliveryStamp,entitlementId,entitlementId)
     ]);
+    if(Number(deliveryResults?.[0]?.meta?.changes||0)!==1||Number(deliveryResults?.[1]?.meta?.changes||0)!==1){
+      await clearState(env,id);await send(env,chat,"⚠️ لم يُسجل التسليم بسبب تغيير متزامن. لم نرسل إشعاراً للفائز؛ راجع سجل الجائزة قبل إعادة المحاولة.");return true;
+    }
     await clearState(env,id);await send(env,ent.telegram_id,"🎉 <b>تم تسليم جائزتك!</b>\nالجائزة: <b>"+esc(ent.title_snapshot)+"</b>\nشكراً لثقتك بسوريا كاش.");
     await log(env,"prize_delivery_confirmed","entitlement="+entitlementId+";admin="+id);const rr=await database(env).prepare("SELECT raffle_id FROM winner_prize_entitlements WHERE id=?").bind(entitlementId).first();if(rr?.raffle_id)await maybeAutoArchiveRaffle(env,rr.raffle_id,id);
     const v=await adminPrizeClaimsView(env);await send(env,chat,"✅ تم تسجيل التسليم وإبلاغ الفائز.\n\n"+v.text,v.keyboard);return true;
@@ -8156,11 +8167,14 @@ async function handleCallback(env, c, publicOrigin) {
       await log(env,"digital_prize_code_assigned","entitlement="+entitlementId+";inventory="+stock.id+";admin="+id);
       const view=await adminPrizeClaimDetailView(env,claimId);await edit(env,chat,messageId,"✅ تم تخصيص كود حصري للفائز. سيظهر له زر استلام الكود.\n"+view.text,view.keyboard);return;
     }
-    await database(env).batch([
+    const acceptResults=await database(env).batch([
       database(env).prepare("UPDATE prize_claims SET status='accepted',reviewed_by=?,reviewed_at=? WHERE id=? AND status='submitted'").bind(String(id),stamp,claimId),
       database(env).prepare("UPDATE winner_prize_entitlements SET status='processing',updated_at=? WHERE id=? AND status='claim_submitted' AND EXISTS(SELECT 1 FROM prize_claims WHERE id=? AND status='accepted')").bind(stamp,entitlementId,claimId),
       database(env).prepare("INSERT OR IGNORE INTO prize_deliveries(entitlement_id,status,created_at) SELECT ?, 'pending',? WHERE EXISTS(SELECT 1 FROM winner_prize_entitlements WHERE id=? AND status='processing')").bind(entitlementId,stamp,entitlementId)
     ]);
+    if(Number(acceptResults?.[0]?.meta?.changes||0)!==1||Number(acceptResults?.[1]?.meta?.changes||0)!==1){
+      await edit(env,chat,messageId,"⚠️ لم تُقبل المطالبة بسبب تغيير متزامن. لم نرسل تأكيداً للفائز؛ أعد فتح المطالبة للتحقق.");return;
+    }
     await send(env,claim.telegram_id,"✅ قبلت الإدارة مطالبتك بالجائزة، وبدأت مرحلة التجهيز. سنبلغك عند إتمام التسليم.");
     const view=await adminPrizeClaimDetailView(env,claimId);await edit(env,chat,messageId,view.text,view.keyboard);return;
   }
@@ -8168,10 +8182,14 @@ async function handleCallback(env, c, publicOrigin) {
   if(claimRejectMatch){
     if(!admin)return;const claimId=Number(claimRejectMatch[1]),claim=await database(env).prepare("SELECT entitlement_id,telegram_id FROM prize_claims WHERE id=? AND status='submitted'").bind(claimId).first();
     if(!claim){await edit(env,chat,messageId,"⚠️ المطالبة لم تعد بانتظار المراجعة.",(await adminPrizeClaimsView(env)).keyboard);return;}
-    await database(env).batch([
-      database(env).prepare("UPDATE prize_claims SET status='rejected',reviewed_by=?,reviewed_at=? WHERE id=? AND status='submitted'").bind(String(id),now(),claimId),
-      database(env).prepare("UPDATE winner_prize_entitlements SET status='rejected',updated_at=? WHERE id=? AND status='claim_submitted'").bind(now(),Number(claim.entitlement_id))
+    const rejectStamp=now();
+    const rejectResults=await database(env).batch([
+      database(env).prepare("UPDATE prize_claims SET status='rejected',reviewed_by=?,reviewed_at=? WHERE id=? AND status='submitted'").bind(String(id),rejectStamp,claimId),
+      database(env).prepare("UPDATE winner_prize_entitlements SET status='rejected',updated_at=? WHERE id=? AND status='claim_submitted' AND EXISTS(SELECT 1 FROM prize_claims WHERE id=? AND status='rejected')").bind(rejectStamp,Number(claim.entitlement_id),claimId)
     ]);
+    if(Number(rejectResults?.[0]?.meta?.changes||0)!==1||Number(rejectResults?.[1]?.meta?.changes||0)!==1){
+      await edit(env,chat,messageId,"⚠️ تعذر رفض المطالبة بسبب تغيير متزامن. لم نرسل إشعار الرفض؛ أعد فتح القائمة للتحقق.");return;
+    }
     await send(env,claim.telegram_id,"⚠️ لم تتم الموافقة على مطالبتك بالجائزة. يرجى التواصل مع الإدارة عند الحاجة.");
     const view=await adminPrizeClaimsView(env);await edit(env,chat,messageId,"تم رفض المطالبة.\n\n"+view.text,view.keyboard);return;
   }
