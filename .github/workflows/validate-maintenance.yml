@@ -8,6 +8,7 @@ on:
       - "src/index.js"
       - "scripts/**"
       - ".github/workflows/validate-maintenance.yml"
+      - ".github/workflows/d1-migrate.yml"
   pull_request:
     branches:
       - main
@@ -51,6 +52,8 @@ jobs:
         run: node scripts/validate-redemption-channel-optional.mjs
       - name: Check destructive reset lockout and deploy branch guard
         run: node scripts/validate-destructive-reset-and-deploy.mjs
+      - name: Check production D1 migration branch guard
+        run: node scripts/validate-d1-migration-branch-guard.mjs
       - name: Check admin points adjustment idempotency
         run: node scripts/validate-admin-points-idempotency.mjs
       - name: Check patch whitespace
