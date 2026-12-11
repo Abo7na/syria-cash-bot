@@ -7547,23 +7547,21 @@ async function reviewPointsRedemption(env, adminId, requestId, decision, payoutR
   if(decision==="paid") {
     const ref=String(payoutReference||"").trim();
     if(row.status!=="approved"||! /^[A-Za-z0-9._:/#-]{3,120}$/.test(ref)) return {ok:false,error:"مرجع التحويل غير صالح أو الطلب لم يعتمد."};
+    const proofDeadline=new Date(Date.now()+10*60*1000).toISOString();
     let paidResults;
     try{
       paidResults=await database(env).batch([
         database(env).prepare("UPDATE points_redemptions SET status='paid',admin_id=?,payout_reference=?,paid_at=? WHERE id=? AND status='approved'").bind(admin,ref,stamp,id),
-        database(env).prepare("INSERT INTO payout_records(redemption_id,telegram_id,payout_method_key,amount_minor,currency,payout_reference,confirmed_by,confirmed_at,idempotency_key) SELECT id,telegram_id,payout_method_key,payout_amount,payout_currency,payout_reference,?,?,'points_redemption_payout:'||id FROM points_redemptions WHERE id=? AND status='paid' AND payout_reference=? AND changes()=1").bind(admin,stamp,id,ref)
+        database(env).prepare("INSERT INTO payout_records(redemption_id,telegram_id,payout_method_key,amount_minor,currency,payout_reference,confirmed_by,confirmed_at,idempotency_key) SELECT id,telegram_id,payout_method_key,payout_amount,payout_currency,payout_reference,?,?,'points_redemption_payout:'||id FROM points_redemptions WHERE id=? AND status='paid' AND payout_reference=? AND changes()=1").bind(admin,stamp,id,ref),
+        database(env).prepare("INSERT INTO points_redemption_audit(redemption_id,telegram_id,public_name,amount,currency,paid_at,proof_deadline,status,created_at) SELECT pr.id,pr.telegram_id,COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'')||' '||COALESCE(u.last_name,'')),''),CASE WHEN COALESCE(u.username,'')<>'' THEN '@'||u.username ELSE 'عميل سوريا كاش' END),pr.payout_amount,COALESCE(pr.payout_currency,'SYP'),pr.paid_at,?,'waiting_proof',? FROM points_redemptions pr LEFT JOIN users u ON u.telegram_id=pr.telegram_id WHERE pr.id=? AND pr.status='paid' AND pr.payout_reference=? AND EXISTS(SELECT 1 FROM payout_records WHERE redemption_id=pr.id AND idempotency_key='points_redemption_payout:'||pr.id)").bind(proofDeadline,stamp,id,ref)
       ]);
-    }catch(e){return {ok:false,error:"تعذر تسجيل سجل الدفع؛ تحقق من أن مرجع التحويل غير مستخدم."};}
-    if(Number(paidResults?.[0]?.meta?.changes||0)!==1||Number(paidResults?.[1]?.meta?.changes||0)!==1) return {ok:false,error:"تم تأكيد الدفع مسبقاً أو تعذر إنشاء سجل الدفع."};
+    }catch(e){return {ok:false,error:"تعذر تسجيل الدفع وسجل الإثبات بصورة آمنة؛ لم يتم اعتماد العملية."};}
+    if(Number(paidResults?.[0]?.meta?.changes||0)!==1||Number(paidResults?.[1]?.meta?.changes||0)!==1||Number(paidResults?.[2]?.meta?.changes||0)!==1) return {ok:false,error:"تم التعامل مع الطلب مسبقاً أو تعذر إنشاء سجلات الدفع والإثبات؛ راجع السجل قبل إعادة المحاولة."};
     await log(env,"points_redemption_paid","id="+id+";user="+row.telegram_id+";amount="+row.payout_amount+";currency="+row.payout_currency+";ref="+ref+";admin="+admin);
-    try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> عبر وسيلة الاستلام إلى البيانات التي قدمتها."); } catch {}
+    try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> عبر وسيلة الاستلام إلى البيانات التي قدمتها."); } catch {}
     try {
-      const profile=await database(env).prepare("SELECT first_name,last_name,username FROM users WHERE telegram_id=?").bind(String(row.telegram_id)).first();
-      const publicName=[String(profile?.first_name||"").trim(),String(profile?.last_name||"").trim()].filter(Boolean).join(" ")|| (profile?.username?"@"+profile.username:"عميل سوريا كاش");
-      const proofDeadline=new Date(Date.now()+10*60*1000).toISOString();
-      await database(env).prepare("INSERT OR IGNORE INTO points_redemption_audit(redemption_id,telegram_id,public_name,amount,currency,paid_at,proof_deadline,status,created_at) VALUES(?,?,?,?,?,?,?,'waiting_proof',?)").bind(id,String(row.telegram_id),publicName,Number(row.payout_amount),String(row.payout_currency||"SYP"),stamp,proofDeadline,stamp).run();
       await setState(env,row.telegram_id,"points_redemption_proof",{redemption_id:id,proof_deadline:proofDeadline});
-      try { await send(env,row.telegram_id,"📸 <b>نرجو إرسال صورة إشعار استلام التحويل</b>\n\nلإضافة الصورة إلى سجل الاستبدال المنشور في القناة الرسمية، أرسل صورة الإشعار خلال <b>10 دقائق</b> بعد إخفاء رقم الهاتف وبيانات الحساب والأرصدة وأي معلومات خاصة لا تخص عملية التحويل.\n\nإذا لم ترسل الصورة خلال المهلة، سينشر البوت سجل العملية تلقائياً باسمك وبدون صورة.\n\n🔒 لن نعرض بيانات الاستلام أو رقم هاتفك أو مرجع التحويل."); } catch {}
+      try { await send(env,row.telegram_id,"📸 <b>نرجو إرسال صورة إشعار استلام التحويل</b>\\n\\nلإضافة الصورة إلى سجل الاستبدال المنشور في القناة الرسمية، أرسل صورة الإشعار خلال <b>10 دقائق</b> بعد إخفاء رقم الهاتف وبيانات الحساب والأرصدة وأي معلومات خاصة لا تخص عملية التحويل.\\n\\nإذا لم ترسل الصورة خلال المهلة، سينشر البوت سجل العملية تلقائياً باسمك وبدون صورة.\\n\\n🔒 لن نعرض بيانات الاستلام أو رقم هاتفك أو مرجع التحويل."); } catch {}
     } catch(e) {
       await log(env,"points_redemption_proof_setup_failed","redemption_id="+id+";error="+String(e?.message||e).slice(0,300)).catch(()=>{});
     }
