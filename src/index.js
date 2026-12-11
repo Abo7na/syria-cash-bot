@@ -7064,7 +7064,7 @@ ${invoice}
     if (supportId > 0) {
       const result = await deliverSupportReply(env,supportId,target,text);
       if (!result.ok) {
-        if (result.status === "reply_uncertain" || result.status === "uncertain") await clearState(env,id);
+        if (result.status === "reply_uncertain" || result.status === "uncertain" || result.status === "conflict") await clearState(env,id);
         const notice = result.status === "reply_uncertain" || result.status === "uncertain"
           ? "⚠️ تعذر تأكيد وصول الرد. تحقق من محادثة المستخدم قبل إعادة المحاولة."
           : result.status === "conflict"
