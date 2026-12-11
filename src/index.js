@@ -5930,7 +5930,7 @@ async function handleMessageState(env, chat, id, m, text, lang, admin) {
   }
   if(admin&&text&&st.state==="admin_auto_channel_target"){
     const value=String(text).trim(),cfg=parseAutoChannelConfig(await setting(env,"auto_channel_config","")),target=value==="—"?"":value;
-    if(target&&!(/^@[A-Za-z0-9_]{5,32}$/.test(target)||/^-100\\d{6,}$/.test(target))){await send(env,chat,"⚠️ معرف القناة غير صالح. أرسل @username أو رقم -100...");return true;}
+    if(target&&!(/^@[A-Za-z0-9_]{5,32}$/.test(target)||/^-100\d{6,}$/.test(target))){await send(env,chat,"⚠️ معرف القناة غير صالح. أرسل @username أو رقم -100...");return true;}
     cfg.target=target;await putSetting(env,"auto_channel_config",JSON.stringify(cfg));await log(env,"auto_channel_target_telegram","admin="+id);await clearState(env,id);const v=await autoChannelTelegramView(env);await send(env,chat,"✅ تم حفظ القناة.\n\n"+v.text,v.keyboard);return true;
   }
 
