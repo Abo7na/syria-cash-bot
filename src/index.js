@@ -11698,6 +11698,7 @@ async function load() {
   renderList(document.getElementById("support"), d.support || [], x =>
     \`<b>#\${escHtml(x.id)}</b> من <code>\${escHtml(x.telegram_id)}</code>: \${escHtml(x.message)}<br>\` +
     (x.status === "reply_uncertain" ? \`<b class="danger">⚠️ حالة وصول الرد غير مؤكدة؛ تحقق من المحادثة قبل إعادة المحاولة.</b><br>\` : "") +
+    (x.reply_error ? \`<b class="danger">\${escHtml(x.reply_error)}</b><br>\` : "") +
     (x.status === "reply_sending" ? \`<b>⏳ جارٍ إرسال الرد؛ لا تعاود الإرسال الآن.</b>\` :
       \`<input id="rep_\${Number(x.id)}" placeholder="اكتب الرد">\` +
       \`<button onclick="replySupport(&quot;\${escHtml(x.telegram_id)}&quot;,\${Number(x.id)})">\${x.status === "reply_uncertain" ? "إعادة المحاولة بعد التحقق" : "إرسال الرد"}</button>\`)
