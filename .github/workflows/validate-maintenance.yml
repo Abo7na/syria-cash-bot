@@ -1,0 +1,39 @@
+name: Validate maintenance branch
+
+on:
+  push:
+    branches:
+      - fix/comprehensive-audit-phase1
+    paths:
+      - "src/index.js"
+      - "scripts/**"
+      - ".github/workflows/validate-maintenance.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "src/index.js"
+      - "scripts/**"
+      - ".github/workflows/validate-maintenance.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check Worker JavaScript syntax
+        run: node --check src/index.js
+      - name: Check points redemption pricing configuration
+        run: node scripts/validate-points-redemption-config.mjs
+      - name: Check patch whitespace
+        run: git diff --check origin/main...HEAD
