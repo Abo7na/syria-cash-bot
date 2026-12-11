@@ -12862,6 +12862,16 @@ async function handleAdmin(env, request) {
   return json({ ok: false, error: "Not found" }, 404);
 }
 
+async function runScheduledTask(name, task) {
+  try {
+    await task();
+    return true;
+  } catch (e) {
+    console.error("scheduled task failed", name, e?.message || e);
+    return false;
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     try {
@@ -12996,15 +13006,17 @@ export default {
     const task = (async () => {
       try {
         await init(env);
-        await recoverStaleAdApprovals(env);
-        await syncSafe(env, false);
-        await processBroadcastJobs(env, BROADCAST_MAX_MS);
-        await processRaffleDeadlineAnnouncements(env);
-        await processPointsRedemptionAudit(env);
-        await processAutomaticChannelMessages(env);
       } catch (e) {
-        console.error("scheduled error", e);
+        console.error("scheduled initialization failed", e);
+        return;
       }
+
+      await runScheduledTask("recoverStaleAdApprovals", () => recoverStaleAdApprovals(env));
+      await runScheduledTask("syncSafe", () => syncSafe(env, false));
+      await runScheduledTask("processBroadcastJobs", () => processBroadcastJobs(env, BROADCAST_MAX_MS));
+      await runScheduledTask("processRaffleDeadlineAnnouncements", () => processRaffleDeadlineAnnouncements(env));
+      await runScheduledTask("processPointsRedemptionAudit", () => processPointsRedemptionAudit(env));
+      await runScheduledTask("processAutomaticChannelMessages", () => processAutomaticChannelMessages(env));
     })();
 
     if (ctx && typeof ctx.waitUntil === "function") {
