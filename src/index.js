@@ -71,6 +71,56 @@ async function readJsonBodyLimited(request, maxBytes) {
   }
 }
 
+async function readPngBodyLimited(request, maxBytes) {
+  const contentType = String(request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "image/png") return { ok: false, status: 400, error: "نوع الصورة غير صالح؛ أرسل PNG فقط." };
+
+  const declaredHeader = request.headers.get("content-length");
+  if (declaredHeader !== null) {
+    const declared = Number(declaredHeader.trim());
+    if (!Number.isFinite(declared) || declared < 0) return { ok: false, status: 400, error: "حجم الصورة المعلن غير صالح." };
+    if (declared > maxBytes) {
+      try { await request.body?.cancel(); } catch {}
+      return { ok: false, status: 413, error: "حجم الصورة أكبر من الحد المسموح." };
+    }
+  }
+
+  if (!request.body) return { ok: false, status: 400, error: "لم يتم إرسال صورة." };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel("image body too large"); } catch {}
+        return { ok: false, status: 413, error: "حجم الصورة أكبر من الحد المسموح." };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    try { await reader.cancel(); } catch {}
+    return { ok: false, status: 400, error: "تعذرت قراءة الصورة." };
+  }
+
+  if (total < 33) return { ok: false, status: 400, error: "ملف PNG غير صالح." };
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (!signature.every((value, index) => bytes[index] === value) ||
+      bytes[8] !== 0 || bytes[9] !== 0 || bytes[10] !== 0 || bytes[11] !== 13 ||
+      bytes[12] !== 73 || bytes[13] !== 72 || bytes[14] !== 68 || bytes[15] !== 82) {
+    return { ok: false, status: 400, error: "محتوى الصورة لا يطابق صيغة PNG." };
+  }
+  const width = ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0;
+  const height = ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0;
+  if (!width || !height || width > 8192 || height > 8192) return { ok: false, status: 400, error: "أبعاد صورة PNG غير صالحة." };
+  return { ok: true, bytes };
+}
+
 function boundedText(value, maxChars, { trim = true } = {}) {
   const text = String(value ?? "");
   const normalized = trim ? text.trim() : text;
@@ -12830,15 +12880,15 @@ export default {
     const receiptDownloadMatch=path.match(/^\/receipt-download\/([a-f0-9]{48})$/);
     const receiptFileMatch=path.match(/^\/receipt-file\/([a-f0-9]{48})$/);
     if(receiptDownloadMatch && request.method==="POST"){
-      const token=receiptDownloadMatch[1],type=request.headers.get("content-type")||"";
-      const length=Number(request.headers.get("content-length")||0);
-      if(!type.toLowerCase().startsWith("image/png")||(length&&length>1500000))return json({ok:false,error:"Invalid image"},400);
-      const bytes=new Uint8Array(await request.arrayBuffer());
-      if(!bytes.byteLength||bytes.byteLength>1500000)return json({ok:false,error:"Image too large"},413);
-      const row=await database(env).prepare("SELECT token FROM receipt_tokens WHERE token=? AND expires_at>?").bind(token,new Date().toISOString()).first();
+      const token=receiptDownloadMatch[1],checkedAt=new Date().toISOString();
+      const row=await database(env).prepare("SELECT token FROM receipt_tokens WHERE token=? AND expires_at>?").bind(token,checkedAt).first();
       if(!row)return json({ok:false,error:"Receipt link expired"},410);
-      await database(env).prepare("INSERT INTO receipt_downloads(token,image_png,expires_at) VALUES(?,?,?) ON CONFLICT(token) DO UPDATE SET image_png=excluded.image_png,expires_at=excluded.expires_at")
-        .bind(token,bytes,new Date(Date.now()+10*60*1000).toISOString()).run();
+      const uploaded=await readPngBodyLimited(request,1500000);
+      if(!uploaded.ok)return json({ok:false,error:uploaded.error},uploaded.status);
+      const savedAt=new Date().toISOString(),expiresAt=new Date(Date.now()+10*60*1000).toISOString();
+      const saved=await database(env).prepare("INSERT INTO receipt_downloads(token,image_png,expires_at) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM receipt_tokens WHERE token=? AND expires_at>?) AND NOT EXISTS(SELECT 1 FROM receipt_downloads WHERE token=?)")
+        .bind(token,uploaded.bytes,expiresAt,token,savedAt,token).run();
+      if(Number(saved?.meta?.changes||0)!==1)return json({ok:false,error:"Receipt link expired or image already uploaded"},409);
       return json({ok:true,url:new URL("/receipt-file/"+token,url.origin).toString()});
     }
     if(receiptFileMatch && request.method==="GET"){
@@ -12858,14 +12908,12 @@ export default {
       return new Response(row.receipt_json,{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
     }
     if(receiptMatch && request.method==="POST"){
-      const token=receiptMatch[1];
-      const type=request.headers.get("content-type")||"";
-      const length=Number(request.headers.get("content-length")||0);
-      if(!type.toLowerCase().startsWith("image/png") || (length && length>1500000)) return json({ok:false,error:"Invalid image"},400);
-      const bytes=await request.arrayBuffer();
-      if(!bytes.byteLength || bytes.byteLength>1500000) return json({ok:false,error:"Image too large"},413);
-      const row=await database(env).prepare("SELECT telegram_id FROM receipt_tokens WHERE token=? AND expires_at>? AND sent_at IS NULL").bind(token,new Date().toISOString()).first();
+      const token=receiptMatch[1],checkedAt=new Date().toISOString();
+      const row=await database(env).prepare("SELECT telegram_id FROM receipt_tokens WHERE token=? AND expires_at>? AND sent_at IS NULL").bind(token,checkedAt).first();
       if(!row) return json({ok:false,error:"Receipt link expired or already used"},410);
+      const uploaded=await readPngBodyLimited(request,1500000);
+      if(!uploaded.ok)return json({ok:false,error:uploaded.error},uploaded.status);
+      const bytes=uploaded.bytes;
       const claimTime=new Date().toISOString();
       const claimed=await database(env).prepare("UPDATE receipt_tokens SET sent_at=? WHERE token=? AND sent_at IS NULL AND expires_at>?").bind("sending:"+claimTime,token,claimTime).run();
       if(!claimed.meta?.changes) return json({ok:false,error:"Receipt already sent or currently sending"},409);
