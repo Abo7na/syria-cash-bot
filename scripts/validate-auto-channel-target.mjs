@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 
 const source = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
 const start = source.indexOf('if(admin&&text&&st.state==="admin_auto_channel_target")');
-const end = source.indexOf('if(admin&&text&&st.state===', start + 10);
+const end = source.indexOf('if((st.state==="admin_raffle_create"', start + 10);
 assert.notEqual(start, -1, "Missing automatic channel target handler");
 assert.notEqual(end, -1, "Missing end of automatic channel target handler");
 const handler = source.slice(start, end);
