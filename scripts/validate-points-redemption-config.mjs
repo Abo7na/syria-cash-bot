@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const source = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+
+function section(start, end) {
+  const from = source.indexOf(start);
+  assert.notEqual(from, -1, `Missing source marker: ${start}`);
+  const to = source.indexOf(end, from + start.length);
+  assert.notEqual(to, -1, `Missing end marker: ${end}`);
+  return source.slice(from, to);
+}
+
+const price = section("async function pointsPrice(env)", "async function adminPointsView(env)");
+assert.match(price, /setting\(env,"points_price_syp","0"\)/);
+assert.match(price, /setting\(env,"points_price_points","0"\)/);
+
+const wizard = section("async function adminPointsConfigWizardView(env, d)", "async function applyAdminPointsAdjustment");
+assert.match(wizard, /topup\?\["rate","minimum"\]:\["minimum","maximum"\]/);
+assert.match(wizard, /السعر الموحد/);
+
+const redemptionSetup = section('if(data==="adm_points_redemption_config")', 'if(data==="adm_points_redemption_toggle")');
+assert.doesNotMatch(redemptionSetup, /points_per_currency_unit/);
+assert.match(redemptionSetup, /baseline:\{minimum,maximum\}/);
+
+const redemptionSave = section('if(data==="adm_pcfg_confirm")', 'if (data === "adm_points_topup_toggle")');
+assert.doesNotMatch(redemptionSave, /points_per_currency_unit/);
+assert.match(redemptionSave, /points_min_redemption/);
+assert.match(redemptionSave, /points_max_redemption/);
+
+console.log("PASS: redemption limits wizard uses unified points price as the only conversion source.");
