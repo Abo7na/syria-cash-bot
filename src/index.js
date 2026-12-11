@@ -5467,7 +5467,6 @@ async function resetOperationalDatabase(env) {
     "exchange_rates",
     "gold_prices",
     "gold_ounce",
-    "admin_logs",
     "user_states",
     "user_activity",
     "price_alerts",
@@ -10504,13 +10503,12 @@ if(data==="adm_raffles"||/^adm_raffles_filter_(active|archived|all)$/.test(data)
   }
 
   if (data === "adm_reset_db_execute") {
-    await resetOperationalDatabase(env);
     await edit(
       env,
       chat,
       messageId,
-      "✅ <b>تم تصفير البيانات التشغيلية لقواعد البيانات بنجاح.</b>",
-      await adminKeyboard(env)
+      "🔒 <b>التصفير الشامل معطّل مؤقتاً لأسباب أمنية.</b>\nلن يتم حذف أي بيانات. يجب تجهيز نسخة احتياطية قابلة للاستعادة واختبارها قبل إعادة تفعيل هذه العملية.",
+      await adminSectionKeyboard(env, "data")
     );
     return;
   }
@@ -12544,8 +12542,10 @@ async function handleAdmin(env, request) {
   }
 
   if (request.method === "POST" && sub === "/db/reset") {
-    await resetOperationalDatabase(env);
-    return json({ ok: true });
+    return json({
+      ok: false,
+      error: "Database reset is temporarily disabled pending verified backup and restore safeguards."
+    }, 423);
   }
 
   if (request.method === "POST" && sub === "/fluct/toggle") {
