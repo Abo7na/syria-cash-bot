@@ -6425,7 +6425,7 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
     if (balance+amount<0) { await setState(env,id,"admin_points_adjust_amount",{target_id:targetId}); await send(env,chat,"⚠️ تغير الرصيد ولم يعد يكفي للخصم. أدخل مبلغاً جديداً."); return true; }
     const operationId=crypto.randomUUID();
     await setState(env,id,"admin_points_adjust_confirm",{target_id:targetId,amount,reason,operation_id:operationId});
-    await send(env,chat,"🧾 <b>مراجعة تعديل النقاط</b>\n━━━━━━━━━━━━━━━━━━\nالمستخدم: <code>"+esc(targetId)+"</code>\nالاسم: "+esc(user.first_name||user.username||"—")+"\nالرصيد الحالي: <b>"+fmt(balance)+"</b>\nالتعديل: <b>"+(amount>0?"+":"")+fmt(amount)+"</b> نقطة\nالرصيد بعد التعديل: <b>"+fmt(balance+amount)+"</b>\nالسبب (داخلي للإدارة): "+esc(reason)+"\n\nلن يتغير الرصيد قبل ضغط زر الاعتماد.",{inline_keyboard:[[ {text:"✅ اعتماد التعديل",callback_data:"adm_points_confirm"} ],[ {text:"⬅️ تعديل السبب",callback_data:"adm_points_adj_back_reason"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
+    await send(env,chat,"🧾 <b>مراجعة تعديل النقاط</b>\n━━━━━━━━━━━━━━━━━━\nالمستخدم: <code>"+esc(targetId)+"</code>\nالاسم: "+esc(user.first_name||user.username||"—")+"\nالرصيد الحالي: <b>"+fmt(balance)+"</b>\nالتعديل: <b>"+(amount>0?"+":"")+fmt(amount)+"</b> نقطة\nالرصيد بعد التعديل: <b>"+fmt(balance+amount)+"</b>\nالسبب (داخلي للإدارة): "+esc(reason)+"\n\nلن يتغير الرصيد قبل ضغط زر الاعتماد.",{inline_keyboard:[[ {text:"✅ اعتماد التعديل",callback_data:"adm_points_confirm_"+operationId} ],[ {text:"⬅️ تعديل السبب",callback_data:"adm_points_adj_back_reason"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
     return true;
   }
 
@@ -9632,12 +9632,17 @@ async function handleCallback(env, c, publicOrigin) {
     await edit(env,chat,messageId,"الخطوة 3 من 3: أرسل سبب التعديل فقط (3–300 حرف).",{inline_keyboard:[[ {text:"⬅️ تعديل المبلغ",callback_data:"adm_points_adj_back_amount"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
     return;
   }
-  if (data === "adm_points_confirm") {
+  const adminPointsConfirm=data.match(/^adm_points_confirm_([0-9a-f-]{36})$/i);
+  if (data === "adm_points_confirm" || adminPointsConfirm) {
     if (!admin) return;
     const st = await getState(env, id);
-    if (!st || st.state !== "admin_points_adjust_confirm") { await edit(env, chat, messageId, "⚠️ انتهت صلاحية طلب التعديل.", await adminKeyboard(env)); return; }
+    const expectedOperationId=adminPointsConfirm?.[1]||"";
+    if (!expectedOperationId || !st || st.state !== "admin_points_adjust_confirm" || st.data?.operation_id !== expectedOperationId) {
+      await edit(env, chat, messageId, "⚠️ انتهت صلاحية طلب التعديل أو أن زر التأكيد قديم. ابدأ العملية من جديد.", await adminKeyboard(env));
+      return;
+    }
     const d = st.data || {};
-    const res = await applyAdminPointsAdjustment(env,id,d.target_id,Number(d.amount),d.reason,d.operation_id);
+    const res = await applyAdminPointsAdjustment(env,id,d.target_id,Number(d.amount),d.reason,expectedOperationId);
     await clearState(env,id);
     const view = await adminPointsView(env);
     await edit(env,chat,messageId,(res.ok?"✅ تم تحديث رصيد النقاط وتسجيل الحركة.":"⚠️ "+esc(res.error))+"\n\n"+view.text,view.keyboard);
