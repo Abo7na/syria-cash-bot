@@ -16,5 +16,6 @@ assert.ok(fn.indexOf("INSERT OR IGNORE INTO points_ledger")<fn.indexOf("UPDATE p
 assert.match(fn,/cached_balance=cached_balance\+\?,updated_at=\? WHERE telegram_id=\? AND changes\(\)=1/);
 assert.match(fn,/cached_balance \+ \? >= 0/);
 assert.match(fn,/result\?\.\[1\].*result\?\.\[2\]/s);
+assert.match(fn,/if \(!ledgerInserted && !balanceUpdated\)/, "Only a confirmed duplicate may be reported as already applied");
 assert.match(fn,/admin_reward_grants[\s\S]*?AND changes\(\)=1/);
 console.log("Admin points adjustment idempotency and double-confirmation guards: PASS");
