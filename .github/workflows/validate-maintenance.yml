@@ -41,5 +41,7 @@ jobs:
         run: node scripts/validate-telegram-edit-fallback.mjs
       - name: Check receipt upload security
         run: node scripts/validate-receipt-upload-security.mjs
+      - name: Check scheduled task isolation
+        run: node scripts/validate-scheduled-task-isolation.mjs
       - name: Check patch whitespace
         run: git diff --check origin/main...HEAD
