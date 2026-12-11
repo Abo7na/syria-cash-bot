@@ -3,7 +3,10 @@ import { readFile } from "node:fs/promises";
 
 const source = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
 assert.match(source,/const operationId=crypto\.randomUUID\(\);\s*await setState\(env,id,"admin_points_adjust_confirm",\{target_id:targetId,amount,reason,operation_id:operationId\}\)/);
-assert.match(source,/applyAdminPointsAdjustment\(env,id,d\.target_id,Number\(d\.amount\),d\.reason,d\.operation_id\)/);
+assert.match(source,/callback_data:"adm_points_confirm_"\+operationId/);
+assert.match(source,/adminPointsConfirm=data\.match/);
+assert.match(source,/st\.data\?\.operation_id !== expectedOperationId/);
+assert.match(source,/applyAdminPointsAdjustment\(env,id,d\.target_id,Number\(d\.amount\),d\.reason,expectedOperationId\)/);
 
 const start=source.indexOf("async function applyAdminPointsAdjustment(");
 const end=source.indexOf("\n\n",start);
