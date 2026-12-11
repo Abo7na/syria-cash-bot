@@ -35,5 +35,7 @@ jobs:
         run: node --check src/index.js
       - name: Check points redemption pricing configuration
         run: node scripts/validate-points-redemption-config.mjs
+      - name: Check atomic points redemption audit
+        run: node scripts/validate-points-redemption-audit.mjs
       - name: Check patch whitespace
         run: git diff --check origin/main...HEAD
