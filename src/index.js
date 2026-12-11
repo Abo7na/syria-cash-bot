@@ -7660,7 +7660,9 @@ async function reviewPointsRedemption(env, adminId, requestId, decision, payoutR
     try { await send(env,row.telegram_id,"🎉 <b>تم تنفيذ طلب استبدال النقاط #"+id+" بنجاح!</b>\nتم تحويل <b>"+fmt(row.payout_amount)+" "+esc(row.payout_currency)+"</b> عبر وسيلة الاستلام إلى البيانات التي قدمتها."); } catch {}
     try {
       await setState(env,row.telegram_id,"points_redemption_proof",{redemption_id:id,proof_deadline:proofDeadline});
-      try { await send(env,row.telegram_id,"📸 <b>نرجو إرسال صورة إشعار استلام التحويل</b>\n\nلإضافة الصورة إلى سجل الاستبدال المنشور في القناة الرسمية، أرسل صورة الإشعار خلال <b>10 دقائق</b> بعد إخفاء رقم الهاتف وبيانات الحساب والأرصدة وأي معلومات خاصة لا تخص عملية التحويل.\n\nإذا لم ترسل الصورة خلال المهلة، سينشر البوت سجل العملية تلقائياً باسمك وبدون صورة.\n\n🔒 لن نعرض بيانات الاستلام أو رقم هاتفك أو مرجع التحويل."); } catch {}
+      const auditChannelConfigured=Boolean(String(await setting(env,"points_redemption_channel","")||"").trim());
+      const proofMessage="📸 <b>نرجو إرسال صورة إشعار استلام التحويل</b>\n\n"+(auditChannelConfigured?"لإضافة الصورة إلى سجل الاستبدال المنشور في القناة الرسمية.":"لا توجد قناة سجل استبدال مرتبطة حالياً؛ ستُحفظ الصورة وتبقى بانتظار ربط الإدارة للقناة قبل النشر.")+" أرسل صورة الإشعار خلال <b>10 دقائق</b> بعد إخفاء رقم الهاتف وبيانات الحساب والأرصدة وأي معلومات خاصة لا تخص عملية التحويل.\n\nإذا لم ترسل الصورة خلال المهلة، سيُنشر سجل العملية باسمك وبدون صورة بعد ربط قناة السجل.\n\n🔒 لن نعرض بيانات الاستلام أو رقم هاتفك أو مرجع التحويل.";
+      try { await send(env,row.telegram_id,proofMessage); } catch {}
     } catch(e) {
       await log(env,"points_redemption_proof_setup_failed","redemption_id="+id+";error="+String(e?.message||e).slice(0,300)).catch(()=>{});
     }
@@ -9356,7 +9358,7 @@ async function handleCallback(env, c, publicOrigin) {
     if(!admin)return;
     const current=String(await setting(env,"points_redemption_channel","")||"").trim();
     await setState(env,id,"admin_redemption_channel_target",{});
-    await edit(env,chat,messageId,"🧾 <b>إعداد قناة سجلات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\nأرسل معرف القناة بالشكل <code>@ChannelName</code> أو رقمها بالشكل <code>-100...</code>.\n\nيجب إضافة البوت إلى القناة <b>كمشرف</b> ومنحه صلاحية نشر الرسائل والصور.\n\nالقناة الحالية: "+(current?"<code>"+esc(current)+"</code>":"غير محددة")+"\nلإلغاء الربط أرسل الرمز: <code>—</code>",{inline_keyboard:[[{text:"⬅️ رجوع إلى إعدادات البوت",callback_data:"adm_section_settings"}],[{text:"❌ إلغاء",callback_data:"adm_panel"}]]});return;
+    await edit(env,chat,messageId,"🧾 <b>إعداد قناة سجلات استبدال النقاط</b>\n━━━━━━━━━━━━━━━━━━\nأرسل معرف القناة بالشكل <code>@ChannelName</code> أو رقمها بالشكل <code>-100...</code>.\n\nيجب إضافة البوت إلى القناة <b>كمشرف</b> ومنحه صلاحية نشر الرسائل والصور.\n\nالقناة الحالية: "+(current?"<code>"+esc(current)+"</code>":"غير محددة")+"\n\nℹ️ إعداد القناة اختياري. إذا لم تُحدد قناة، تُحفظ سجلات الاستبدال وصورها وتبقى بانتظار النشر حتى ربط قناة لاحقاً.\nلإلغاء الربط أرسل الرمز: <code>—</code>",{inline_keyboard:[[{text:"⬅️ رجوع إلى إعدادات البوت",callback_data:"adm_section_settings"}],[{text:"❌ إلغاء",callback_data:"adm_panel"}]]});return;
   }
 
   if(data==="adm_points_promo_create"){
