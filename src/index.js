@@ -78,7 +78,7 @@ async function readPngBodyLimited(request, maxBytes) {
   const declaredHeader = request.headers.get("content-length");
   if (declaredHeader !== null) {
     const declared = Number(declaredHeader.trim());
-    if (!Number.isFinite(declared) || declared < 0) return { ok: false, status: 400, error: "حجم الصورة المعلن غير صالح." };
+    if (!declaredHeader.trim() || !Number.isSafeInteger(declared) || declared < 0) return { ok: false, status: 400, error: "حجم الصورة المعلن غير صالح." };
     if (declared > maxBytes) {
       try { await request.body?.cancel(); } catch {}
       return { ok: false, status: 413, error: "حجم الصورة أكبر من الحد المسموح." };
