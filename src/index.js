@@ -7497,8 +7497,10 @@ async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason
   const ledgerInserted=Number(result?.[1]?.meta?.changes||0)===1;
   const balanceUpdated=Number(result?.[2]?.meta?.changes||0)===1;
   if (!ledgerInserted || !balanceUpdated) {
-    const prior=await database(env).prepare("SELECT telegram_id,amount_signed,admin_id FROM points_ledger WHERE idempotency_key=?").bind(key).first();
-    if (prior && String(prior.telegram_id)===uid && Number(prior.amount_signed)===delta && String(prior.admin_id)===String(adminId)) return {ok:true,already:true};
+    if (!ledgerInserted && !balanceUpdated) {
+      const prior=await database(env).prepare("SELECT telegram_id,amount_signed,admin_id FROM points_ledger WHERE idempotency_key=?").bind(key).first();
+      if (prior && String(prior.telegram_id)===uid && Number(prior.amount_signed)===delta && String(prior.admin_id)===String(adminId)) return {ok:true,already:true};
+    }
     return {ok:false,error:delta<0?"الرصيد الحالي لا يكفي لإتمام الخصم.":"تعذر تسجيل التعديل، لم يتغير الرصيد."};
   }
   await log(env,"points_admin_adjustment","target="+uid+";amount="+delta+";admin="+adminId+";reason="+why);
