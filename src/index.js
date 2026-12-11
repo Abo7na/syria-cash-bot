@@ -5335,7 +5335,7 @@ async function adminStats(env, advanceJobs = false, period="all") {
   const banned = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=1").first();
   const active = await database(env).prepare("SELECT COUNT(*) n FROM users WHERE is_banned=0"+adminPeriodSql(period,"last_seen")).first();
   const alerts = await database(env).prepare("SELECT COUNT(*) n FROM price_alerts WHERE active=1"+adminPeriodSql(period,"created_at")).first();
-  const support = await database(env).prepare("SELECT COUNT(*) n FROM support_messages WHERE status='new'"+adminPeriodSql(period,"created_at")).first();
+  const support = await database(env).prepare("SELECT COUNT(*) n FROM support_messages WHERE status IN ('new','reply_sending','reply_uncertain')"+adminPeriodSql(period,"created_at")).first();
   const pendingAds = await database(env).prepare("SELECT COUNT(*) n FROM ad_requests WHERE status='pending'"+adminPeriodSql(period,"created_at")).first();
   const pendingSham = await database(env).prepare("SELECT COUNT(*) n FROM sham_exchanges WHERE status='pending'"+adminPeriodSql(period,"created_at")).first();
   const activeJobs = await database(env).prepare("SELECT COUNT(*) n FROM broadcast_jobs WHERE status IN ('queued','running')"+adminPeriodSql(period,"created_at")).first();
@@ -5566,7 +5566,7 @@ async function doBroadcast(env, text) {
 
 async function deliverSupportReply(env, supportId, telegramId, reply) {
   const id = Number(supportId), user = String(telegramId), text = String(reply || "").slice(0, MAX_SUPPORT_REPLY_CHARS);
-  if (!Number.isSafeInteger(id) || id <= 0 || !/^\\d+$/.test(user) || !text) return { ok: false, status: "invalid" };
+  if (!Number.isSafeInteger(id) || id <= 0 || !/^\d+$/.test(user) || !text) return { ok: false, status: "invalid" };
   const startedAt = now();
   const claim = await database(env).prepare("UPDATE support_messages SET status='reply_sending',admin_reply=?,reply_started_at=?,reply_error='' WHERE id=? AND telegram_id=? AND status IN ('new','reply_uncertain')").bind(text, startedAt, id, user).run();
   if (Number(claim?.meta?.changes || 0) !== 1) return { ok: false, status: "conflict", error: "طلب الدعم قيد المعالجة أو تمت الإجابة عنه." };
