@@ -7,7 +7,7 @@ const helperEnd = source.indexOf("\nexport default", helperStart);
 assert.notEqual(helperStart, -1, "Missing scheduled task isolation helper");
 assert.notEqual(helperEnd, -1, "Missing export after scheduled task helper");
 const helper = source.slice(helperStart, helperEnd);
-const runScheduledTask = new Function(`${helper}; return runScheduledTask;`)();
+const runScheduledTask = new Function("console", `${helper}; return runScheduledTask;`)({ error() {} });
 
 const order = [];
 const failed = await runScheduledTask("fails", async () => {
