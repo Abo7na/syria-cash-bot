@@ -51,5 +51,7 @@ jobs:
         run: node scripts/validate-redemption-channel-optional.mjs
       - name: Check destructive reset lockout and deploy branch guard
         run: node scripts/validate-destructive-reset-and-deploy.mjs
+      - name: Check admin points adjustment idempotency
+        run: node scripts/validate-admin-points-idempotency.mjs
       - name: Check patch whitespace
         run: git diff --check origin/main...HEAD
