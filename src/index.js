@@ -2021,6 +2021,15 @@ async function sendPhotoMsg(env, chat, photoFileId, caption, keyboard) {
   return tg(env, "sendPhoto", p);
 }
 
+function isTelegramEditFallbackError(error) {
+  const description = String(error?.message || "").toLowerCase();
+  return Number(error?.code) === 400 && (
+    description.includes("message to edit not found") ||
+    description.includes("message can't be edited") ||
+    description.includes("message can not be edited")
+  );
+}
+
 async function edit(env, chat, messageId, text, keyboard) {
   if (!messageId) return send(env, chat, text, keyboard);
   const p = {
@@ -2035,8 +2044,9 @@ async function edit(env, chat, messageId, text, keyboard) {
   try {
     return await tg(env, "editMessageText", p);
   } catch (e) {
-    if (String(e.message).includes("message is not modified")) return null;
-    return send(env, chat, text, keyboard);
+    if (String(e?.message || "").toLowerCase().includes("message is not modified")) return null;
+    if (isTelegramEditFallbackError(e)) return send(env, chat, text, keyboard);
+    throw e;
   }
 }
 
