@@ -16,6 +16,7 @@ on:
       - "src/index.js"
       - "scripts/**"
       - ".github/workflows/validate-maintenance.yml"
+      - ".github/workflows/d1-migrate.yml"
 
 permissions:
   contents: read
