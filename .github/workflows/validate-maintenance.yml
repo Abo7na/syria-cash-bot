@@ -47,5 +47,7 @@ jobs:
         run: node scripts/validate-support-reply-delivery.mjs
       - name: Check automatic channel target IDs
         run: node scripts/validate-auto-channel-target.mjs
+      - name: Check optional redemption audit channel
+        run: node scripts/validate-redemption-channel-optional.mjs
       - name: Check patch whitespace
         run: git diff --check origin/main...HEAD
