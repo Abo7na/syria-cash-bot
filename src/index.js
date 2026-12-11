@@ -6423,7 +6423,8 @@ if(st.state==="admin_raffle_search" && admin && text){const query=String(text).t
     if (!user) { await clearState(env,id); await send(env,chat,"⚠️ المستخدم لم يعد موجوداً. أعد بدء العملية.",await adminKeyboard(env)); return true; }
     const acc=await database(env).prepare("SELECT cached_balance FROM points_accounts WHERE telegram_id=?").bind(targetId).first(), balance=Number(acc&&acc.cached_balance||0);
     if (balance+amount<0) { await setState(env,id,"admin_points_adjust_amount",{target_id:targetId}); await send(env,chat,"⚠️ تغير الرصيد ولم يعد يكفي للخصم. أدخل مبلغاً جديداً."); return true; }
-    await setState(env,id,"admin_points_adjust_confirm",{target_id:targetId,amount,reason});
+    const operationId=crypto.randomUUID();
+    await setState(env,id,"admin_points_adjust_confirm",{target_id:targetId,amount,reason,operation_id:operationId});
     await send(env,chat,"🧾 <b>مراجعة تعديل النقاط</b>\n━━━━━━━━━━━━━━━━━━\nالمستخدم: <code>"+esc(targetId)+"</code>\nالاسم: "+esc(user.first_name||user.username||"—")+"\nالرصيد الحالي: <b>"+fmt(balance)+"</b>\nالتعديل: <b>"+(amount>0?"+":"")+fmt(amount)+"</b> نقطة\nالرصيد بعد التعديل: <b>"+fmt(balance+amount)+"</b>\nالسبب (داخلي للإدارة): "+esc(reason)+"\n\nلن يتغير الرصيد قبل ضغط زر الاعتماد.",{inline_keyboard:[[ {text:"✅ اعتماد التعديل",callback_data:"adm_points_confirm"} ],[ {text:"⬅️ تعديل السبب",callback_data:"adm_points_adj_back_reason"} ],[ {text:"❌ إلغاء",callback_data:"adm_points_cancel"} ]]});
     return true;
   }
@@ -7479,19 +7480,27 @@ async function adminPointsConfigWizardView(env, d) {
   return {text,keyboard};
 }
 
-async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason) {
+async function applyAdminPointsAdjustment(env, adminId, targetId, amount, reason, operationId) {
   const uid=String(targetId), delta=Number(amount), why=String(reason||"").trim();
-  if (!/^\d{1,20}$/.test(uid) || !Number.isSafeInteger(delta) || delta===0 || Math.abs(delta)>1000000000 || why.length<3 || why.length>300) return {ok:false,error:"بيانات التعديل غير صالحة."};
+  const op=String(operationId||"");
+  if (!/^\d{1,20}$/.test(uid) || !Number.isSafeInteger(delta) || delta===0 || Math.abs(delta)>1000000000 || why.length<3 || why.length>300 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(op)) return {ok:false,error:"بيانات التعديل غير صالحة."};
   const user=await database(env).prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(uid).first();
   if (!user) return {ok:false,error:"المستخدم غير موجود."};
-  const key="admin_points:"+String(adminId)+":"+crypto.randomUUID();
+  const key="admin_points:"+String(adminId)+":"+op;
+  const stamp=now();
   const result=await database(env).batch([
     database(env).prepare("INSERT OR IGNORE INTO points_accounts(telegram_id) VALUES(?)").bind(uid),
-    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+?,updated_at=? WHERE telegram_id=? AND cached_balance+?>=0").bind(delta,now(),uid,delta),
-    database(env).prepare("INSERT INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,admin_reason,admin_id,idempotency_key) SELECT ?,?,'admin_adjustment','admin','',?,?,?,? WHERE changes()=1").bind(uid,delta,"تعديل إداري على رصيد النقاط",why,String(adminId),key),
-    database(env).prepare("INSERT INTO admin_reward_grants(telegram_id,points_amount,reason,admin_id,ledger_entry_id,created_at) SELECT ?,?,?,?,id,? FROM points_ledger WHERE idempotency_key=? AND amount_signed>0 AND operation_type='admin_adjustment'").bind(uid,delta,why,String(adminId),now(),key)
+    database(env).prepare("INSERT OR IGNORE INTO points_ledger(telegram_id,amount_signed,operation_type,source_type,source_id,customer_description,admin_reason,admin_id,idempotency_key,created_at) SELECT ?,?,'admin_adjustment','admin','',?,?,?, ?,? FROM points_accounts WHERE telegram_id=? AND (? > 0 OR cached_balance + ? >= 0)").bind(uid,delta,"تعديل إداري على رصيد النقاط",why,String(adminId),key,stamp,uid,delta,delta),
+    database(env).prepare("UPDATE points_accounts SET cached_balance=cached_balance+?,updated_at=? WHERE telegram_id=? AND changes()=1 AND EXISTS(SELECT 1 FROM points_ledger WHERE idempotency_key=? AND telegram_id=? AND amount_signed=?)").bind(delta,stamp,uid,key,uid,delta),
+    database(env).prepare("INSERT INTO admin_reward_grants(telegram_id,points_amount,reason,admin_id,ledger_entry_id,created_at) SELECT ?,?,?,?,id,? FROM points_ledger WHERE idempotency_key=? AND amount_signed>0 AND operation_type='admin_adjustment' AND changes()=1").bind(uid,delta,why,String(adminId),stamp,key)
   ]);
-  if (Number(result && result[1] && result[1].meta && result[1].meta.changes || 0)!==1 || Number(result && result[2] && result[2].meta && result[2].meta.changes || 0)!==1) return {ok:false,error:delta<0?"الرصيد الحالي لا يكفي لإتمام الخصم.":"تعذر تسجيل التعديل، لم يتغير الرصيد."};
+  const ledgerInserted=Number(result?.[1]?.meta?.changes||0)===1;
+  const balanceUpdated=Number(result?.[2]?.meta?.changes||0)===1;
+  if (!ledgerInserted || !balanceUpdated) {
+    const prior=await database(env).prepare("SELECT telegram_id,amount_signed,admin_id FROM points_ledger WHERE idempotency_key=?").bind(key).first();
+    if (prior && String(prior.telegram_id)===uid && Number(prior.amount_signed)===delta && String(prior.admin_id)===String(adminId)) return {ok:true,already:true};
+    return {ok:false,error:delta<0?"الرصيد الحالي لا يكفي لإتمام الخصم.":"تعذر تسجيل التعديل، لم يتغير الرصيد."};
+  }
   await log(env,"points_admin_adjustment","target="+uid+";amount="+delta+";admin="+adminId+";reason="+why);
   return {ok:true};
 }
@@ -9626,7 +9635,7 @@ async function handleCallback(env, c, publicOrigin) {
     const st = await getState(env, id);
     if (!st || st.state !== "admin_points_adjust_confirm") { await edit(env, chat, messageId, "⚠️ انتهت صلاحية طلب التعديل.", await adminKeyboard(env)); return; }
     const d = st.data || {};
-    const res = await applyAdminPointsAdjustment(env,id,d.target_id,Number(d.amount),d.reason);
+    const res = await applyAdminPointsAdjustment(env,id,d.target_id,Number(d.amount),d.reason,d.operation_id);
     await clearState(env,id);
     const view = await adminPointsView(env);
     await edit(env,chat,messageId,(res.ok?"✅ تم تحديث رصيد النقاط وتسجيل الحركة.":"⚠️ "+esc(res.error))+"\n\n"+view.text,view.keyboard);
