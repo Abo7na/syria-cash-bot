@@ -7064,10 +7064,13 @@ ${invoice}
     if (supportId > 0) {
       const result = await deliverSupportReply(env,supportId,target,text);
       if (!result.ok) {
-        if (result.status === "reply_uncertain") await clearState(env,id);
-        await send(env,chat,result.status === "reply_uncertain" || result.status === "uncertain"
+        if (result.status === "reply_uncertain" || result.status === "uncertain") await clearState(env,id);
+        const notice = result.status === "reply_uncertain" || result.status === "uncertain"
           ? "⚠️ تعذر تأكيد وصول الرد. تحقق من محادثة المستخدم قبل إعادة المحاولة."
-          : "⚠️ لم يُرسل الرد؛ بقي طلب الدعم متاحاً لإعادة المحاولة.\n" + esc(result.error || ""));
+          : result.status === "conflict"
+            ? "⚠️ طلب الدعم قيد المعالجة أو تمت الإجابة عنه بالفعل."
+            : "⚠️ لم يُرسل الرد؛ بقي طلب الدعم متاحاً لإعادة المحاولة.\n" + esc(result.error || "");
+        await send(env,chat,notice);
         return true;
       }
     } else {
