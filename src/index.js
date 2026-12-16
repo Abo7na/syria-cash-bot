@@ -883,7 +883,7 @@ function normalizeDigits(str) {
     .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
     .replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
     .replace(/٫/g, ".")
-    .replace(/[٬،,\s]/g, "")
+    .replace(/[٬،,\\s]/g, "")
     .trim();
 }
 
@@ -11084,7 +11084,7 @@ function makeCanvas(){
  function font(size,bold=false){c.font=(bold?"700 ":"400 ")+size+"px Arial, Tahoma, sans-serif";}
  function measureLines(value,maxWidth,size,bold=false){
   const str=String(value??"—");font(size,bold);
-  const words=str.split(/\s+/);const lines=[];let line="";
+  const words=str.split(/\\s+/);const lines=[];let line="";
   for(const word of words){
    const candidate=line?line+" "+word:word;
    if(line&&c.measureText(candidate).width>maxWidth){lines.push(line);line=word;}
@@ -11521,7 +11521,7 @@ async function load() {
   document.getElementById("ad_promo").value = d.ad_promo_text || "";
   document.getElementById("fluct_pct").value = d.fluct_min_pct || "1.0";
   document.getElementById("fluct_cd").value = d.fluct_cooldown_min || "30";
-  document.getElementById("fsub_channels").value = (d.force_sub_channels || []).map(c => [c.id,c.url,c.name,c.enabled ? "1" : "0"].join(" | ")).join("\n");
+  document.getElementById("fsub_channels").value = (d.force_sub_channels || []).map(c => [c.id,c.url,c.name,c.enabled ? "1" : "0"].join(" | ")).join("\\n");
 
   const autoData = await apiCall("/auto-messages/data");
   const autoConfig = autoData.config || {};
@@ -11603,7 +11603,7 @@ let AUTO_SLOTS = [];
 function renderAutoSlots() {
   const host = document.getElementById("auto_slots");
   host.innerHTML = AUTO_SLOTS.map((slot, index) => {
-    const variants = Array.isArray(slot.variants) ? slot.variants.join("\n---\n") : "";
+    const variants = Array.isArray(slot.variants) ? slot.variants.join("\\n---\\n") : "";
     return \`<div class="item auto-slot" data-index="\${index}">
       <b>موعد الرسالة #\${index + 1}</b>
       <div class="grid">
@@ -11627,7 +11627,7 @@ function collectAutoSlots() {
   return [...document.querySelectorAll("#auto_slots .auto-slot")].map((card, index) => {
     const mode = card.querySelector(".am-mode").value;
     const variantsRaw = card.querySelector(".am-variants").value;
-    const variants = variantsRaw.split(/\n\s*---\s*\n/).map(x => x.trim()).filter(Boolean);
+    const variants = variantsRaw.split(/\\n\\s*---\\s*\\n/).map(x => x.trim()).filter(Boolean);
     return {
       id: String(AUTO_SLOTS[index]?.id || ("slot_" + (index + 1))),
       enabled: card.querySelector(".am-active").checked,
@@ -11743,7 +11743,7 @@ const saveFluctAndFsub = () => run(async () => {
     min_pct: Number(document.getElementById("fluct_pct").value.trim()),
     cooldown_min: Number(document.getElementById("fluct_cd").value.trim())
   });
-  const channelLines = document.getElementById("fsub_channels").value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  const channelLines = document.getElementById("fsub_channels").value.split(/\\r?\\n/).map(x => x.trim()).filter(Boolean);
   const channels = channelLines.map(line => {
     const p = line.split("|").map(x => x.trim());
     return { id: p[0] || "", url: p[1] || "", name: p[2] || p[0] || "", enabled: p[3] !== "0" };
