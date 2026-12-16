@@ -8872,7 +8872,7 @@ async function handleCallback(env, c, publicOrigin) {
   if(data==="adm_points_redemption_toggle"){
     if(!admin)return;const current=(await setting(env,"points_redemption_enabled","0"))==="1",next=current?"0":"1",price=await pointsPrice(env);
     const minimum=String(await setting(env,"points_min_redemption","0")),maximum=String(await setting(env,"points_max_redemption","0"));
-    if(next==="1"&&(!price.valid||!Number.isSafeInteger(Number(minimum))||Number(minimum)<=0||!Number.isSafeInteger(Number(maximum))||Number(maximum)<0||(Number(maximum)>0&&Number(maximum)<Number(minimum)))){await edit(env,chat,messageId,"⚠️ اضبط السعر الموحد والحدود قبل تفعيل الاستبدال.",await adminPointsView(env));return;}
+    if(next==="1"&&(!price.valid||!Number.isSafeInteger(Number(minimum))||Number(minimum)<=0||!Number.isSafeInteger(Number(maximum))||Number(maximum)<0||(Number(maximum)>0&&Number(maximum)<Number(minimum)))){const view=await adminPointsView(env);await edit(env,chat,messageId,"⚠️ اضبط السعر الموحد والحدود قبل تفعيل الاستبدال.\n\n"+view.text,view.keyboard);return;}
     const snapshot={price_syp:String(price.syp),price_points:String(price.points),minimum,maximum},token=crypto.randomUUID().replace(/-/g,"");
     await setState(env,id,"admin_points_service_toggle_review",{token,service:"redemption",current,next,snapshot});
     await edit(env,chat,messageId,"⚠️ <b>مراجعة تغيير خدمة استبدال النقاط</b>\nالحالة الجديدة: <b>"+(next==="1"?"مفعّلة":"متوقفة")+"</b>\nالسعر: "+(price.valid?fmt(price.syp)+" ل.س مقابل "+fmt(price.points)+" نقطة":"غير مضبوط")+"\nلن تتأثر الطلبات السابقة.",{inline_keyboard:[[ {text:"✅ تأكيد التغيير",callback_data:"adm_pts_service_confirm_"+token} ],[ {text:"❌ إلغاء",callback_data:"adm_pts_service_cancel_"+token} ]]});return;
@@ -9065,7 +9065,7 @@ async function handleCallback(env, c, publicOrigin) {
   if (data === "adm_points_topup_toggle") {
     if(!admin)return;const current=(await setting(env,"points_topup_enabled","0"))==="1",next=current?"0":"1",price=await pointsPrice(env);
     const minimum=String(await setting(env,"points_min_topup_amount","0")),shamLink=String(await setting(env,"sham_cash_link","")||"").trim();
-    if(next==="1"&&(!price.valid||!Number.isSafeInteger(Number(minimum))||Number(minimum)<=0||!shamLink)){await edit(env,chat,messageId,"⚠️ اضبط السعر الموحد والحد الأدنى وحساب شام كاش قبل تفعيل الشحن.",await adminPointsView(env));return;}
+    if(next==="1"&&(!price.valid||!Number.isSafeInteger(Number(minimum))||Number(minimum)<=0||!shamLink)){const view=await adminPointsView(env);await edit(env,chat,messageId,"⚠️ اضبط السعر الموحد والحد الأدنى وحساب شام كاش قبل تفعيل الشحن.\n\n"+view.text,view.keyboard);return;}
     const snapshot={price_syp:String(price.syp),price_points:String(price.points),minimum,shamLink},token=crypto.randomUUID().replace(/-/g,"");
     await setState(env,id,"admin_points_service_toggle_review",{token,service:"topup",current,next,snapshot});
     await edit(env,chat,messageId,"⚠️ <b>مراجعة تغيير خدمة شحن النقاط</b>\nالحالة الجديدة: <b>"+(next==="1"?"مفعّلة":"متوقفة")+"</b>\nالسعر: "+(price.valid?fmt(price.syp)+" ل.س مقابل "+fmt(price.points)+" نقطة":"غير مضبوط")+"\nلن تتأثر الطلبات السابقة.",{inline_keyboard:[[ {text:"✅ تأكيد التغيير",callback_data:"adm_pts_service_confirm_"+token} ],[ {text:"❌ إلغاء",callback_data:"adm_pts_service_cancel_"+token} ]]});return;
