@@ -1,12 +1,6 @@
 name: Apply Syria Cash D1 migrations
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "migrations/**"
-      - ".github/workflows/d1-migrate.yml"
   workflow_dispatch:
 
 permissions:
@@ -18,7 +12,7 @@ concurrency:
 
 jobs:
   migrate:
-    name: Back up and apply D1 migrations
+    name: Apply D1 migrations
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -30,21 +24,6 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: d1 migrations list syria_cash_v4_db --remote
-
-      - name: Export remote D1 backup
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: d1 export syria_cash_v4_db --remote --output=./syria-cash-d1-before-migration.sql
-
-      - name: Store database backup artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: syria-cash-d1-backup-before-raffle-phase2
-          path: ./syria-cash-d1-before-migration.sql
-          if-no-files-found: error
-          retention-days: 30
 
       - name: Apply remote D1 migrations
         uses: cloudflare/wrangler-action@v3
